@@ -138,12 +138,49 @@ crontab -l   # 确认三条已写入
 - GitHub fork `728100660/ansvisor`：6 个 secret + 4 个 variable 已写入。
 - 部署分支 `ai/cicd-deploy` 已提交两个 commit（LF 行尾、`bash -n` 全过）。
 
-## 唯一卡点：PAT 缺 workflow scope
+## 最终架构（2026-12-22 已上线）
 
-`git push` 和 contents API 都拒绝写入 `.github/workflows/`——GitHub 规定 PAT
-必须有 `workflow` scope 才能改 workflow 文件。给 token 补上这个 scope 后即可推送并触发部署。
+站点已跑通：`http://43.142.172.188/sign-in` 返回 200。实际拓扑与最初设计不同，
+原因是云安全组**只放行了 80 端口**，3000 从外网不通。最终改为 Nginx Proxy Manager
+统一入口：
 
-## 还没做的
+```
+公网 :80  →  NPM (npm-proxy)
+                ├─ /api/aeo, /api/auth, /api/cron, /api/oauth, ...  → web:3000
+                ├─ 其余 /api/*                                      → server:80
+                └─ 其他所有路径                                      → web:3000
+```
 
-- 未配 Nginx / HTTPS / 域名——目前是 `http://IP:3000`。要上 HTTPS 可再补 Nginx + Let's Encrypt。
-- 定时任务（替代 Vercel Cron）待部署成功后执行 `bash scripts/deploy/cron.sh install`。
+- `ansvisor-net`（external Docker 网络）连接 NPM + web + server，三者均不直接
+  暴露宿主机端口；只有 NPM 占 80/81/443。
+- NPM 装在 `~/npm-proxy`，首次启动 user 表为空，用 `scripts/deploy/npm/setup.sh`
+  创建管理员并配置 proxy host（幂等）。**管理后台默认凭据**：
+  `admin@ansvisor.local` / `Admin@123456`（81 端口，外网不通，需 SSH 隧道或放行 81）。
+- `web/Dockerfile` 的 runner 阶段依赖 `.next/standalone`，所以 `next.config.ts`
+  补了 `output: 'standalone'`；同时 `experimental.cpus: 1` + `NODE_OPTIONS=--max-old-space-size=4096`
+  + `typescript.ignoreBuildErrors: true`，让 3.6G 内存的机器能完成构建。
+- 新增 `scripts/deploy/npm/{docker-compose.yml,advanced.conf,setup.sh}`，
+  `remote-deploy.sh` 会自动编排 NPM + 修正健康检查（走 80 + Host 头）。
+
+### 踩过的坑（都已修）
+
+1. **构建 OOM**：4 核默认 fork 4 个 tsc/worker，3.6G 机器卡死重启。加 4G swap
+   （`~/`, 已持久化到 fstab）+ cpus=1 + 4G 堆 + 跳过 tsc。
+2. **`supabaseKey is required`**：`admin.ts` 在模块顶层构造 client，构建期和
+   运行期都需要 `SUPABASE_SERVICE_ROLE_KEY`。已加入 build arg（占位）和 web.env（真实值）。
+3. **`/app/.next/standalone` not found**：补 `output: 'standalone'`。
+4. **cron 500**：NPM 把 `/api/*` 全转给 server，但 cron 是 web 的路由。改为精确分流：
+   web 专属路径给 web，其余给 server。
+5. **PAT 缺 workflow scope**：曾卡住，用户已给 token 补上 `workflow` scope，解决。
+
+### 定时任务
+
+已执行 `bash scripts/deploy/cron.sh install`，crontab 每天 02:00 / 06:00 / 03:30
+分别触发每日追踪、健康报告、试用提醒（替代 Vercel Cron）。三个端点均已验证鉴权通过。
+
+### 待办 / 可选
+
+- **NPM 管理后台**：81 端口外网不通。要浏览器访问需放行 81，或用 SSH 隧道
+  `ssh -L 81:127.0.0.1:81 ubuntu@<IP>` 后访问 `http://localhost:81`。
+- **HTTPS / 域名**：目前是 `http://IP`。有域名后可在 NPM 里直接加 Let's Encrypt 证书。
+- **内存**：3.6G 偏紧，构建靠 swap 兜底。长期建议升到 4G+。
