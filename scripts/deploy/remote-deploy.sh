@@ -73,6 +73,14 @@ fi
 # --- build + start ---------------------------------------------------------
 log "Building images (NPM_REGISTRY=$NPM_REGISTRY)"
 cd "$current"
+# docker-compose interpolates ${NEXT_PUBLIC_*} from the shell into build args.
+# Load only the NEXT_PUBLIC_* keys from web.env into the environment — no
+# secrets are needed at build time, and we never source arbitrary env content.
+while IFS='=' read -r key value; do
+  case "$key" in
+    NEXT_PUBLIC_*) export "$key=$value" ;;
+  esac
+done < "$root/env/web.env"
 NPM_CONFIG_REGISTRY="$NPM_REGISTRY" YARN_REGISTRY="$NPM_REGISTRY" \
   docker compose build server web
 

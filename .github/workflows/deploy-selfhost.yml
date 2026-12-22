@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       sha:
-        description: Commit on main to deploy (empty = latest main)
+        description: Commit to deploy (empty = HEAD of the branch running this workflow)
         required: false
         default: ''
       skip_ci_check:
@@ -50,18 +50,18 @@ jobs:
         id: pick
         run: |
           set -euo pipefail
-          sha=$(git rev-parse "${{ inputs.sha || 'origin/main' }}^{commit}")
+          sha=$(git rev-parse "${{ inputs.sha || github.sha }}^{commit}")
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          git merge-base --is-ancestor "$sha" origin/main \
-            || { echo "::error::$sha is not on main."; exit 1; }
-          ci=$(gh api "repos/${{ github.repository }}/actions/workflows/ci.yml/runs?head_sha=$sha&event=push" \
-            --jq '[.workflow_runs[] | select(.head_branch == "main")][0] | "\(.status) \(.conclusion)"')
+          # The official CI workflow targets upstream; most self-host forks
+          # never run it, so CI is informational and skip_ci_check bypasses it.
+          ci=$(gh api "repos/${{ github.repository }}/actions/workflows/ci.yml/runs?head_sha=$sha" \
+            --jq '[.workflow_runs[0] | "\(.status // "") \(.conclusion // "")"] | .[0] // "none"' 2>/dev/null || echo "none")
           echo "CI on ${sha:0:9}: ${ci:-none}"
           if [ "$ci" = "completed failure" ] || [ "$ci" = "completed cancelled" ]; then
             echo "::error::CI on $sha is '$ci'. Pick a commit whose CI passed."
             exit 1
           fi
-          if [ -z "$ci" ] || [ "$ci" = "null null" ]; then
+          if [ -z "$ci" ] || [ "$ci" = "none" ] || [ "$ci" = "null null" ]; then
             if [ "${{ inputs.skip_ci_check }}" != "true" ]; then
               echo "::error::No CI run for $sha. Re-run with skip_ci_check=true if this is the first deploy."
               exit 1
