@@ -17,6 +17,18 @@ RUN if [ -f yarn.lock ]; then yarn install --frozen-lockfile; \
 # Build
 FROM base AS builder
 WORKDIR /app
+# NEXT_PUBLIC_* are inlined into the client bundle at BUILD time, so they
+# must be real build args — env_file only sets them at container runtime.
+ARG NEXT_PUBLIC_SUPABASE_URL
+ARG NEXT_PUBLIC_SUPABASE_ANON_KEY
+ARG NEXT_PUBLIC_APP_URL
+ARG NEXT_PUBLIC_API_URL
+ARG NEXT_PUBLIC_IS_CLOUD=false
+ENV NEXT_PUBLIC_SUPABASE_URL=$NEXT_PUBLIC_SUPABASE_URL \
+    NEXT_PUBLIC_SUPABASE_ANON_KEY=$NEXT_PUBLIC_SUPABASE_ANON_KEY \
+    NEXT_PUBLIC_APP_URL=$NEXT_PUBLIC_APP_URL \
+    NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL \
+    NEXT_PUBLIC_IS_CLOUD=$NEXT_PUBLIC_IS_CLOUD
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 RUN npm run build
