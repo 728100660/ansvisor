@@ -1,0 +1,157 @@
+name: Deploy (self-hosted)
+
+# One-button deploy to a VM in mainland China. The VM never talks to GitHub:
+# this workflow packages the source and the two env files, SCPs the archive
+# over, and runs scripts/deploy/remote-deploy.sh on the VM through SSH.
+#
+# Migrations are applied here (on the runner), through the same Supabase
+# Management API script the official release uses — the VM needs no DB credentials.
+#
+# Triggered by hand: Actions › Deploy (self-hosted) › Run workflow.
+# Secrets / vars are listed in docs/deploy-selfhost.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Commit on main to deploy (empty = latest main)
+        required: false
+        default: ''
+      skip_ci_check:
+        description: Deploy even if no CI run exists for this commit (first deploy)
+        type: boolean
+        required: false
+        default: false
+
+concurrency:
+  group: deploy-selfhost
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  deploy:
+    name: Deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '~/ansvisor' }}
+      SERVER_PORT: ${{ vars.SERVER_PORT || '22' }}
+      NPM_REGISTRY: ${{ vars.NPM_REGISTRY || 'https://registry.npmjs.org' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Pick the commit and check its CI
+        id: pick
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse "${{ inputs.sha || 'origin/main' }}^{commit}")
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          git merge-base --is-ancestor "$sha" origin/main \
+            || { echo "::error::$sha is not on main."; exit 1; }
+          ci=$(gh api "repos/${{ github.repository }}/actions/workflows/ci.yml/runs?head_sha=$sha&event=push" \
+            --jq '[.workflow_runs[] | select(.head_branch == "main")][0] | "\(.status) \(.conclusion)"')
+          echo "CI on ${sha:0:9}: ${ci:-none}"
+          if [ "$ci" = "completed failure" ] || [ "$ci" = "completed cancelled" ]; then
+            echo "::error::CI on $sha is '$ci'. Pick a commit whose CI passed."
+            exit 1
+          fi
+          if [ -z "$ci" ] || [ "$ci" = "null null" ]; then
+            if [ "${{ inputs.skip_ci_check }}" != "true" ]; then
+              echo "::error::No CI run for $sha. Re-run with skip_ci_check=true if this is the first deploy."
+              exit 1
+            fi
+            echo "::warning::No CI run for $sha; deploying because skip_ci_check=true."
+          fi
+          {
+            echo "## Deploy ${sha:0:9}"
+            echo
+            echo "- commit: $sha"
+            echo "- CI: ${ci:-none}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Apply migrations to Supabase Cloud
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+        run: node scripts/release/migrations.mjs --apply
+
+      - name: Write env files
+        env:
+          SERVER_ENV: ${{ secrets.SERVER_ENV }}
+          WEB_ENV: ${{ secrets.WEB_ENV }}
+        run: |
+          set -euo pipefail
+          [ -n "$SERVER_ENV" ] || { echo "::error::SERVER_ENV secret is empty."; exit 1; }
+          [ -n "$WEB_ENV" ] || { echo "::error::WEB_ENV secret is empty."; exit 1; }
+          mkdir -p shared
+          printf '%s\n' "$SERVER_ENV" > shared/server.env
+          printf '%s\n' "$WEB_ENV" > shared/web.env
+          # Fail here rather than on the VM if a required value is missing.
+          grep -q '^SUPABASE_URL=' shared/server.env || { echo "::error::SERVER_ENV lacks SUPABASE_URL."; exit 1; }
+          grep -q '^NEXT_PUBLIC_SUPABASE_URL=' shared/web.env || { echo "::error::WEB_ENV lacks NEXT_PUBLIC_SUPABASE_URL."; exit 1; }
+          grep -q '^CRON_SECRET=' shared/web.env || { echo "::warning::WEB_ENV lacks CRON_SECRET; cron jobs will 401."; }
+
+      - name: Package source
+        id: pack
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/ansvisor-${{ steps.pick.outputs.sha }}.tar.gz"
+          tar czf "$archive" \
+            --exclude='./.git' \
+            --exclude='./node_modules' \
+            --exclude='*/node_modules' \
+            --exclude='./.next' \
+            --exclude='*/.next' \
+            --exclude='./.quickstart' \
+            --exclude='./coverage' \
+            --exclude='*/coverage' \
+            -C "$GITHUB_WORKSPACE" .
+          echo "archive=$archive" >> "$GITHUB_OUTPUT"
+          echo "- package: $(du -h "$archive" | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Set up SSH
+        env:
+          SERVER_HOST: ${{ secrets.SERVER_HOST }}
+          SERVER_USER: ${{ secrets.SERVER_USER }}
+          SERVER_SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          [ -n "$SERVER_HOST" ] && [ -n "$SERVER_USER" ] && [ -n "$SERVER_SSH_KEY" ] \
+            || { echo "::error::SERVER_HOST / SERVER_USER / SERVER_SSH_KEY secrets are required."; exit 1; }
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SERVER_SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -p "$SERVER_PORT" -H "$SERVER_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          echo "server=$SERVER_HOST:$SERVER_PORT user=$SERVER_USER" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload archive to VM
+        env:
+          SERVER_HOST: ${{ secrets.SERVER_HOST }}
+          SERVER_USER: ${{ secrets.SERVER_USER }}
+        run: |
+          set -euo pipefail
+          sha=${{ steps.pick.outputs.sha }}
+          scp -P "$SERVER_PORT" "${{ steps.pack.outputs.archive }}" \
+            "$SERVER_USER@$SERVER_HOST:/tmp/ansvisor-$sha.tar.gz"
+
+      - name: Deploy on VM
+        env:
+          SERVER_HOST: ${{ secrets.SERVER_HOST }}
+          SERVER_USER: ${{ secrets.SERVER_USER }}
+        run: |
+          set -euo pipefail
+          sha=${{ steps.pick.outputs.sha }}
+          ssh -p "$SERVER_PORT" "$SERVER_USER@$SERVER_HOST" \
+            "DEPLOY_PATH='$DEPLOY_PATH' SHA='$sha' NPM_REGISTRY='$NPM_REGISTRY' bash -s" \
+            < scripts/deploy/remote-deploy.sh
+          echo "- deployed: $sha" >> "$GITHUB_STEP_SUMMARY"

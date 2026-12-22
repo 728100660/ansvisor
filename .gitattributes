@@ -1,0 +1,6 @@
+# Shell scripts and workflow YAML run on Linux (GitHub Actions + the VM).
+# Force LF in the repository so a CRLF checkout never causes
+# "bad interpreter: /bin/bash^M" on the server.
+*.sh text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
