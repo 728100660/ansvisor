@@ -123,10 +123,27 @@ crontab -l   # 确认三条已写入
 - `scripts/deploy/cron.sh` — 新增，替代 Vercel Cron
 - `docs/deploy-selfhost.md` — 本文档
 
-官方的 `ci.yml`、`release.yml`、`migrations.mjs`、Dockerfile 等**一行未改**。
+另有两个构建期修复：`web/Dockerfile` / `docker-compose.yml` 增加 build args，
+让 `NEXT_PUBLIC_*` 在构建时注入（否则前端会写死 localhost）；
+`remote-deploy.sh` 在 build 前从 web.env 导出这些变量。
 
-## 还没做的（等你确认）
+官方的 `ci.yml`、`release.yml`、`migrations.mjs` **一行未改**。
 
-- 没有实际连服务器执行（我这边的沙箱访问不到你的阿里云/腾讯云机器）；bootstrap、密钥生成、GitHub secrets 填写需要你在服务器上跑。
-- 没配 Nginx / HTTPS / 域名——目前是 `http://IP:3000`。要上 HTTPS 我可以再补一份 Nginx + Let's Encrypt 配置。
-- 没跑过真实迁移（需要 Supabase token）。首次部署前建议先 `node scripts/release/migrations.mjs --check` 看清单。
+## 实际执行记录（2026-12-22）
+
+- 服务器 `43.142.172.188`（Ubuntu 24.04）：Docker 29.6.1 + Compose v2 已就绪，
+  SSH 免密登录已验证，80/3000 端口空闲，无需再跑 bootstrap。
+- Supabase 项目 `kryzgbmtlcjacjkbjbsb`（东京区，PG17）：已灌入 00001–00370
+  全量基线（140 张表），迁移记录 3 条；00371+ 由 workflow 的 `migrations.mjs --apply` 接管。
+- GitHub fork `728100660/ansvisor`：6 个 secret + 4 个 variable 已写入。
+- 部署分支 `ai/cicd-deploy` 已提交两个 commit（LF 行尾、`bash -n` 全过）。
+
+## 唯一卡点：PAT 缺 workflow scope
+
+`git push` 和 contents API 都拒绝写入 `.github/workflows/`——GitHub 规定 PAT
+必须有 `workflow` scope 才能改 workflow 文件。给 token 补上这个 scope 后即可推送并触发部署。
+
+## 还没做的
+
+- 未配 Nginx / HTTPS / 域名——目前是 `http://IP:3000`。要上 HTTPS 可再补 Nginx + Let's Encrypt。
+- 定时任务（替代 Vercel Cron）待部署成功后执行 `bash scripts/deploy/cron.sh install`。
