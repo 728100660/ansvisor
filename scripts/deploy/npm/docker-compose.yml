@@ -1,0 +1,19 @@
+services:
+  app:
+    image: jc21/nginx-proxy-manager:latest
+    container_name: npm-proxy
+    restart: unless-stopped
+    ports:
+      - '80:80'
+      - '81:81'
+      - '443:443'
+    volumes:
+      - ./data:/data
+      - ./letsencrypt:/etc/letsencrypt
+    networks:
+      - ansvisor-net
+
+networks:
+  ansvisor-net:
+    name: ansvisor-net
+    external: true
