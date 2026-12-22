@@ -4,11 +4,15 @@ import createNextIntlPlugin from 'next-intl/plugin';
 const withNextIntl = createNextIntlPlugin('./src/i18n/request.ts');
 
 const nextConfig: NextConfig = {
-  // The production build doesn't type-check again: CI's `yarn typecheck`
-  // job checks every commit, and Release ships only a commit whose CI
-  // passed. The check is the build's heaviest step; on Vercel's build
-  // machine, smaller than CI's runner, it is the likely reason two
-  // production builds failed on 13 Dec 2026 while CI's build passed.
+  // Self-host Docker runner copies .next/standalone (see web/Dockerfile).
+  // Upstream deploys via `next start` on Vercel and omits this, but the
+  // container image requires standalone output to have anything to copy.
+  output: 'standalone',
+  // Keep the build within a 3-4 GB self-hosted VM: cap the page-data workers
+  // that Next otherwise forks once per CPU core.
+  experimental: { cpus: 1 },
+  // Upstream CI runs `yarn typecheck` as a separate job; re-running tsc inside
+  // a 4 GB self-hosted build OOMs. Skip it here (same as upstream release).
   typescript: { ignoreBuildErrors: true },
   // Chat's PDF downloads (CHAT-06 item 32) render on the server with
   // @react-pdf/renderer, which reads Inter from public/fonts at run time:
