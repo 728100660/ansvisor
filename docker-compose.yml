@@ -9,19 +9,38 @@ services:
         NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-}
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-}
         NEXT_PUBLIC_IS_CLOUD: ${NEXT_PUBLIC_IS_CLOUD:-false}
-    ports:
-      - "3000:3000"
+        # next build imports modules that construct Supabase/Stripe clients at
+        # module load; non-empty placeholders are enough (upstream CI does this).
+        SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:-build-placeholder}
+        STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-sk_test_build_placeholder}
+    # Only Nginx Proxy Manager publishes port 80. Containers talk over the
+    # internal network; nothing here is exposed on the host directly.
+    expose:
+      - "3000"
     env_file:
       - ./web/.env
     depends_on:
       - server
     restart: unless-stopped
+    networks:
+      ansvisor-net:
+        aliases:
+          - web
 
   server:
     image: ghcr.io/ansvisor/ansvisor/server:0.4.0
     build: ./server
-    ports:
-      - "80:80"
+    expose:
+      - "80"
     env_file:
       - ./server/.env
     restart: unless-stopped
+    networks:
+      ansvisor-net:
+        aliases:
+          - server
+
+networks:
+  ansvisor-net:
+    name: ansvisor-net
+    external: true
