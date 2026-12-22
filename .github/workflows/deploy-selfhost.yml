@@ -53,20 +53,22 @@ jobs:
           sha=$(git rev-parse "${{ inputs.sha || github.sha }}^{commit}")
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           # The official CI workflow targets upstream; most self-host forks
-          # never run it, so CI is informational and skip_ci_check bypasses it.
+          # never run it (or runs get cancelled), so CI is informational only.
+          # skip_ci_check=true bypasses the check entirely.
           ci=$(gh api "repos/${{ github.repository }}/actions/workflows/ci.yml/runs?head_sha=$sha" \
             --jq '[.workflow_runs[0] | "\(.status // "") \(.conclusion // "")"] | .[0] // "none"' 2>/dev/null || echo "none")
           echo "CI on ${sha:0:9}: ${ci:-none}"
-          if [ "$ci" = "completed failure" ] || [ "$ci" = "completed cancelled" ]; then
-            echo "::error::CI on $sha is '$ci'. Pick a commit whose CI passed."
-            exit 1
-          fi
-          if [ -z "$ci" ] || [ "$ci" = "none" ] || [ "$ci" = "null null" ]; then
-            if [ "${{ inputs.skip_ci_check }}" != "true" ]; then
+          if [ "${{ inputs.skip_ci_check }}" != "true" ]; then
+            if [ "$ci" = "completed failure" ] || [ "$ci" = "completed cancelled" ]; then
+              echo "::error::CI on $sha is '$ci'. Pick a commit whose CI passed, or re-run with skip_ci_check=true."
+              exit 1
+            fi
+            if [ -z "$ci" ] || [ "$ci" = "none" ] || [ "$ci" = "null null" ]; then
               echo "::error::No CI run for $sha. Re-run with skip_ci_check=true if this is the first deploy."
               exit 1
             fi
-            echo "::warning::No CI run for $sha; deploying because skip_ci_check=true."
+          else
+            echo "::warning::skip_ci_check=true; ignoring CI result '$ci'."
           fi
           {
             echo "## Deploy ${sha:0:9}"
