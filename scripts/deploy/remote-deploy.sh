@@ -70,32 +70,52 @@ if [ -n "${prev:-}" ] && [ -d "$prev" ]; then
   prev_release="$prev"
 fi
 
+# --- ensure the shared network + reverse proxy -----------------------------
+# Only NPM publishes a public port; web/server talk to it over ansvisor-net.
+log "Ensuring ansvisor-net + Nginx Proxy Manager"
+docker network inspect ansvisor-net >/dev/null 2>&1 || docker network create ansvisor-net
+npm_dir="$root/npm-proxy"
+if [ -f "$current/scripts/deploy/npm/docker-compose.yml" ]; then
+  mkdir -p "$npm_dir"
+  cp "$current/scripts/deploy/npm/docker-compose.yml" "$npm_dir/docker-compose.yml"
+  cp "$current/scripts/deploy/npm/advanced.conf" "$npm_dir/advanced.conf"
+  (cd "$npm_dir" && docker compose up -d)
+  # Idempotent admin + proxy-host setup (waits for the API, configures routes).
+  bash "$current/scripts/deploy/npm/setup.sh" || echo "WARNING: NPM setup reported an issue." >&2
+fi
+
 # --- build + start ---------------------------------------------------------
 log "Building images (NPM_REGISTRY=$NPM_REGISTRY)"
 cd "$current"
-# docker-compose interpolates ${NEXT_PUBLIC_*} from the shell into build args.
-# Load only the NEXT_PUBLIC_* keys from web.env into the environment — no
-# secrets are needed at build time, and we never source arbitrary env content.
+# docker-compose interpolates build args from the shell. Load NEXT_PUBLIC_* for
+# client inlining, plus the two build-time placeholders next build needs to
+# evaluate modules that construct Supabase/Stripe clients. No real secrets here.
 while IFS='=' read -r key value; do
   case "$key" in
     NEXT_PUBLIC_*) export "$key=$value" ;;
   esac
 done < "$root/env/web.env"
+export SUPABASE_SERVICE_ROLE_KEY="${SUPABASE_SERVICE_ROLE_KEY:-build-placeholder-service-role-key}"
+export STRIPE_SECRET_KEY="${STRIPE_SECRET_KEY:-sk_test_build_placeholder}"
 NPM_CONFIG_REGISTRY="$NPM_REGISTRY" YARN_REGISTRY="$NPM_REGISTRY" \
   docker compose build server web
 
 log "Starting containers"
 docker compose up -d --force-recreate
+# A config change (e.g. new container names) needs NPM to re-resolve DNS.
+docker restart npm-proxy >/dev/null 2>&1 || true
 
 # --- health check ----------------------------------------------------------
 healthy() {
-  # web: /sign-in must answer 200. server: /api/health sits behind auth, so
-  # 401 also means the server is up and answering.
+  # Everything is behind NPM on port 80. Derive the Host header from the
+  # configured public app URL so it matches the proxy host's domain_names.
   sleep 20
-  local web server
-  web=$(curl -s -o /dev/null -m 10 -w '%{http_code}' http://localhost:3000/sign-in)
-  server=$(curl -s -o /dev/null -m 10 -w '%{http_code}' http://localhost/api/health)
-  echo "web /sign-in: $web, server /api/health: $server"
+  local host web server
+  host=$(sed -n 's#^NEXT_PUBLIC_APP_URL=https\?://\([^/]*\).*#\1#p' "$root/env/web.env" | head -1)
+  host="${host:-localhost}"
+  web=$(curl -s -o /dev/null -m 10 -w '%{http_code}' -H "Host: $host" http://localhost/sign-in)
+  server=$(curl -s -o /dev/null -m 10 -w '%{http_code}' -H "Host: $host" http://localhost/api/health)
+  echo "web /sign-in: $web, server /api/health: $server (Host: $host)"
   [ "$web" = 200 ] && { [ "$server" = 200 ] || [ "$server" = 401 ]; }
 }
 
