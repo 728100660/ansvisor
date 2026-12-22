@@ -24,13 +24,24 @@ ARG NEXT_PUBLIC_SUPABASE_ANON_KEY
 ARG NEXT_PUBLIC_APP_URL
 ARG NEXT_PUBLIC_API_URL
 ARG NEXT_PUBLIC_IS_CLOUD=false
+# next build evaluates modules that initialize Supabase/Stripe clients at
+# import time; these build-time values only need to be non-empty placeholders
+# (same as upstream CI). Runtime secrets come from env_file on the runner.
+ARG SUPABASE_SERVICE_ROLE_KEY
+ARG STRIPE_SECRET_KEY
 ENV NEXT_PUBLIC_SUPABASE_URL=$NEXT_PUBLIC_SUPABASE_URL \
     NEXT_PUBLIC_SUPABASE_ANON_KEY=$NEXT_PUBLIC_SUPABASE_ANON_KEY \
     NEXT_PUBLIC_APP_URL=$NEXT_PUBLIC_APP_URL \
     NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL \
-    NEXT_PUBLIC_IS_CLOUD=$NEXT_PUBLIC_IS_CLOUD
+    NEXT_PUBLIC_IS_CLOUD=$NEXT_PUBLIC_IS_CLOUD \
+    SUPABASE_SERVICE_ROLE_KEY=$SUPABASE_SERVICE_ROLE_KEY \
+    STRIPE_SECRET_KEY=$STRIPE_SECRET_KEY \
+    NEXT_TELEMETRY_DISABLED=1
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
+# Cap heap + single worker: self-hosted VMs commonly have 3-4 GB RAM, and
+# Next's default (nproc workers, unbounded heap) OOMs on them.
+ENV NODE_OPTIONS=--max-old-space-size=4096
 RUN npm run build
 
 # Production
