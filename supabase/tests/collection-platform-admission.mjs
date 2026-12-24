@@ -46,7 +46,7 @@ await db.exec(`
   create policy brand_platform_access on public.brand_platforms to authenticated
     using (current_setting('test.brand_access', true) = 'yes');
 `);
-await db.exec(await readFile(new URL('../migrations/00599_collection_platform_admission.sql', import.meta.url), 'utf8'));
+await db.exec(await readFile(new URL('../migrations/00694_collection_platform_admission.sql', import.meta.url), 'utf8'));
 
 const changeSlots = (count, enabled = true) => query(
   'update organizations set add_on_slots = $2, tobeseen_enabled = $3 where id = $1',
