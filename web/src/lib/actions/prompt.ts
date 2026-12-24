@@ -1775,14 +1775,14 @@ export async function setPromptsActive(
       p_prompt_ids: ids,
     });
     if (resumeError) return { error: resumeError.message };
-    return { updated: (data ?? []).filter((row) => row.changed && row.is_active).length };
+    return { updated: (data ?? []).filter((row) => row.is_active).length };
   }
 
   let updated = 0;
   for (const chunk of chunks) {
     const { data, error } = await supabase
       .from('prompts')
-      .update(activeColumns(isActive))
+      .update({ is_active: false })
       .in('id', chunk)
       .select('id');
     if (error) return updated > 0 ? { updated } : { error: error.message };

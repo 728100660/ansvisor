@@ -13,6 +13,11 @@ function builder(table) {
   const query = { table, operation: 'select', payload: null, options: null, filters: [] };
   const chain = {
     select: () => chain,
+    order: () => chain,
+    range: (from, to) => {
+      query.range = [from, to];
+      return chain;
+    },
     eq: (column, value) => {
       query.filters.push([column, value]);
       return chain;
@@ -88,7 +93,8 @@ function answer(query) {
   if (query.operation === 'select' && query.table in db.restoreRows) {
     const rows = db.restoreRows[query.table];
     const matches = rows.filter(row => query.filters.every(([column, value]) => Array.isArray(value) ? value.includes(row[column]) : row[column] === value));
-    return { data: query.maybeSingle ? matches[0] ?? null : matches, error: null };
+    const page = query.range ? matches.slice(query.range[0], query.range[1] + 1) : matches;
+    return { data: query.maybeSingle ? page[0] ?? null : page, error: null };
   }
   if (query.operation === 'select') return { data: null, error: null };
   throw new Error(`unexpected ${query.table} ${query.operation}`);
@@ -202,7 +208,7 @@ describe('ToBeSeen runtime persistence', () => {
 
   it('restores persisted answer and citations for an authorized batch status read', async () => {
     db.restoreRows.rpa_batches = [{ id: 'batch-1', organization_id: 'org-1', brand_id: 'brand-1', status: 'completed' }];
-    db.restoreRows.collection_units = [{ id: 'unit-1', batch_id: 'batch-1', organization_id: 'org-1', brand_id: 'brand-1', platform: 'doubao-web', status: 'succeeded', prompt_result_id: 'result-1' }];
+    db.restoreRows.collection_units = [{ id: 'unit-1', batch_id: 'batch-1', organization_id: 'org-1', brand_id: 'brand-1', platform: 'doubao-web', status: 'succeeded', prompt_result_id: 'result-1', slot_day: '2026-12-22', ordinal: 1 }];
     db.restoreRows.rpa_tasks = [];
     db.restoreRows.collection_outbox = [];
     db.restoreRows.rpa_events = [];
@@ -214,11 +220,26 @@ describe('ToBeSeen runtime persistence', () => {
 
     const store = await restoreCollectionStore();
     const restoredBatch = store.getBatchView('batch-1');
+    expect(restoredBatch.units[0]).toMatchObject({ slotDay: '2026-12-22', ordinal: 1 });
     expect(restoredBatch.units[0].result).toMatchObject({
       id: 'result-1', text: '持久化答案', citations: [{ url: 'https://example.test/source' }], model: 'DOUBAO',
     });
     expect(db.calls.find(call => call.table === 'prompt_results')?.filters).toContainEqual(['provider', 'tobeseen']);
     expect(db.calls.find(call => call.table === 'prompt_results')?.filters).toContainEqual(['collection_unit_id', ['unit-1']]);
+  });
+
+  it('restores every round beyond the default Supabase page and chunks result lookups', async () => {
+    db.restoreRows.rpa_batches = [{ id: 'batch-1' }];
+    db.restoreRows.collection_units = Array.from({ length: 1001 }, (_, i) => ({
+      id: `unit-${i}`, batch_id: 'batch-1', credential_id: 'supplier-fixture',
+      organization_id: 'org-1', slot_day: '2026-12-22', ordinal: i % 4,
+    }));
+    for (const table of ['rpa_tasks', 'collection_outbox', 'rpa_events', 'rpa_sync_state', 'prompt_results']) db.restoreRows[table] = [];
+    const store = await restoreCollectionStore({ credentialId: 'supplier-fixture', opaqueCursor: true });
+    expect(store.units.size).toBe(1001);
+    expect(store.getUnit('unit-1000')).toMatchObject({ slotDay: '2026-12-22', ordinal: 0 });
+    expect(db.calls.filter(call => call.table === 'collection_units').map(call => call.range)).toEqual([[0, 999], [1000, 1999]]);
+    expect(db.calls.filter(call => call.table === 'prompt_results')).toHaveLength(6);
   });
 
   it('restores an opaque cursor and reconciles only interrupted writes in the selected credential scope', async () => {

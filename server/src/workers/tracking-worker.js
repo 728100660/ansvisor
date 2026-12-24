@@ -571,6 +571,9 @@ async function trackBrand(
   // neither: its answers would be the country's, recorded as the city's.
   const locationsFor = (prompt) =>
     prompt.regions && prompt.regions.length > 0 ? prompt.regions : [null];
+  const domesticLocationsFor = (prompt) => [...new Set(locationsFor(prompt)
+    .filter(region => region === null || region === 'CN' || /^\d{6}$/u.test(region))
+    .map(region => region === 'CN' ? null : region))];
   const unknownCities = [
     ...new Set(prompts.flatMap((prompt) => locationsFor(prompt).filter(isUnknownCity))),
   ];
@@ -682,7 +685,7 @@ async function trackBrand(
       if (collectionService.enabled) {
         for (const platform of prompt.platforms ?? []) {
           if (!TOBESEEN_PLATFORMS.some(row => row.id === platform)) continue;
-          for (const region of locationsFor(prompt).filter(value => value === null || /^\d{6}$/u.test(value))) {
+          for (const region of domesticLocationsFor(prompt)) {
             ask(answerKey({ promptId: prompt.id, platform, region }));
           }
         }
@@ -707,7 +710,7 @@ async function trackBrand(
         const platforms = (prompt.platforms ?? []).filter(platform => domesticIds.has(platform)
           && !blockedDomesticPlatforms.has(platform)
           && (plan?.tobeseenEnabled === true || !isCloud()));
-        const regions = locationsFor(prompt).filter(region => region === null || /^\d{6}$/u.test(region));
+        const regions = domesticLocationsFor(prompt);
         return platforms.flatMap(platform => regions.flatMap(region => {
           const key = answerKey({ promptId: prompt.id, platform, region });
           if (answered(prompt, key)) return [];

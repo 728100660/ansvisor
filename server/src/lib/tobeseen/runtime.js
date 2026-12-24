@@ -168,11 +168,16 @@ export async function persistResult(result, { unit, event }) {
 export async function restoreCollectionStore({ credentialId = config.credentialId ?? 'local', opaqueCursor = config.opaqueCursor ?? false } = {}) {
   const store = new InMemoryCollectionStore();
   const read = async (table, scoped = false) => {
-    let query = supabaseAdmin.from(table).select('*');
-    if (scoped) query = query.eq('credential_id', credentialId);
-    const { data, error } = await query;
-    if (error) throw new Error(`failed to restore ToBeSeen ${table}: ${error.message}`);
-    return data ?? [];
+    const rows = [];
+    const pageSize = 1000;
+    for (let offset = 0; ; offset += pageSize) {
+      let query = supabaseAdmin.from(table).select('*').order('id').range(offset, offset + pageSize - 1);
+      if (scoped) query = query.eq('credential_id', credentialId);
+      const { data, error } = await query;
+      if (error) throw new Error(`failed to restore ToBeSeen ${table}: ${error.message}`);
+      rows.push(...(data ?? []));
+      if ((data?.length ?? 0) < pageSize) return rows;
+    }
   };
   const [allBatches, allUnits, allTasks, allOutbox, allEvents, state] = await Promise.all([
     read('rpa_batches'), read('collection_units', opaqueCursor), read('rpa_tasks', opaqueCursor), read('collection_outbox'), read('rpa_events', opaqueCursor),
@@ -195,9 +200,9 @@ export async function restoreCollectionStore({ credentialId = config.credentialI
     error: row.last_error, deadLetter: row.dead_letter, recover: opaqueCursor && row.status === 'ready' });
   const currentVersions = new Map();
   const versionIds = events.map(row => row.current_version_id).filter(Boolean);
-  if (opaqueCursor && versionIds.length) {
+  for (let offset = 0; opaqueCursor && offset < versionIds.length; offset += 200) {
     const { data: versions, error } = await supabaseAdmin.from('rpa_event_versions')
-      .select('id, returned_at, result_hash').in('id', versionIds);
+      .select('id, returned_at, result_hash').in('id', versionIds.slice(offset, offset + 200));
     if (error) throw new Error('failed to restore ToBeSeen event versions');
     for (const version of versions ?? []) currentVersions.set(version.id, version);
   }
@@ -209,11 +214,11 @@ export async function restoreCollectionStore({ credentialId = config.credentialI
         currentVersion: { id: version.id, returnedAt: version.returned_at, status: row.status } } : {}) });
   }
   const unitIds = units.map(row => row.id);
-  if (unitIds.length) {
+  for (let offset = 0; offset < unitIds.length; offset += 200) {
     const { data: results, error: resultError } = await supabaseAdmin.from('prompt_results')
       .select('id, brand_id, platform, response, citations, model_used, region, collection_unit_id, tracking_run_id, monitored_at, source_metadata')
       .eq('provider', 'tobeseen')
-      .in('collection_unit_id', unitIds);
+      .in('collection_unit_id', unitIds.slice(offset, offset + 200));
     if (resultError) throw new Error(`failed to restore ToBeSeen results: ${resultError.message}`);
     for (const row of results ?? []) {
       store.results.set(row.id, {

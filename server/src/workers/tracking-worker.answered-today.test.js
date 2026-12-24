@@ -18,6 +18,10 @@ const db = vi.hoisted(() => ({
   plan: 'growth',
   // Today's empty cells kept (00692), or an error reading them.
   domestic: false,
+  regions: null,
+  slotsUsed: 0,
+  savedPlans: [],
+  planWrite: 'ok',
   misses: [],
   missesError: null,
 }));
@@ -41,6 +45,7 @@ vi.mock('../config/supabase.js', () => {
               id: 'p1',
               text: '咖啡机怎么样？',
               platforms: db.domestic ? ['doubao-web'] : ['chatgpt-web'],
+              regions: db.regions,
               daily_runs: db.dailyRuns,
               tracking_frequency: db.frequency,
               weekly_day: db.weeklyDay,
@@ -52,7 +57,9 @@ vi.mock('../config/supabase.js', () => {
       case 'tracking_runs':
         if (did('insert')) return { data: { id: 'r1', started_at: db.answeredAt }, error: null };
         if (did('not')) return { data: [{ id: 'yesterday' }], error: null };
-        if (did('update')) return { data: { id: 'r1' }, error: null };
+        if (did('update')) return db.planWrite === 'ok'
+          ? { data: { id: 'r1' }, error: null }
+          : { data: null, error: db.planWrite === 'error' ? { message: 'plan write failed' } : null };
         return { error: null };
       case 'organizations':
         return {
@@ -79,7 +86,10 @@ vi.mock('../config/supabase.js', () => {
     default: {
       rpc: async (fn, args) => {
         db.rpc.push([fn, args.p_day_from ?? args.p_reason ?? null, args.p_day_to ?? null]);
-        return { data: fn === 'brand_tobeseen_platforms' ? [{ platform: 'doubao-web', admitted: true, slot_limit: 250 }] : [], error: null };
+        const data = fn === 'brand_tobeseen_platforms'
+          ? [{ platform: 'doubao-web', admitted: true, slot_limit: 250 }]
+          : fn === 'org_platform_slot_usage' ? [{ platform: 'doubao-web', slots: db.slotsUsed }] : [];
+        return { data, error: null };
       },
       from: (table) => {
         const ops = [];
@@ -92,8 +102,9 @@ vi.mock('../config/supabase.js', () => {
                   Promise.resolve(answer(table, ops)).then(resolve, reject);
               if (prop === 'single' || prop === 'maybeSingle')
                 return async () => answer(table, ops);
-              return () => {
+              return (...args) => {
                 ops.push(prop);
+                if (table === 'tracking_runs' && prop === 'update' && 'planned_tasks' in args[0]) db.savedPlans.push(args[0]);
                 return chain;
               };
             },
@@ -173,6 +184,10 @@ beforeEach(() => {
   db.answeredAt = new Date().toISOString();
   cloud.on = true;
   db.domestic = false;
+  db.regions = null;
+  db.slotsUsed = 0;
+  db.savedPlans = [];
+  db.planWrite = 'ok';
   collectionService.enabled = false;
   collectionService.store.units.clear();
   collectionService.createBatch.mockReset().mockResolvedValue({ id: 'batch-1' });
@@ -323,6 +338,46 @@ describe('domestic tracking rounds', () => {
     await run({ catchUp: { kind: 'retry', cells: [] } });
     expect(collectionService.createBatch).not.toHaveBeenCalled();
     expect(collectionService.retryFailed).not.toHaveBeenCalled();
+  });
+
+  it('collects the second round at full allocated capacity and catches up its original failed task', async () => {
+    db.slotsUsed = 250;
+    db.regions = ['CN'];
+    answeredToday.keys = new Set([answerKey({ promptId: 'p1', platform: 'doubao-web' })]);
+    await run({});
+    expect(collectionService.createBatch).toHaveBeenCalledWith(expect.objectContaining({ region: null }), { day: '2026-12-16', ordinal: 1 });
+    expect(db.savedPlans[0]).toMatchObject({ planned_tasks: 2, planned_domestic_tasks: 1, planned_overseas_rpa_tasks: 1 });
+    collectionService.createBatch.mockClear();
+    collectionService.store.units.set('u2', { organizationId: 'o1', brandId: 'b1', promptId: 'p1', platform: 'doubao-web', region: null, slotDay: '2026-12-16', ordinal: 1, status: 'failed', retryable: true, batchId: 'second-round' });
+    settleTrackingRun.mockClear();
+    await run({ catchUp: { kind: 'retry', cells: [answerKey({ promptId: 'p1', platform: 'doubao-web' })] } });
+    expect(collectionService.retryFailed).toHaveBeenCalledWith('second-round');
+    expect(collectionService.createBatch).not.toHaveBeenCalled();
+    expect(settleTrackingRun).not.toHaveBeenCalled();
+  });
+
+  it.each(['error', 'zero'])('sends no domestic or overseas work when the complete plan write returns %s', async mode => {
+    db.planWrite = mode;
+    await expect(run({})).rejects.toThrow(/failed to persist complete tracking run plan/);
+    expect(collectionService.createBatch).not.toHaveBeenCalled();
+    expect(collectionService.dispatchBatch).not.toHaveBeenCalled();
+    expect(submitPromptTask).not.toHaveBeenCalled();
+  });
+
+  it('keeps other organizations prior rounds out of its round decision', async () => {
+    collectionService.store.units.set('foreign', { organizationId: 'another-org', brandId: 'b1', promptId: 'p1', platform: 'doubao-web', region: null, slotDay: '2026-12-16', ordinal: 3, status: 'submission_unknown' });
+    await run({});
+    expect(collectionService.createBatch).toHaveBeenCalledWith(expect.anything(), { day: '2026-12-16', ordinal: 0 });
+  });
+
+  it('keeps weekly domestic prompts on their upstream day', async () => {
+    db.frequency = 'weekly';
+    db.dailyRuns = 1;
+    await run({});
+    expect(collectionService.createBatch).not.toHaveBeenCalled();
+    vi.setSystemTime(new Date('2026-12-21T15:30:00Z'));
+    await run({});
+    expect(collectionService.createBatch).toHaveBeenCalledWith(expect.anything(), { day: '2026-12-21', ordinal: 0 });
   });
 });
 

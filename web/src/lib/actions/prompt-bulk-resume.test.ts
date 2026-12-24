@@ -23,7 +23,15 @@ vi.mock('@/lib/guards/plan-guard', () => ({
 
 vi.mock('@/lib/supabase/server', () => ({
   createClient: vi.fn(async () => ({
-    rpc: async () => ({ data: [{ brand_id: 'b1', locations: usedLocations }], error: null }),
+    rpc: async (name: string, args: { p_prompt_ids?: string[] }) => {
+      if (name === 'allocate_prompt_batch') {
+        writes.push({ rpc: name, ids: args.p_prompt_ids });
+        return { data: rows.filter(row => args.p_prompt_ids?.includes(row.id)).map(row => ({
+          id: row.id, is_active: true, changed: !row.is_active,
+        })), error: null };
+      }
+      return { data: [{ brand_id: 'b1', locations: usedLocations }], error: null };
+    },
     from: () => ({
       select: () => ({
         in: async () => ({
@@ -79,8 +87,9 @@ describe('setPromptsActive', () => {
     usedLocations = 48;
 
     await expect(setPromptsActive(['p1', 'p2'], true)).resolves.toEqual({ updated: 2 });
-    // Resuming also ends any wait (plan full) (00535).
-    expect(writes).toEqual([{ is_active: true, waiting_since: null }]);
+    // The database allocator clears waiting state and returns the prompts
+    // that are active, including an already active prompt in the selection.
+    expect(writes).toEqual([{ rpc: 'allocate_prompt_batch', ids: ['p1', 'p2'] }]);
   });
 
   it('always lets prompts be paused, even over the limit', async () => {

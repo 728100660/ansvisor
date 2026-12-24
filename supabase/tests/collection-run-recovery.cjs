@@ -7,7 +7,7 @@ const assert = require("node:assert/strict"),
     q = async (sql, args = []) => (await db.query(sql, args)).rows,
     src = (p) => pathToFileURL(process.cwd() + "/server/src/" + p).href;
   await db.exec(
-    "create role authenticated;create role anon;create role service_role;create schema auth;create function auth.uid() returns uuid language sql as 'select null::uuid';create table profiles(id uuid,organization_id uuid);create table brands(id uuid primary key,organization_id uuid,is_demo boolean default false);create table organizations(id uuid primary key);create table prompt_sets(id uuid primary key,brand_id uuid);create table prompts(id uuid primary key,prompt_set_id uuid);create table tracking_runs(id uuid primary key,brand_id uuid,completed_at timestamptz,result_count int,started_at timestamptz default now());create table cloro_pending_tasks(task_id uuid,brand_id uuid,submitted_at timestamptz);create table prompt_results(id uuid primary key default gen_random_uuid(),brand_id uuid,prompt_id uuid,platform text,response text,citations jsonb,model_used text,region text,created_at timestamptz default now());",
+    "create role authenticated;create role anon;create role service_role;create schema auth;create function auth.uid() returns uuid language sql as 'select null::uuid';create table profiles(id uuid,organization_id uuid);create table brands(id uuid primary key,organization_id uuid,is_demo boolean default false);create table organizations(id uuid primary key);create table prompt_sets(id uuid primary key,brand_id uuid);create table prompts(id uuid primary key,prompt_set_id uuid,is_active boolean default true,platforms text[] default array['doubao-web']);create table tracking_runs(id uuid primary key,brand_id uuid,completed_at timestamptz,result_count int,started_at timestamptz default now());create table cloro_pending_tasks(task_id uuid,brand_id uuid,submitted_at timestamptz);create table prompt_results(id uuid primary key default gen_random_uuid(),brand_id uuid,prompt_id uuid,platform text,response text,citations jsonb,model_used text,region text,created_at timestamptz default now());",
   );
   const u = () => crypto.randomUUID(),
     org = u(),
@@ -111,10 +111,20 @@ const assert = require("node:assert/strict"),
       args = [],
       stmt = "",
       cols = "*",
+      ordering = "",
+      paging = "",
       single = false;
     const a = {
       select(c) {
         cols = c;
+        return a;
+      },
+      order(column) {
+        ordering = " order by " + column;
+        return a;
+      },
+      range(from, to) {
+        paging = " limit " + (to - from + 1) + " offset " + from;
         return a;
       },
       single() {
@@ -183,7 +193,7 @@ const assert = require("node:assert/strict"),
         let s =
           (stmt || "select " + cols + " from " + t) +
           (where.length ? " where " + where.join(" and ") : "") +
-          (stmt ? " returning *" : "");
+          (stmt ? " returning *" : ordering + paging);
         return q(s, args).then(
           (rows) => ok({ data: single ? rows[0] : rows, count: rows.length }),
           bad,
@@ -259,6 +269,7 @@ const assert = require("node:assert/strict"),
       "PORT",
       "logger",
       "startCollectionLifecycle",
+      "isMetricsEnabled",
       listener,
     );
     runEntry(
@@ -266,6 +277,7 @@ const assert = require("node:assert/strict"),
       0,
       { info() {} },
       () => (startup = rt2.startCollectionLifecycle()),
+      () => false,
     );
     const timer = await startup;
     console.log("development timer", !!timer);

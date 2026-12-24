@@ -37,6 +37,7 @@ vi.mock('../config/supabase.js', () => {
         return { data: db.prompts, error: null };
       case 'tracking_runs':
         if (did('insert')) return { data: { id: 'r1', started_at: STARTED }, error: null };
+        if (did('update')) return { data: { id: 'r1' }, error: null };
         if (did('not')) return { data: db.stampedRuns, error: null };
         return { error: null };
       case 'cloro_pending_tasks':
