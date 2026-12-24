@@ -1,19 +1,23 @@
 'use client';
 
-import { Fragment, useEffect, useId, useRef, useState } from 'react';
+import { useSentimentShown } from '@/components/brand-visibility/use-sentiment-shown';
+import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocale, useTranslations } from 'next-intl';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   ArrowRight,
   ArrowUpRight,
-  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Eye,
+  Filter,
   HelpCircle,
   Layers,
   Link2,
   ListOrdered,
   MessageCircle,
+  MessagesSquare,
   PieChart,
   Pin,
   Quote,
@@ -41,12 +45,12 @@ import type { PromptComparison } from '@/lib/insights-same-prompts';
 import type { KpiSeriesDay } from '@/lib/insights-kpis';
 import {
   DEFAULT_KPI_PINS,
-  KPI_KEYS,
   KPI_PINS_STORAGE_KEY,
-  MAX_KPI_PINS,
+  kpiRail,
   normalizeKpiPins,
+  placeTrackedAnswers,
   toggleKpiPin,
-  unpinnedKpis,
+  TRACKED_ANSWERS_PLACED_KEY,
   type KpiKey,
 } from '@/lib/insights-kpi-pins';
 import { readKpiPins, saveKpiPins } from '@/lib/actions/kpi-pins';
@@ -56,12 +60,14 @@ import {
   type OpenActionCounts,
 } from '@/lib/insights-kpi-actions';
 import {
+  atLeastCount,
   lowerIsGood,
   signedChange,
   signedValue,
   TONE_TEXT,
   upIsGood,
   type Change,
+  type Tone,
   rateSamples,
   type RateSample,
 } from './kpi-format';
@@ -135,11 +141,20 @@ export function InfoTip({ content }: { content: string }) {
  * A daily sparkline. Days without a value are skipped; fewer than two
  * points draw nothing. Grey normally, red when the card's change is bad.
  */
-export function Sparkline({ values, bad }: { values: (number | null)[]; bad: boolean }) {
+export function Sparkline({
+  values,
+  bad,
+  tint,
+}: {
+  values: (number | null)[];
+  bad: boolean;
+  /** The card's colour: the line in it over a soft fill down to the card's foot. */
+  tint?: KpiTint;
+}) {
   const points = values
     .map((v, i) => (v === null ? null : { i, v }))
     .filter((p): p is { i: number; v: number } => p !== null);
-  if (points.length < 2) return <div className="h-6" aria-hidden />;
+  if (points.length < 2) return <div className={tint ? 'h-10' : 'h-6'} aria-hidden />;
   const min = Math.min(...points.map((p) => p.v));
   const max = Math.max(...points.map((p) => p.v));
   const last = values.length - 1 || 1;
@@ -150,6 +165,36 @@ export function Sparkline({ values, bad }: { values: (number | null)[]; bad: boo
       return `${x.toFixed(1)},${y.toFixed(1)}`;
     })
     .join(' ');
+  if (tint) {
+    const first = coords.split(' ')[0].split(',')[0];
+    const last = coords.split(' ').at(-1)!.split(',')[0];
+    return (
+      <svg
+        viewBox="0 0 100 24"
+        preserveAspectRatio="none"
+        data-slot="kpi-spark-fill"
+        className={cn(
+          '-mx-4 h-10 w-[calc(100%+2rem)]',
+          // On the rail the line takes the card's tone, never red: the change pill says up or down.
+          tint.line,
+        )}
+        aria-hidden
+      >
+        <polygon
+          points={`${first},24 ${coords} ${last},24`}
+          fill="currentColor"
+          fillOpacity={0.16}
+        />
+        <polyline
+          points={coords}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2}
+          vectorEffect="non-scaling-stroke"
+        />
+      </svg>
+    );
+  }
   return (
     <svg
       viewBox="0 0 100 24"
@@ -170,6 +215,67 @@ export function Sparkline({ values, bad }: { values: (number | null)[]; bad: boo
     </svg>
   );
 }
+
+/** A card's look on the rail: its top stripe, its title, its dot, its line. */
+export interface KpiTint {
+  card: string;
+  ink: string;
+  dot: string;
+  line: string;
+}
+
+/**
+ * The rail's cards (owner's Option C, 21 Dec 2026): a plain card (white, the
+ * dark card on the dark theme) with a thin stripe along its top, the title and
+ * its dot in the same colour, lightened on the dark theme. The colour follows
+ * the card's change (the owner, same day): green when it got better, orange
+ * when it got worse, yellow when it held; a card that shows no change (Tracked
+ * prompts, or no earlier period) has a colour of its own. The number stays in
+ * the ink; the change pill still says up or down.
+ */
+export const KPI_TREND_TINTS = {
+  good: {
+    card: 'before:absolute before:inset-x-0 before:top-0 before:h-[3px] before:bg-[#2f9e6a]',
+    ink: 'text-[#2f9e6a] dark:text-[color-mix(in_srgb,#2f9e6a_45%,white)]',
+    dot: 'bg-[#2f9e6a]',
+    line: 'text-[#2f9e6a] dark:text-[color-mix(in_srgb,#2f9e6a_45%,white)]',
+  },
+  bad: {
+    card: 'before:absolute before:inset-x-0 before:top-0 before:h-[3px] before:bg-[#e07a2f]',
+    ink: 'text-[#e07a2f] dark:text-[color-mix(in_srgb,#e07a2f_45%,white)]',
+    dot: 'bg-[#e07a2f]',
+    line: 'text-[#e07a2f] dark:text-[color-mix(in_srgb,#e07a2f_45%,white)]',
+  },
+  neutral: {
+    card: 'before:absolute before:inset-x-0 before:top-0 before:h-[3px] before:bg-[#d4a72c]',
+    // Yellow text is hard to read on white: a darker yellow for the title and line.
+    ink: 'text-[#9a7612] dark:text-[color-mix(in_srgb,#d4a72c_45%,white)]',
+    dot: 'bg-[#d4a72c]',
+    line: 'text-[#9a7612] dark:text-[color-mix(in_srgb,#d4a72c_45%,white)]',
+  },
+  none: {
+    card: 'before:absolute before:inset-x-0 before:top-0 before:h-[3px] before:bg-[#5f7f9a]',
+    ink: 'text-[#5f7f9a] dark:text-[color-mix(in_srgb,#5f7f9a_45%,white)]',
+    dot: 'bg-[#5f7f9a]',
+    line: 'text-[#5f7f9a] dark:text-[color-mix(in_srgb,#5f7f9a_45%,white)]',
+  },
+} as const satisfies Record<Tone | 'none', KpiTint>;
+
+/** On the rail: the card's colour follows its change (KPI_TREND_TINTS). */
+export const TREND_TINT = 'trend';
+
+/** A card that never shows a change: always the colour of its own. */
+const NO_CHANGE_CARDS: ReadonlySet<KpiKey> = new Set(['trackedPrompts']);
+
+const tintOf = (key: KpiKey): KpiTint | typeof TREND_TINT =>
+  NO_CHANGE_CARDS.has(key) ? KPI_TREND_TINTS.none : TREND_TINT;
+
+/** The change as a pill: green up, red down, neutral at ±0, with dark-theme pairs. */
+const DELTA_PILL: Record<Tone, string> = {
+  good: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300',
+  bad: 'bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300',
+  neutral: 'bg-muted text-muted-foreground',
+};
 
 /** The plan's prompt locations as a fill bar: amber from 80%, red when full. */
 function QuotaBar({ used, limit, label }: { used: number; limit: number; label: string }) {
@@ -218,6 +324,8 @@ interface MetricCardProps {
   openActions?: { text: string; action: string; label: string; onOpen: () => void } | null;
   /** Compact: a smaller card under the main ones, with less padding and a smaller value. */
   size?: 'default' | 'compact';
+  /** On the rail: the card's stripe and a filled line (KpiTint), or TREND_TINT for its change's. */
+  tint?: KpiTint | typeof TREND_TINT;
   /**
    * The page's main number (the owner's mockup, idea 6): its card takes the
    * warm light in its corner; the number keeps its colour. One a page.
@@ -257,9 +365,12 @@ export function MetricCard({
   size = 'default',
   main = false,
   pin,
+  tint: tintProp,
 }: MetricCardProps) {
   const clickable = typeof onClick === 'function';
   const compact = size === 'compact';
+  // On the rail the colour follows the change: none shown, the card's own.
+  const tint = tintProp === TREND_TINT ? KPI_TREND_TINTS[delta ? delta.tone : 'none'] : tintProp;
   return (
     <Card
       data-kpi-size={compact ? 'compact' : undefined}
@@ -282,13 +393,28 @@ export function MetricCard({
       className={cn(
         'group relative flex min-w-0 flex-col rounded-xl px-4',
         compact ? 'gap-1 pt-2.5 pb-2' : 'gap-1.5 pt-3.5 pb-2.5',
+        tint && ['overflow-hidden', tint.card],
         clickable &&
           'cursor-pointer transition-colors hover:border-foreground/30 hover:bg-accent/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
       )}
     >
-      <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-        {/* One line, cut with an ellipsis on narrow cards; the full text on hover. */}
-        <span className="truncate" title={label}>
+      <div
+        className={cn(
+          'flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider',
+          tint ? tint.ink : 'text-muted-foreground',
+        )}
+      >
+        {tint && (
+          <span
+            data-slot="kpi-tone-dot"
+            className={cn('h-1.5 w-1.5 shrink-0 rounded-full', tint.dot)}
+            aria-hidden
+          />
+        )}
+        {/* Up to two lines, broken between words, never mid-word; the full
+            text on hover. A narrow card (sidebar and Chat open) cut it to
+            "MENTIO…" on one line (owner, 24 Dec 2026). */}
+        <span data-slot="kpi-label" className="line-clamp-2 min-w-0" title={label}>
           {label}
         </span>
         <InfoTip content={tooltip} />
@@ -354,19 +480,32 @@ export function MetricCard({
           className={cn(
             'font-semibold leading-tight tracking-tight tabular-nums',
             compact ? 'text-xl' : 'text-[28px]',
+            // Never red or green: a coloured number reads as a fall or a rise.
+            tint && 'text-foreground',
           )}
         >
           {value}
         </span>
         {unit && <span className="text-sm text-muted-foreground tabular-nums">{unit}</span>}
         {delta && (
-          <span className={cn('text-xs font-medium tabular-nums', TONE_TEXT[delta.tone])}>
+          <span
+            data-slot="kpi-delta"
+            data-tone={delta.tone}
+            className={cn(
+              'text-xs font-medium tabular-nums',
+              tint ? ['rounded-full px-1.5 py-0.5', DELTA_PILL[delta.tone]] : TONE_TEXT[delta.tone],
+            )}
+          >
             {delta.text}
           </span>
         )}
       </div>
+      {/* The card's lines wrap between words, never cut: on a page narrowed by
+          the sidebar and Chat they read "You appear in 247 of 2,3…" (owner,
+          24 Dec 2026). */}
       <div
-        className="truncate text-xs text-muted-foreground"
+        data-slot="kpi-sub"
+        className="break-words text-xs text-muted-foreground"
         title={typeof sub === 'string' ? sub : undefined}
       >
         {sub}
@@ -376,11 +515,13 @@ export function MetricCard({
       ) : quota ? (
         <QuotaBar used={quota.used} limit={quota.limit} label={quota.label} />
       ) : (
-        <Sparkline values={spark ?? []} bad={delta?.tone === 'bad'} />
+        <Sparkline values={spark ?? []} bad={delta?.tone === 'bad'} tint={tint} />
       )}
       {answers && (
-        <div className="-mt-0.5 flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground">
-          <span className="truncate">{answers.text}</span>
+        <div className="-mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1 text-[11px] text-muted-foreground">
+          <span data-slot="kpi-answers-text" className="min-w-0 break-words">
+            {answers.text}
+          </span>
           <span aria-hidden>·</span>
           <button
             type="button"
@@ -416,7 +557,12 @@ export function MetricCard({
             compact ? '-mb-2 py-1.5' : '-mb-2.5 py-2',
           )}
         >
-          <span className="truncate text-muted-foreground">{openActions.text}</span>
+          <span
+            data-slot="kpi-open-actions-text"
+            className="min-w-0 break-words text-muted-foreground"
+          >
+            {openActions.text}
+          </span>
           <span className="ms-auto inline-flex shrink-0 items-center gap-1 font-medium text-foreground">
             {openActions.action}
             <ArrowRight className="h-3 w-3 rtl:rotate-180" aria-hidden />
@@ -427,7 +573,100 @@ export function MetricCard({
   );
 }
 
-// ─── The two rows ─────────────────────────────────────────────────────────────
+// ─── The rail ─────────────────────────────────────────────────────────────────
+
+/**
+ * A card's place on the rail: as many cards as fit by the row's own width,
+ * two, three, four, then five. Its card stretches to the row's height. Never
+ * wider than its share, so a long title (the AI Traffic page's, in Turkish)
+ * goes onto a second line, not a wider card. Each card keeps ~15rem, room
+ * for "TRACKED AI ANSWERS" and its icons on one line, so every number on
+ * the row sits at the same height: three from 48rem, four from 64rem, five
+ * from 80rem. With the sidebar and Chat open the title was cut to
+ * "MENTIO…" (owner, 24 Dec 2026).
+ */
+export const KPI_RAIL_ITEM =
+  'flex min-w-0 shrink-0 basis-[calc((100%-0.75rem)/2)] snap-start @3xl:basis-[calc((100%-1.5rem)/3)] @5xl:basis-[calc((100%-2.25rem)/4)] @7xl:basis-[calc((100%-3rem)/5)] [&>*]:flex-1';
+
+/**
+ * The cards on one row that slides sideways (owner's mockup, 21 Dec 2026):
+ * as many as fit, by the row's own width, and round arrow buttons at its
+ * ends to slide to the rest. An arrow is dimmed at its end of the row, and
+ * neither shows when every card fits. Each card goes in a KPI_RAIL_ITEM;
+ * the AI Traffic page's cards use it too.
+ */
+export function KpiRail({ children }: { children: React.ReactNode }) {
+  const t = useTranslations('insights.kpi');
+  const ref = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ start: true, end: true });
+  const railId = useId();
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => {
+      const max = el.scrollWidth - el.clientWidth;
+      // Right to left, scrollLeft runs from 0 down to −max.
+      const at = Math.abs(el.scrollLeft);
+      setEdges({ start: at <= 1, end: at >= max - 1 });
+    };
+    measure();
+    el.addEventListener('scroll', measure, { passive: true });
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    observer?.observe(el);
+    return () => {
+      el.removeEventListener('scroll', measure);
+      observer?.disconnect();
+    };
+  }, []);
+
+  const slide = (dir: 1 | -1) => {
+    const el = ref.current;
+    if (!el) return;
+    const rtl = getComputedStyle(el).direction === 'rtl';
+    // Most of a view at a time, so the card at the edge stays in sight.
+    el.scrollBy?.({ left: dir * (rtl ? -1 : 1) * el.clientWidth * 0.8, behavior: 'smooth' });
+  };
+  const fits = edges.start && edges.end;
+  const arrow = (dir: 1 | -1) => {
+    const atEnd = dir === -1 ? edges.start : edges.end;
+    const Icon = dir === -1 ? ChevronLeft : ChevronRight;
+    return (
+      <button
+        type="button"
+        data-slot={dir === -1 ? 'kpi-rail-prev' : 'kpi-rail-next'}
+        aria-label={t(dir === -1 ? 'railPrev' : 'railNext')}
+        aria-controls={railId}
+        disabled={atEnd}
+        onClick={() => slide(dir)}
+        className={cn(
+          // Black with a white arrow, so it stands out over the cards (owner,
+          // 22 Dec 2026); the theme's primary, so it turns light in dark mode.
+          'absolute top-1/2 z-10 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-md transition-opacity hover:bg-primary/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-0',
+          dir === -1 ? '-start-3' : '-end-3',
+        )}
+      >
+        <Icon className="h-4 w-4 rtl:rotate-180" aria-hidden />
+      </button>
+    );
+  };
+  return (
+    <div data-slot="kpi-rail" className="@container relative">
+      {!fits && arrow(-1)}
+      <div
+        ref={ref}
+        id={railId}
+        data-slot="kpi-row-main"
+        className="flex snap-x snap-mandatory gap-3 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
+        {children}
+      </div>
+      {!fits && arrow(1)}
+    </div>
+  );
+}
+
+// ─── The cards ────────────────────────────────────────────────────────────────
 
 interface KpiRowsProps {
   summary: InsightsSummary;
@@ -450,12 +689,36 @@ interface KpiRowsProps {
   mentionsHref?: string;
   /** Open actions by the KPI each serves; a card shows its count from one. */
   openActions?: OpenActionCounts | null;
+  /**
+   * The brand's figures are old (lib/brand-freshness): the day they are from
+   * (null when not known) and whether tracking is paused. No card shows a
+   * change; the cards that would say what it is against say the day instead.
+   */
+  stale?: { day: string | null; paused: boolean } | null;
+  /**
+   * The brand's first days (lib/insights-first-days): no card shows a change
+   * or a sparkline, and "vs previous period" reads "first measurement".
+   */
+  firstDays?: boolean;
+  /**
+   * The AI model filter's platform name when it isn't "All": every card then
+   * counts that platform's answers only, and says so, so "240+ answers" isn't
+   * read as every platform's. With onAllPlatforms, a button clears the filter.
+   */
+  platform?: string | null;
+  onAllPlatforms?: () => void;
+  /**
+   * One card alone, without the rail, pins or the platform note: a custom
+   * dashboard's KPI widget (#3643) shows the same card the Overview does.
+   */
+  only?: KpiKey | null;
 }
 
 /**
- * The Insights KPI cards (VIS-003), as in the approved Visibility mockup: four
- * larger cards first (Visibility, Mentions, Citations, Net sentiment), then
- * five smaller ones (Tracked prompts and the rates). Changes are against the
+ * The Insights KPI cards (VIS-003) on one rail (owner's mockup, 21 Dec
+ * 2026): the person's pinned cards first (Tracked prompts, Tracked AI
+ * answers, Visibility, Mentions and Citations until they pin), then share of
+ * voice and the rates, and Net sentiment last. Changes are against the
  * previous period; the values themselves cover every prompt in the window.
  */
 export function KpiRows({
@@ -472,6 +735,11 @@ export function KpiRows({
   onNavigate,
   mentionsHref = '/dashboard/mentions',
   openActions = null,
+  stale = null,
+  firstDays = false,
+  platform = null,
+  onAllPlatforms,
+  only = null,
 }: KpiRowsProps) {
   const t = useTranslations('insights.kpi');
   const locale = useLocale();
@@ -489,17 +757,22 @@ export function KpiRows({
   // shown for so few answers. A card without a value has nothing to qualify.
   const samples = rateSamples(summary);
   const low = (s: RateSample) => s.count < LOW_SAMPLE_ANSWERS;
+  // The answers in the period are never an exact number (owner, 14 Dec
+  // 2026): "Based on 1.6K+ answers", as on Tracked AI answers.
   const rateTip = (tip: string, s: RateSample) =>
-    `${tip} ${t(`sampleTip.${s.of}`, { count: s.count })}`;
+    `${tip} ${t(`sampleTip.${s.of}`, { count: s.count, shown: atLeastCount(s.count, locale) })}`;
   const rateSub = (s: RateSample, sub: React.ReactNode, hasValue = true) =>
     hasValue && low(s)
       ? t(s.of === 'links' ? 'lowSampleLinks' : 'lowSample', { count: s.count })
       : sub;
   // A brand's first measurement has no earlier period: no card shows a
   // change, and Tracked prompts no "+N" new prompts (every prompt is new).
-  const first = isFirstMeasurement({ comparison });
+  // Nor do figures that are old: nothing came in since to move them.
+  // Nor in a brand's first days: a day or two compare next to nothing.
+  const first = isFirstMeasurement({ comparison }) || stale !== null || firstDays;
   const changeOf = (delta: Change | null) => (first ? null : delta);
   const rateDelta = (s: RateSample, delta: Change | null) => (low(s) ? null : changeOf(delta));
+  const neutral = (delta: Change | null): Change | null => delta && { ...delta, tone: 'neutral' };
   // A rate's change is in percentage points: "+5 pts", never a bare "+5"
   // that could be read as five prompts.
   const points = (delta: Change | null): Change | null =>
@@ -555,8 +828,15 @@ export function KpiRows({
             active: f.number(coverage.activePrompts),
           })
         : null;
-  // Under a change, what it is against; nothing without one.
-  const vsPrevious = (change: number | null) => (change === null || first ? null : t('vsPrevious'));
+  // Under a change, what it is against; nothing without one. Old figures say their day.
+  const vsPrevious = (change: number | null) =>
+    stale
+      ? stale.day && t('asOf', { date: stale.day })
+      : firstDays
+        ? t('firstMeasurement')
+        : change === null || first
+          ? null
+          : t('vsPrevious');
 
   const quota =
     trackedPrompts && trackedPrompts.quotaLimit !== -1
@@ -564,46 +844,70 @@ export function KpiRows({
       : null;
   const trackedSub = !trackedPrompts
     ? null
-    : !quota
-      ? t('unlimited', { count: trackedPrompts.quotaUsed })
-      : quota.used > quota.limit
-        ? // Only after a downgrade or a lowered limit: adding stops at the limit.
-          t('overLimit', { count: quota.used - quota.limit })
-        : quota.used === quota.limit
-          ? t('limitReached')
-          : t('slotsLeft', { count: quota.limit - quota.used });
+    : stale?.paused
+      ? // Paused: none of them is tracked now, whatever the plan leaves.
+        t('trackingPaused')
+      : !quota
+        ? t('unlimited', { count: trackedPrompts.quotaUsed })
+        : quota.used > quota.limit
+          ? // Only after a downgrade or a lowered limit: adding stops at the limit.
+            t('overLimit', { count: quota.used - quota.limit })
+          : quota.used === quota.limit
+            ? t('limitReached')
+            : t('slotsLeft', { count: quota.limit - quota.used });
 
+  // No small daily line in a brand's first days: a point or two draw nothing worth reading.
   const daily = <K extends keyof KpiSeriesDay>(key: K) =>
-    series ? series.map((d) => d[key] as number | null) : null;
+    series && !firstDays ? series.map((d) => d[key] as number | null) : null;
 
   // The person's row (profiles.kpi_pins), this browser's copy first so the
-  // row doesn't move when the profile answers.
+  // row doesn't move when the profile answers. A row pinned before Tracked
+  // AI answers existed gets it after Tracked prompts, once: this browser
+  // then remembers, so unpinning it sticks. (Another browser that never
+  // placed it places it once more.)
+  const placedBefore = () => {
+    try {
+      return localStorage.getItem(TRACKED_ANSWERS_PLACED_KEY) === '1';
+    } catch {
+      return true;
+    }
+  };
   const [pins, setPins] = useState<KpiKey[]>(() => {
     try {
-      return (
-        normalizeKpiPins(JSON.parse(localStorage.getItem(KPI_PINS_STORAGE_KEY) ?? 'null')) ?? [
-          ...DEFAULT_KPI_PINS,
-        ]
+      const local = normalizeKpiPins(
+        JSON.parse(localStorage.getItem(KPI_PINS_STORAGE_KEY) ?? 'null'),
       );
+      if (!local) return [...DEFAULT_KPI_PINS];
+      return (!placedBefore() && placeTrackedAnswers(local)) || local;
     } catch {
       return [...DEFAULT_KPI_PINS];
     }
   });
-  const [showAll, setShowAll] = useState(false);
   useEffect(() => {
+    // One card alone has no row, so it needs no pins.
+    if (only) return;
     let live = true;
     void readKpiPins().then((saved) => {
       if (!live || !saved) return;
-      setPins(saved);
+      const placed = placedBefore() ? null : placeTrackedAnswers(saved);
+      const row = placed ?? saved;
+      setPins(row);
       try {
-        localStorage.setItem(KPI_PINS_STORAGE_KEY, JSON.stringify(saved));
+        localStorage.setItem(KPI_PINS_STORAGE_KEY, JSON.stringify(row));
+        localStorage.setItem(TRACKED_ANSWERS_PLACED_KEY, '1');
       } catch {}
+      if (placed) void saveKpiPins(placed);
     });
     return () => {
       live = false;
     };
-  }, []);
-  const rest = unpinnedKpis(pins);
+  }, [only]);
+  // No Net sentiment card, pinned or not, when staff turned the brand's
+  // sentiment off (00622): every answer is saved neutral then.
+  const sentimentShown = useSentimentShown();
+  const hidden = (key: KpiKey) => !sentimentShown && key === 'netSentiment';
+  // Every card on one rail: the pinned first, Net sentiment last (owner, 21 Dec 2026).
+  const rail = kpiRail(pins).filter((key) => !hidden(key));
   const togglePin = (key: KpiKey) => {
     const change = toggleKpiPin(pins, key);
     const name = t(key);
@@ -624,18 +928,17 @@ export function KpiRows({
           : t('pinned', { metric: name }),
     );
   };
-  const pinFor = (key: KpiKey, pinned: boolean, order?: number) => ({
+  const pinFor = (key: KpiKey, pinned: boolean) => ({
     pinned,
-    order,
-    alwaysShown: !pinned || order !== undefined,
+    alwaysShown: false,
     label: t(pinned ? 'unpinLabel' : 'pinLabel', { metric: t(key) }),
     onToggle: () => togglePin(key),
   });
 
-  // The eleven cards, by key; the row and "Show all" place them.
+  // The twelve cards, by key; the row and "Show all" place them.
   const CARDS: Record<
     KpiKey,
-    (extra: Pick<MetricCardProps, 'pin' | 'size' | 'openActions'>) => React.ReactElement
+    (extra: Pick<MetricCardProps, 'pin' | 'size' | 'openActions' | 'tint'>) => React.ReactElement
   > = {
     visibility: (extra) => (
       <MetricCard
@@ -663,13 +966,16 @@ export function KpiRows({
               : t('lowSample', { count: samples.visibility.count })
             : visibilitySub
         }
-        spark={trend ? trend.points.map((p) => p.values.you ?? null) : null}
+        spark={trend && !firstDays ? trend.points.map((p) => p.values.you ?? null) : null}
         onClick={() => onBreakdown('visibility')}
         {...formulaFor('visibility', t('visibility'))}
         answers={seeAnswers(
           'visibility',
           summary.totalResults,
-          t('basedOnAnswers', { count: summary.totalResults }),
+          t('basedOnAnswers', {
+            count: summary.totalResults,
+            shown: atLeastCount(summary.totalResults, locale),
+          }),
         )}
         clickLabel={t('viewBreakdown', { metric: t('visibility') })}
         {...extra}
@@ -769,6 +1075,30 @@ export function KpiRows({
         }
         onClick={() => onNavigate('/dashboard/prompts')}
         clickLabel={t('openPrompts')}
+        {...extra}
+      />
+    ),
+    trackedAnswers: (extra) => (
+      <MetricCard
+        label={t('trackedAnswers')}
+        tooltip={t('trackedAnswersTip')}
+        icon={MessagesSquare}
+        // Never the exact count (owner, 14 Dec 2026): rounded down, such
+        // as "19K+".
+        value={atLeastCount(summary.totalResults, locale)}
+        // More answers come from more prompts or platforms, neither good
+        // nor bad in itself: a neutral change, as Tracked prompts' new ones.
+        delta={changeOf(
+          neutral(upIsGood(summary.answersChange ?? null, { percent: true, locale })),
+        )}
+        // A platform filter: whose answers these are comes before what they're against.
+        sub={
+          platform
+            ? t('platformOnly', { platform })
+            : (vsPrevious(summary.answersChange ?? null) ?? t('trackedAnswersSub'))
+        }
+        onClick={() => onBreakdown('visibility', 'answers')}
+        clickLabel={t('openAnswers')}
         {...extra}
       />
     ),
@@ -879,58 +1209,61 @@ export function KpiRows({
     ),
   };
 
+  if (only) {
+    if (hidden(only)) return null;
+    return (
+      <>
+        {CARDS[only]({ openActions: actionsFor(only), tint: tintOf(only) })}
+        <FormulaDialog
+          open={formula !== null}
+          onOpenChange={(next) => {
+            if (!next) setFormula(null);
+          }}
+          section={formula}
+          samples={formulaSamples}
+        />
+      </>
+    );
+  }
+
   return (
     <section aria-label={t('sectionLabel')} className="flex flex-col gap-3">
-      {/* The pinned cards: one row on wide screens, three and two below. */}
-      <div
-        data-slot="kpi-row-main"
-        className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5"
-      >
-        {pins.map((key, index) => (
-          <Fragment key={key}>
-            {CARDS[key]({
-              pin: pinFor(key, true, showAll ? index + 1 : undefined),
-              openActions: actionsFor(key),
-            })}
-          </Fragment>
-        ))}
-      </div>
-      <div className="-mt-1.5 flex justify-end">
-        <button
-          type="button"
-          data-slot="kpi-show-all"
-          aria-expanded={showAll}
-          onClick={() => setShowAll((open) => !open)}
-          className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      {platform && (
+        <div
+          data-slot="kpi-platform-note"
+          className="-mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground"
         >
-          {showAll ? t('showLess') : t('showAll', { count: KPI_KEYS.length })}
-          <ChevronDown
-            className={cn('h-3 w-3 transition-transform', showAll && 'rotate-180')}
-            aria-hidden
-          />
-        </button>
-      </div>
-
-      {showAll && rest.length > 0 && (
-        <div className="-mt-1.5 flex flex-col gap-2">
-          <p className="text-xs text-muted-foreground">{t('pinHint', { max: MAX_KPI_PINS })}</p>
-          {/* The rest, smaller, each with its Pin. */}
-          <div
-            data-slot="kpi-row-more"
-            className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5"
-          >
-            {rest.map((key) => (
-              <Fragment key={key}>
-                {CARDS[key]({
-                  size: 'compact',
-                  pin: pinFor(key, false),
-                  openActions: actionsFor(key),
-                })}
-              </Fragment>
-            ))}
-          </div>
+          <Filter className="h-3 w-3 shrink-0" aria-hidden />
+          <span>
+            <span className="font-medium text-foreground">{t('platformOnly', { platform })}</span>
+            {' · '}
+            {t('platformNote', { platform })}
+          </span>
+          {onAllPlatforms && (
+            <button
+              type="button"
+              data-slot="kpi-all-platforms"
+              onClick={onAllPlatforms}
+              className="rounded-sm font-medium text-foreground underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {t('showAllPlatforms')}
+            </button>
+          )}
         </div>
       )}
+      <KpiRail>
+        {rail.map((key) => (
+          <div key={key} data-slot="kpi-rail-item" className={KPI_RAIL_ITEM}>
+            {CARDS[key]({
+              // Net sentiment stays last, so it has no pin to move it forward.
+              pin: key === 'netSentiment' ? undefined : pinFor(key, pins.includes(key)),
+              openActions: actionsFor(key),
+              // Its group's tone; only the change pill is green or red.
+              tint: tintOf(key),
+            })}
+          </div>
+        ))}
+      </KpiRail>
 
       <FormulaDialog
         open={formula !== null}

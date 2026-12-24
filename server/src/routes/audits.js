@@ -68,6 +68,17 @@ import { brandFactsFor, generateRecommendations } from '../lib/audit/recommendat
 import { readBrandRules } from '../lib/brand-rules-read.js';
 import { scoreAudit } from '../lib/audit/scorer.js';
 import { signalsByKey, TOTAL_SIGNALS, RUBRIC_VERSION } from '../lib/audit/rubric.js';
+import { readOutline, safePageOutline } from '../lib/audit/page-outline.js';
+import { auditCitationDrop } from '../lib/audit/citation-drop.js';
+import {
+  aimedPrompts,
+  otherPrompts,
+  siteTypeOf,
+  suggestedPrompts,
+  textKey,
+  visibilityByPrompt,
+} from '../lib/audit/target-prompts.js';
+import { isExpiredBusinessHubRow } from '../lib/business-hub/topic-prompts.js';
 
 const router = Router();
 
@@ -229,14 +240,14 @@ async function countIssues(auditIds) {
 async function readAuditBrand(brandId) {
   const read = await supabaseAdmin
     .from('brands')
-    .select('name, description, trusted_sources')
+    .select('name, description, language, trusted_sources')
     .eq('id', brandId)
     .single();
   const missing =
     (read.error?.code === '42703' || read.error?.code === 'PGRST204') &&
     (read.error.message ?? '').includes('trusted_sources');
   return missing
-    ? supabaseAdmin.from('brands').select('name, description').eq('id', brandId).single()
+    ? supabaseAdmin.from('brands').select('name, description, language').eq('id', brandId).single()
     : read;
 }
 
@@ -315,15 +326,23 @@ async function googleEligibilityOf(ctx, { brandId, url, auditId }) {
 const missingColumn = (error, column) =>
   (error?.code === '42703' || error?.code === 'PGRST204') && (error.message ?? '').includes(column);
 
+/** Columns an audit completes without on a database that doesn't have them yet. */
+const OPTIONAL_AUDIT_COLUMNS = ['google_eligibility', 'page_outline'];
+
 /**
  * Marks an audit completed with what it found. A database without the
- * Google eligibility column yet (00574) completes it without the group.
+ * Google eligibility column (00574) or the page outline's (00604) yet
+ * completes it without them.
  */
 async function completeAudit(auditId, fields) {
-  const { error } = await supabaseAdmin.from('site_audits').update(fields).eq('id', auditId);
-  if (!missingColumn(error, 'google_eligibility')) return { error };
-  const { google_eligibility: _group, ...rest } = fields;
-  return supabaseAdmin.from('site_audits').update(rest).eq('id', auditId);
+  let row = fields;
+  for (;;) {
+    const { error } = await supabaseAdmin.from('site_audits').update(row).eq('id', auditId);
+    const missing = OPTIONAL_AUDIT_COLUMNS.find((c) => c in row && missingColumn(error, c));
+    if (!missing) return { error };
+    const { [missing]: _dropped, ...rest } = row;
+    row = rest;
+  }
 }
 
 /**
@@ -344,7 +363,8 @@ async function runAuditJob(
   siteFiles = createSiteFiles(),
 ) {
   try {
-    // The brand name is needed for the Wikidata brand-entity lookup. The page
+    // The brand's name, domains and language are needed for the Wikidata
+    // brand-entity lookup, which matches the brand by its domain. The page
     // is otherwise evaluated entirely on its own terms — the LLM infers the
     // page's own target topic from its content, so an arbitrary URL (a
     // competitor blog, any page) is never judged against this brand's topics.
@@ -373,7 +393,13 @@ async function runAuditJob(
       evaluateLlmSignals(ctx, {
         lastVerdicts: () => lastPageVerdicts(brandId, ctx.url, LLM_SIGNAL_KEYS),
       }),
-      evaluateBrandEntity(brandRow?.name),
+      evaluateBrandEntity({
+        brandId,
+        name: brandRow?.name,
+        domains: domainRows,
+        language: brandRow?.language,
+        ctx,
+      }),
     ]);
     const results = [...deterministic, ...llm.results, brandEntity];
 
@@ -415,6 +441,8 @@ async function runAuditJob(
       signals_total: TOTAL_SIGNALS,
       recommendations,
       google_eligibility: googleEligibility,
+      // What the page's Target prompts read whether it answers a prompt from (00604).
+      page_outline: safePageOutline(ctx),
       completed_at: new Date().toISOString(),
     });
     // Don't let a failed completion update leave the row stuck in 'running'.
@@ -1778,6 +1806,173 @@ router.get('/site-trust', async (req, res) => {
   }
 });
 
+/** The days a page's target prompts count their answers over. */
+const TARGET_VISIBILITY_DAYS = 7;
+/** Prompt ids per read of their target URLs or answers. */
+const PROMPT_ID_CHUNK = 100;
+
+/** An audit as its Target prompts read it; without the outline on a database before 00604. */
+async function readTargetAudit(id) {
+  const columns = 'id, brand_id, url, final_url, status';
+  const read = await supabaseAdmin
+    .from('site_audits')
+    .select(`${columns}, page_outline`)
+    .eq('id', id)
+    .maybeSingle();
+  if (!missingColumn(read.error, 'page_outline')) return read;
+  return supabaseAdmin.from('site_audits').select(columns).eq('id', id).maybeSingle();
+}
+
+/** Every row a read keyed by prompt ids returns, the ids read in chunks side by side. */
+async function readByPromptIds(table, ids, read) {
+  const chunks = [];
+  for (let i = 0; i < ids.length; i += PROMPT_ID_CHUNK)
+    chunks.push(ids.slice(i, i + PROMPT_ID_CHUNK));
+  const reads = await Promise.all(
+    chunks.map((chunk) => readAllRpcRows(table, (from, to) => read(chunk).range(from, to))),
+  );
+  const failed = reads.find((r) => r.error);
+  if (failed) throw failed.error;
+  return reads.flatMap((r) => r.data ?? []);
+}
+
+/** Answers per prompt over the last TARGET_VISIBILITY_DAYS, and those naming the brand. */
+async function targetVisibility(brandId, promptIds) {
+  const since = new Date(Date.now() - TARGET_VISIBILITY_DAYS * 24 * 60 * 60 * 1000).toISOString();
+  const rows = await readByPromptIds('prompt_results', promptIds, (chunk) =>
+    supabaseAdmin
+      .from('prompt_results')
+      .select('id, prompt_id, mention_count')
+      .eq('brand_id', brandId)
+      .in('prompt_id', chunk)
+      .neq('platform', 'chatgpt-shopping')
+      .gte('created_at', since)
+      .order('id', { ascending: true }),
+  );
+  // A row read twice at a page boundary counts once.
+  return visibilityByPrompt([...new Map(rows.map((r) => [r.id, r])).values()]);
+}
+
+// GET /api/audits/:id/target-prompts — the audited page's Target prompts
+// (lib/audit/target-prompts.js): the tracked prompts aimed at it, whether it
+// answers each and their visibility over the last 7 days, the suggested
+// prompts that fit it, and the brand's other tracked prompts to aim at it.
+// Every read is keyed by the audit's brand, which the caller must reach.
+router.get('/:id/target-prompts', async (req, res) => {
+  const userId = req.user?.id;
+  try {
+    const { data: audit, error: auditErr } = await readTargetAudit(req.params.id);
+    if (auditErr) throw auditErr;
+    if (!audit) return res.status(404).json({ success: false, message: 'Audit not found' });
+    await assertBrandAccess(audit.brand_id, userId);
+
+    const brandId = audit.brand_id;
+    const pageUrl = audit.final_url ?? audit.url;
+    const outline = readOutline(audit.page_outline);
+    const [brand, primary, prompts, sitePages, suggestions] = await Promise.all([
+      supabaseAdmin.from('brands').select('site_type').eq('id', brandId).maybeSingle(),
+      primaryDomainOf(brandId),
+      readAllRpcRows('prompts', (from, to) =>
+        supabaseAdmin
+          .from('prompts')
+          .select('id, text, prompt_sets!inner(brand_id)')
+          .eq('prompt_sets.brand_id', brandId)
+          .eq('is_active', true)
+          .order('id', { ascending: true })
+          .range(from, to),
+      ),
+      supabaseAdmin
+        .from('site_pages')
+        .select('url, title, h1, description')
+        .eq('brand_id', brandId),
+      supabaseAdmin
+        .from('prompt_suggestions')
+        .select('id, suggested_text, topic_name, est_volume, source, source_data, expires_at')
+        .eq('brand_id', brandId)
+        .eq('status', 'new'),
+    ]);
+    for (const read of [brand, prompts, sitePages, suggestions]) if (read.error) throw read.error;
+
+    const tracked = (prompts.data ?? [])
+      .filter((p) => typeof p.text === 'string' && p.text.trim())
+      .map((p) => ({ id: p.id, text: p.text }));
+    const targetUrls = await readByPromptIds(
+      'prompt_target_urls',
+      tracked.map((p) => p.id),
+      (chunk) =>
+        supabaseAdmin
+          .from('prompt_target_urls')
+          .select('id, prompt_id, url')
+          .in('prompt_id', chunk)
+          .order('id', { ascending: true }),
+    );
+    const aimed = aimedPrompts({
+      pageUrl,
+      prompts: tracked,
+      targetUrls,
+      sitePages: sitePages.data ?? [],
+      outline,
+    });
+    const visibility = await targetVisibility(
+      brandId,
+      aimed.rows.map((r) => r.promptId),
+    );
+    const now = Date.now();
+    const siteType = siteTypeOf(brand.data?.site_type);
+    const suggested = suggestedPrompts({
+      pageUrl,
+      primaryHost: normStoredDomain(primary),
+      suggestions: (suggestions.data ?? []).filter((r) => !isExpiredBusinessHubRow(r, now)),
+      trackedTexts: new Set(tracked.map((p) => textKey(p.text))),
+      sitePages: sitePages.data ?? [],
+      outline,
+      siteType,
+    });
+
+    return res.json({
+      success: true,
+      targetPrompts: {
+        pageUrl,
+        siteType,
+        // Whether "does the page answer it" could be read: audits before 00604 kept no outline.
+        answerRead: outline !== null,
+        aimed: aimed.rows.map((row) => ({
+          ...row,
+          visibility: visibility.get(row.promptId) ?? { mentioned: 0, answers: 0 },
+        })),
+        aimedTotal: aimed.total,
+        visibilityDays: TARGET_VISIBILITY_DAYS,
+        suggested: suggested.rows,
+        suggestedTotal: suggested.total,
+        trackedTotal: tracked.length,
+        others: otherPrompts(tracked, new Set(aimed.ids)),
+      },
+    });
+  } catch (err) {
+    if (err.status) {
+      return res.status(err.status).json({ success: false, message: err.message });
+    }
+    req.log.error({ err }, 'audit target prompts failed');
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// Use the same brand-scoped predecessor for the score, citations and checks.
+// Read only stored signal values, never the previous audit's evidence.
+async function readPreviousReport(audit, previous) {
+  if (!previous?.auditId) return null;
+  const { data, error } = await supabaseAdmin
+    .from('site_audits')
+    .select(
+      'id, created_at, status, google_eligibility, audit_signal_results(signal_key, status, score)',
+    )
+    .eq('id', previous.auditId)
+    .eq('brand_id', audit.brand_id)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return data;
+}
+
 // GET /api/audits/:id — fetch one stored audit with its signals
 router.get('/:id', async (req, res) => {
   const userId = req.user?.id;
@@ -1815,15 +2010,39 @@ router.get('/:id', async (req, res) => {
     }
     const history = historyResult && !historyResult.error ? (historyResult.data ?? []) : null;
     const previous = history ? findPreviousCompletedAudit(history, id) : null;
+    // Citations that dropped after the page's text changed since its previous
+    // audit (#3534). Best-effort: the report never fails over it.
+    const earlier = await readPreviousReport(audit, previous).catch((err) => {
+      req.log.warn({ err, auditId: id }, 'previous audit report read failed');
+      return null;
+    });
+    // An earlier audit without stored signal rows has nothing to compare:
+    // null, not [], so the report doesn't call every check new.
+    const previousSignals = earlier?.audit_signal_results?.length
+      ? earlier.audit_signal_results.map((row) => ({
+          key: row.signal_key,
+          status: row.status,
+          score: row.score == null ? null : Number(row.score),
+        }))
+      : null;
+    const citationDrop =
+      audit.google_eligibility?.mainHash && earlier
+        ? await auditCitationDrop(audit, earlier).catch((err) => {
+            req.log.warn({ err, auditId: id }, 'audit citation drop read failed');
+            return null;
+          })
+        : null;
 
     return res.json({
       success: true,
       audit: {
         ...assembleAudit(audit, signalRows ?? []),
+        previousSignals,
         previousScore: previous?.totalScore ?? null,
         previousCreatedAt: previous?.createdAt ?? null,
         // The page's scores up to this audit, for the score's range (customer priorities item 1).
         pageTrend: history ? pageTrendUpTo(history, id) : [],
+        citationDrop,
       },
     });
   } catch (err) {
@@ -1959,7 +2178,12 @@ router.delete('/:id', async (req, res) => {
 
     await assertBrandAccess(audit.brand_id, userId);
     // Deleting for good is admins' and managers' (2026-11-03); running audits stays everyone's.
-    await assertRole(userId, MANAGER_ROLES, 'Only admins and managers can delete an audit.');
+    await assertRole(
+      userId,
+      MANAGER_ROLES,
+      'Only admins and managers can delete an audit.',
+      'daily',
+    );
 
     const { error } = await supabaseAdmin.from('site_audits').delete().eq('id', id);
     if (error) throw error;

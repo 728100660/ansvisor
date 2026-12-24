@@ -32,14 +32,42 @@ vi.mock('@/lib/visibility-reads', () => ({
   getInsightsOpportunities: actions.getInsightsOpportunities,
   getTopics: actions.getTopics,
   // Data health's own read: nothing tracked, so its card shows its empty state.
-  getDataHealth: async () => ({ rows: [], expected: 0, received: 0, missing: 0, percent: null }),
+  getDataHealth: async () => ({
+    rows: [],
+    expected: 0,
+    received: 0,
+    caughtUp: 0,
+    missing: 0,
+    percent: null,
+  }),
+  getRepeatGaps: async () => ({ gaps: [], noOverview: [] }),
 }));
 vi.mock('@/lib/actions/tracking', () => ({ exportPromptResults: actions.exportPromptResults }));
+// The Export menu's background exports (00633): none here.
+vi.mock('@/lib/actions/answer-exports', () => ({
+  listAnswerExports: vi.fn(async () => ({ ok: true, exports: [] })),
+  startAnswerExport: vi.fn(),
+  estimateAnswerExport: vi.fn(async () => ({ ok: true, answers: 0, bytes: 0 })),
+  cancelAnswerExport: vi.fn(),
+  retryAnswerExport: vi.fn(),
+  answerExportDownloadUrl: vi.fn(),
+}));
 // The cards' "N open actions" (lib/insights-kpi-actions.ts): none here.
 vi.mock('@/lib/actions/open-actions-by-kpi', () => ({
   getOpenActionCountsByKpi: vi.fn(async () => ({})),
 }));
 vi.mock('@/hooks/use-first-run', () => ({ useFirstRun: () => null }));
+// Whether the brand's figures are old (lib/brand-freshness): current unless a test says so.
+const fresh = vi.hoisted(() => ({
+  value: { stale: false, paused: false, lastDataAt: null as string | null },
+  day: null as string | null,
+}));
+vi.mock('@/components/providers/brand-freshness-provider', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useBrandFreshness: () => fresh.value,
+  useStaleDay: () => fresh.day,
+  useStaleRangeLabel: () => (fresh.day ? `Last data: ${fresh.day}` : undefined),
+}));
 // What the page tells Chat's side panel, last; and the panel itself, where a test gives one.
 const chatPage = vi.hoisted(() => ({ last: undefined as unknown }));
 const chatPanel = vi.hoisted(() => ({
@@ -97,6 +125,8 @@ vi.mock('./_summary-line', () => ({
   SummaryLine: ({ trailing }: { trailing?: ReactNode }) => <p>SUMMARY{trailing}</p>,
 }));
 vi.mock('./_trend-card', () => ({ TrendCard: () => <div>TREND</div> }));
+vi.mock('./_rivals-card', () => ({ RivalsCard: () => <div>RIVALS</div> }));
+vi.mock('./_share-of-voice-card', () => ({ ShareOfVoiceCard: () => <div>SOV</div> }));
 // The leaderboard's props, as the page last gave them.
 const leaderboard = vi.hoisted(() => ({
   props: null as null | { competitorsHref?: (competitorId?: string) => string },
@@ -109,6 +139,16 @@ vi.mock('./_leaderboard', () => ({
 }));
 vi.mock('./_platform-table', () => ({ PlatformTable: () => <div>PLATFORMS</div> }));
 vi.mock('./_why-changed', () => ({ WhyChanged: () => <div>WHY</div> }));
+vi.mock('./_rival-alerts', () => ({ RivalAlerts: () => null }));
+vi.mock('./_value-cards', () => ({
+  ValueCards: () => (
+    <div>
+      THIS MONTH<span>EARNED</span>
+    </div>
+  ),
+  // The cards stand at the top here; their placement for a new brand has its own tests.
+  useValueCardsEarly: () => null,
+}));
 vi.mock('./_topic-heatmap', () => ({ TopicHeatmap: () => <div>TOPICS</div> }));
 // The Opportunities card, with what the page last gave it.
 const opportunitiesCard = vi.hoisted(() => ({ props: null as null | Record<string, unknown> }));
@@ -253,6 +293,8 @@ const retryButton = () =>
   [...container.querySelectorAll('button')].find((b) => b.textContent === 'Retry');
 
 beforeEach(() => {
+  fresh.value = { stale: false, paused: false, lastDataAt: null };
+  fresh.day = null;
   plan.isCloud = true;
   role = 'analyst';
   chatPanel.current = null;
@@ -268,7 +310,7 @@ beforeEach(() => {
   actions.getBrandFilterOptions.mockClear();
   actions.getInsightsOpportunities.mockClear();
   userState.hidden = {};
-  window.localStorage.removeItem('ansvisor:first-moves-hidden:b1');
+  window.localStorage.removeItem('ansvisor:first-moves-open:b1');
   userState.readUserBrandState.mockReset();
   userState.readUserBrandState.mockImplementation(async () => ({
     navSeen: {},
@@ -319,6 +361,11 @@ describe('the Overview tab while it loads', () => {
     await act(async () => answer(insights()));
     expect(container.querySelector('[data-testid="overview-skeleton"]')).toBeNull();
     expect(container.textContent).toContain('KPI CARDS');
+    // Plan v3 items 4 and 5: the month's work, then what we earned you, above the metric cards.
+    const text = container.textContent ?? '';
+    expect(text.indexOf('THIS MONTH')).toBeGreaterThan(-1);
+    expect(text.indexOf('THIS MONTH')).toBeLessThan(text.indexOf('EARNED'));
+    expect(text.indexOf('EARNED')).toBeLessThan(text.indexOf('KPI CARDS'));
   });
 
   it('sends its reads side by side: the figures, the filters’ choices and topics, the Opportunities card', async () => {
@@ -899,6 +946,8 @@ describe('what to do first', () => {
     container.querySelector<HTMLButtonElement>(`button[data-action="visibility.${name}"]`);
 
   beforeEach(() => {
+    // The band starts as one line (12 Dec 2026): these look inside it, opened before.
+    userState.hidden = { 'first-moves-open': null };
     // The mock's own type has room for no suggestion (an empty list).
     actions.getInsightsOpportunities.mockResolvedValueOnce({
       suggestions: [suggested('a'), suggested('b')],
@@ -918,6 +967,18 @@ describe('what to do first', () => {
       (d) => d.textContent === 'KPI CARDS',
     )!;
     expect(band()!.compareDocumentPosition(cards) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('is the dated summary line alone for a brand whose figures are old: no goal, no moves (owner, 11 Dec 2026)', async () => {
+    fresh.value = { stale: true, paused: true, lastDataAt: '2026-10-08T03:00:00Z' };
+    fresh.day = 'Oct 8';
+    actions.getInsightsData.mockResolvedValue(withFirstMoves());
+    await render();
+    const stale = container.querySelector('[data-slot="first-moves-stale"]');
+    expect(stale?.textContent).toBe('SUMMARY');
+    expect(band()).toBeNull();
+    expect(container.querySelector('[data-slot="first-moves-goal"]')).toBeNull();
+    expect(moves()).toHaveLength(0);
   });
 
   it('sets the next goal as Competitors does: the brand above, the points to go and how far you are', async () => {
@@ -982,6 +1043,9 @@ describe('what to do first', () => {
     expect(moves()[1].textContent).toContain('You 0.6 · Profound 60.0 · your biggest topic gap');
     expect(moves()[2].textContent).toContain('Track the “AI Citations” prompts');
     expect(moves()[2].textContent).toContain("2 prompts you don't track");
+    // No search volume on the move: guessed for a new brand, it can read
+    // absurdly high (owner, 12 Dec 2026).
+    expect(moves()[2].textContent).not.toContain('/mo');
     expect(action('firstMovesPlan')!.textContent).toBe('Build my plan');
     expect(action('firstMovesContent')!.textContent).toBe('Create content');
     expect(action('firstMovesTrack')!.textContent).toBe('Review & track');
@@ -1024,6 +1088,28 @@ describe('what to do first', () => {
     expect(moves().map((move) => move.getAttribute('data-move'))).toEqual(['platform']);
   });
 
+  describe('a single move', () => {
+    const list = () => container.querySelector('[data-slot="first-moves-list"]')!;
+
+    it('sits in the middle of its column, not at the top (owner, 12 Dec 2026)', async () => {
+      chatPanel.current = { available: true, open: false, fill: vi.fn(), toggle: vi.fn() };
+      actions.getInsightsData.mockResolvedValue(withFirstMoves());
+      await render();
+      expect(moves()).toHaveLength(1);
+      expect(list().className).toContain('min-[1100px]:justify-center');
+    });
+
+    it('but two moves stay at the top', async () => {
+      role = 'manager';
+      actions.getInsightsData.mockResolvedValue(withFirstMoves());
+      await render();
+      const onHandled = opportunitiesCard.props!.onHandled as (ids: string[]) => void;
+      await act(async () => onHandled(['a', 'b']));
+      expect(moves()).toHaveLength(2);
+      expect(list().className).not.toContain('justify-center');
+    });
+  });
+
   it('at #1 is to stay #1, with how far behind the nearest rival is', async () => {
     actions.getInsightsData.mockResolvedValue(
       withFirstMoves([own(50.1), ranked('Profound', 45.9), ranked('Peec AI', 33.2)]),
@@ -1056,18 +1142,55 @@ describe('what to do first', () => {
     expect(container.textContent).toContain('SUMMARY');
   });
 
-  describe('hidden by the person', () => {
+  describe('one line until the person opens it', () => {
     const hidden = () => container.querySelector('[data-slot="first-moves-hidden"]');
     const hide = () =>
       container.querySelector<HTMLButtonElement>('button[aria-label="Hide suggestions"]');
+    /** The page closed and opened again: the band's own read, Opportunities', comes once. */
+    const again = async () => {
+      act(() => root.unmount());
+      root = createRoot(container);
+      actions.getInsightsOpportunities.mockResolvedValueOnce({
+        suggestions: [suggested('a'), suggested('b')],
+        trackedTopicIds: ['t1', 't2'],
+        contentUsage: null,
+      } as never);
+      await render();
+    };
+
+    it('starts as one line with no choice kept, and Show suggestions opens it and keeps it', async () => {
+      userState.hidden = {};
+      actions.getInsightsData.mockResolvedValue(withFirstMoves());
+      await render();
+      expect(userState.readUserBrandState).toHaveBeenCalledWith('b1');
+      expect(band()).toBeNull();
+      expect(container.querySelector('[data-slot="first-moves-goal"]')).toBeNull();
+      expect(container.textContent).not.toContain('Your next goal');
+      // Folded, it keeps the band's dark goal card, narrower, with the summary line.
+      expect(hidden()!.hasAttribute('data-goal-card')).toBe(true);
+      expect(hidden()!.textContent).toContain('SUMMARY');
+      expect(action('firstMovesShow')!.textContent).toBe('Show suggestions');
+      await act(async () => action('firstMovesShow')!.click());
+      expect(userState.hideCard).toHaveBeenCalledWith('b1', 'first-moves-open', null);
+      expect(hidden()).toBeNull();
+      expect(band()).not.toBeNull();
+      expect(document.activeElement).toBe(hide());
+    });
+
+    it('stays open on the next visit when the person opened it', async () => {
+      actions.getInsightsData.mockResolvedValue(withFirstMoves());
+      await render();
+      expect(band()).not.toBeNull();
+      expect(hidden()).toBeNull();
+      expect(container.querySelector('[data-slot="first-moves-goal"]')).not.toBeNull();
+    });
 
     it('Hide folds the whole band, the goal too, into the summary line, kept for the person', async () => {
       actions.getInsightsData.mockResolvedValue(withFirstMoves());
       await render();
-      expect(userState.readUserBrandState).toHaveBeenCalledWith('b1');
       expect(hide()!.getAttribute('data-action')).toBe('visibility.firstMovesHide');
       await act(async () => hide()!.click());
-      expect(userState.hideCard).toHaveBeenCalledWith('b1', 'first-moves', null);
+      expect(userState.showCard).toHaveBeenCalledWith('b1', 'first-moves-open');
       expect(band()).toBeNull();
       expect(container.querySelector('[data-slot="first-moves-goal"]')).toBeNull();
       expect(container.textContent).not.toContain('Your next goal');
@@ -1077,38 +1200,46 @@ describe('what to do first', () => {
       expect(document.activeElement).toBe(action('firstMovesShow'));
     });
 
-    it('stays hidden on the next visit, and Show suggestions brings it back', async () => {
+    it('stays one line on the next visit when the person hid it', async () => {
+      // As hidden before it started as one line, too.
       userState.hidden = { 'first-moves': null };
-      actions.getInsightsData.mockResolvedValue(withFirstMoves());
-      await render();
-      expect(band()).toBeNull();
-      // Folded, it keeps the band's dark goal card, narrower.
-      expect(hidden()!.hasAttribute('data-goal-card')).toBe(true);
-      expect(action('firstMovesShow')!.textContent).toBe('Show suggestions');
-      await act(async () => action('firstMovesShow')!.click());
-      expect(userState.showCard).toHaveBeenCalledWith('b1', 'first-moves');
-      expect(hidden()).toBeNull();
-      expect(band()).not.toBeNull();
-      expect(document.activeElement).toBe(hide());
-    });
-
-    it('opens folded on the way back, before the saved choice is read again', async () => {
-      window.localStorage.setItem('ansvisor:first-moves-hidden:b1', '1');
-      userState.readUserBrandState.mockImplementation(() => new Promise(() => {}));
+      window.localStorage.setItem('ansvisor:first-moves-open:b1', '0');
       actions.getInsightsData.mockResolvedValue(withFirstMoves());
       await render();
       expect(band()).toBeNull();
       expect(hidden()).not.toBeNull();
     });
 
+    it('is one line before the kept choice is read, unless this browser knows it open', async () => {
+      userState.readUserBrandState.mockImplementation(() => new Promise(() => {}));
+      actions.getInsightsData.mockResolvedValue(withFirstMoves());
+      await render();
+      expect(band()).toBeNull();
+      expect(hidden()).not.toBeNull();
+
+      window.localStorage.setItem('ansvisor:first-moves-open:b1', '1');
+      await again();
+      expect(band()).not.toBeNull();
+      expect(hidden()).toBeNull();
+    });
+
     it('goes back, with a toast, when the choice does not save', async () => {
       const { toast } = await import('sonner');
-      userState.hideCard.mockResolvedValue({ ok: false, error: 'failed' });
+      userState.showCard.mockResolvedValue({ ok: false, error: 'failed' });
       actions.getInsightsData.mockResolvedValue(withFirstMoves());
       await render();
       await act(async () => hide()!.click());
       expect(band()).not.toBeNull();
       expect(toast.error).toHaveBeenCalledWith("Couldn't hide the suggestions. Try again.");
+
+      userState.hidden = {};
+      userState.hideCard.mockResolvedValue({ ok: false, error: 'failed' });
+      window.localStorage.removeItem('ansvisor:first-moves-open:b1');
+      await again();
+      await act(async () => action('firstMovesShow')!.click());
+      expect(band()).toBeNull();
+      expect(hidden()).not.toBeNull();
+      expect(toast.error).toHaveBeenCalledWith("Couldn't show the suggestions. Try again.");
     });
   });
 });
@@ -1152,5 +1283,45 @@ describe('the Share of funnel card', () => {
     actions.getInsightsData.mockResolvedValue(insights());
     await render();
     expect(card()).toBeNull();
+  });
+});
+
+// ─── A brand's first days (the owner's mockup, 17 Dec 2026) ─────────────────
+
+describe("a brand's first days", () => {
+  const brandCreated = (createdAt: string) =>
+    useBrandStore.setState({
+      brands: [
+        { id: 'b1', name: 'Brewline Coffee', slug: 'brewline', domains: [], createdAt } as never,
+      ],
+      activeBrandId: 'b1',
+    });
+  const block = (text: string) =>
+    [...container.querySelectorAll('div')].find((d) => d.textContent === text)!;
+  const follows = (a: Node, b: Node) =>
+    Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+  it('puts the comparison above the KPI cards, the first measurement in the trend’s place', async () => {
+    brandCreated(new Date().toISOString());
+    actions.getInsightsData.mockResolvedValue(withFirstMoves());
+    await render();
+    const first = container.querySelector('[data-slot="first-measurement"]');
+    expect(first).not.toBeNull();
+    expect(first!.textContent).toContain('#3 / 4');
+    expect(first!.textContent).toContain('18.5 points behind Profound');
+    expect(container.textContent).not.toContain('TREND');
+    // The comparison row comes before the cards.
+    expect(follows(block('LEADERBOARD'), block('KPI CARDS'))).toBe(true);
+    expect((leaderboard.props as { firstDays?: boolean }).firstDays).toBe(true);
+  });
+
+  it('keeps the trend and the usual order once the brand is three days old', async () => {
+    brandCreated('2026-01-05T09:00:00Z');
+    actions.getInsightsData.mockResolvedValue(withFirstMoves());
+    await render();
+    expect(container.querySelector('[data-slot="first-measurement"]')).toBeNull();
+    expect(container.textContent).toContain('TREND');
+    expect(follows(block('KPI CARDS'), block('LEADERBOARD'))).toBe(true);
+    expect((leaderboard.props as { firstDays?: boolean }).firstDays).toBe(false);
   });
 });

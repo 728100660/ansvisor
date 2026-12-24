@@ -46,6 +46,7 @@ vi.mock('./choices.js', async (importOriginal) => ({
   ...(await importOriginal()),
   brandAudience: async (_org, brand, kind) => audience.byBrand[brand]?.[kind] ?? new Map(),
   ofActiveWorkspaces: async (groups) => groups,
+  ofPayingWorkspaces: async (groups) => groups,
 }));
 const claims = vi.hoisted(() => ({ taken: new Set(), asked: [] }));
 vi.mock('./sends.js', async (importOriginal) => ({
@@ -90,13 +91,67 @@ vi.mock('../i18n.js', async (importOriginal) => ({
   ...(await importOriginal()),
   uiLanguagesOf: async (ids) => new Map(ids.map((id) => [id, 'en'])),
 }));
+// Each brand's change first proven last week (proven-week.js).
+const proven = vi.hoisted(() => ({ byBrand: {}, asked: [] }));
+vi.mock('./proven-week.js', () => ({
+  readProvenWeek: async (brandId, since, until) => (
+    proven.asked.push([brandId, since, until]),
+    proven.byBrand[brandId] ?? null
+  ),
+}));
+// Each brand's conversion set-up line (conversion-setup.js): brand → its admins and managers.
+const setupLines = vi.hoisted(() => ({ byBrand: {}, asked: [], kept: [] }));
+vi.mock('./conversion-setup.js', () => ({
+  SETUP_PATH: '/dashboard/traffic?tab=conversions',
+  setupLineFor: async (brand) => {
+    setupLines.asked.push(brand);
+    const managers = setupLines.byBrand[brand.brandId];
+    if (!managers) return null;
+    const visits = await brand.visitsOf();
+    return visits > 0 ? { visits, managers: new Set(managers) } : null;
+  },
+  markSetupSent: async (send) => void setupLines.kept.push(send),
+}));
+// Each brand's week in the Revenue ledger (ai-revenue-week.js); its wording is the module's own.
+const revenueReads = vi.hoisted(() => ({ byBrand: {}, asked: [] }));
+vi.mock('./ai-revenue-week.js', async (importOriginal) => ({
+  ...(await importOriginal()),
+  readRevenueWeek: async (brand) => (
+    revenueReads.asked.push(brand),
+    revenueReads.byBrand[brand.brandId] ?? null
+  ),
+}));
+// Each brand's sharp changes of the week (change-alerts-summary.js).
+const changeReads = vi.hoisted(() => ({ byBrand: {}, asked: [] }));
+vi.mock('./change-alerts-summary.js', () => ({
+  readChanges: async (what) => (
+    changeReads.asked.push(what),
+    changeReads.byBrand[what.brandId] ?? null
+  ),
+}));
 const sendEmail = vi.hoisted(() => vi.fn(async () => true));
 vi.mock('../email.js', () => ({ sendEmail }));
 
-const { BRANDS_LISTED, isoWeek, renderWeeklySummary, sendWeeklySummaries } =
+const { BRANDS_LISTED, isoWeek, renderWeeklySummary, rivalsLine, sendWeeklySummaries } =
   await import('./weekly-summary.js');
 const { sendDueActions } = await import('./actions-digest.js');
 const { sendDraftsReview } = await import('./drafts-review.js');
+const { revenueOf } = await import('./ai-revenue-week.js');
+
+/** A week in the Revenue ledger: 11 orders in lira against the week before, and 4 forms. */
+const REVENUE = revenueOf({
+  counts: { order: 11, form: 4 },
+  totals: {
+    orders: {
+      count: 11,
+      revenue: [{ currency: 'TRY', count: 11, amount: 24900 }],
+      prev: { count: 8, revenue: [{ currency: 'TRY', count: 8, amount: 19300 }] },
+    },
+    forms: { count: 4, goals: [], prev: 2 },
+  },
+});
+const REVENUE_LINE =
+  'This week AI brought 11 orders, TRY\u00a024,900 (last week TRY\u00a019,300) · 4 forms.';
 
 const ACME = { name: 'Acme', organization_id: 'o1' };
 const BETA = { name: 'Beta', organization_id: 'o1' };
@@ -120,6 +175,33 @@ const MONDAY = new Date('2026-11-23T07:00:00Z');
 const TUESDAY = new Date('2026-11-24T07:00:00Z');
 const range = { firstDay: '2026-11-16', lastDay: '2026-11-22' };
 const map = (entries) => new Map(entries);
+/** The week's sharp changes: the brand's fall and a competitor's rise, of 4. */
+const CHANGES = {
+  total: 4,
+  top: [
+    {
+      platform: 'gemini-web',
+      competitorId: null,
+      metric: 'visibility',
+      window: '3d',
+      current: 29.8,
+      baseline: 41.2,
+      change: -11.4,
+      currentAnswers: 1240,
+    },
+    {
+      platform: 'google-ai-mode',
+      competitorId: 'c1',
+      metric: 'share_of_voice',
+      window: '7d',
+      current: 30.1,
+      baseline: 18,
+      change: 12.1,
+      currentAnswers: 2870,
+    },
+  ],
+  competitors: new Map([['c1', 'Peec AI']]),
+};
 const pulse = (kpis = {}) => ({ kpis: { weekRate: 41, weekTrend: 6, totalResults: 900, ...kpis } });
 
 /** The brand names a summary shows, in order. */
@@ -150,8 +232,17 @@ beforeEach(() => {
   reads.asked = [];
   lost.byBrand = {};
   lost.asked = [];
+  proven.byBrand = {};
+  proven.asked = [];
   claims.taken = new Set();
   claims.asked = [];
+  setupLines.byBrand = {};
+  setupLines.asked = [];
+  setupLines.kept = [];
+  revenueReads.byBrand = {};
+  revenueReads.asked = [];
+  changeReads.byBrand = {};
+  changeReads.asked = [];
   sendEmail.mockClear();
 });
 afterEach(() => vi.unstubAllEnvs());
@@ -289,6 +380,106 @@ describe('the summary', () => {
     expect(html.match(/>See them<\/a>/g)).toHaveLength(2);
   });
 
+  it('says who passed the brand and whom it passed, with Recover or See (plan item 9)', () => {
+    const rival = (id, name, theirs, yours) => ({ id, name, theirs, yours });
+    const html = renderWeeklySummary(
+      {
+        range,
+        brands: [
+          {
+            brand: 'Acme',
+            visibility: {
+              ...pulse(),
+              rivals: {
+                passedYou: [rival('c1', 'Kettle & Co', 58, 56), rival('c2', 'Cedar', 57, 56)],
+                youPassed: [rival('c3', 'Bravo', 51, 56)],
+                recoverActionId: 'a1',
+              },
+            },
+          },
+          {
+            brand: 'Beta',
+            visibility: {
+              ...pulse(),
+              rivals: {
+                passedYou: [],
+                youPassed: [rival('c3', 'Bravo', 51, 56)],
+                recoverActionId: null,
+              },
+            },
+          },
+          {
+            brand: 'Gamma',
+            visibility: {
+              ...pulse(),
+              rivals: { passedYou: [], youPassed: [], recoverActionId: null },
+            },
+          },
+        ],
+      },
+      'en',
+    ).html;
+    expect(html).toContain(
+      'Rivals: Kettle &amp; Co and Cedar passed you (Kettle &amp; Co 58 vs your 56). You passed Bravo (56 vs 51). · <a href="https://app.ansvisor.test/dashboard/action-center/actions?action=a1',
+    );
+    expect(html).toContain(
+      'Rivals: You passed Bravo (56 vs 51). · <a href="https://app.ansvisor.test/dashboard/competitors?competitor=c3',
+    );
+    expect(html.match(/Rivals:/g)).toHaveLength(2);
+  });
+
+  it('opens the competitor that passed the brand when it has no Recover action yet', () => {
+    const t = (key, values) => `${key}${values ? JSON.stringify(values) : ''}`;
+    const line = rivalsLine(
+      {
+        passedYou: [{ id: 'c1', name: 'Acme', theirs: 58, yours: 56 }],
+        youPassed: [],
+        recoverActionId: null,
+      },
+      t,
+      String,
+    );
+    expect(line.link.url).toBe('https://app.ansvisor.test/dashboard/competitors?competitor=c1');
+    expect(rivalsLine(null, t, String)).toBeNull();
+  });
+
+  it('lists the week’s sharp changes under Visibility, with the rest counted and a link', () => {
+    const { html } = renderWeeklySummary(
+      { range, brands: [{ brand: 'Acme', visibility: pulse(), changes: CHANGES }] },
+      'en',
+    );
+    expect(html).toContain('Sharp changes this week, each held over several days:');
+    expect(html).toContain(
+      'Gemini: your Visibility score fell 11.4 pts, 41.2 → 29.8 (last 3 days, 1,240 answers).',
+    );
+    expect(html).toContain(
+      "Google AI Mode: Peec AI's share of voice rose 12.1 pts, 18% → 30.1% (last 7 days, 2,870 answers).",
+    );
+    expect(html).toMatch(
+      /And 2 more changes on Brand Visibility\. · <a href="https:\/\/app\.ansvisor\.test\/dashboard\/insights[^"]*"[^>]*>See the changes<\/a>/,
+    );
+  });
+
+  it('never makes a block of the changes alone, or shows them without visibility', () => {
+    expect(
+      renderWeeklySummary({ range, brands: [{ brand: 'Acme', changes: CHANGES }] }, 'en'),
+    ).toBeNull();
+    const { html } = renderWeeklySummary(
+      {
+        range,
+        brands: [
+          {
+            brand: 'Acme',
+            traffic: { visits: 34, prevVisits: 33, change: 4 },
+            changes: CHANGES,
+          },
+        ],
+      },
+      'en',
+    );
+    expect(html).not.toContain('Sharp changes');
+  });
+
   it('is nothing when no brand has anything to say', () => {
     expect(renderWeeklySummary({ range, brands: [] }, 'en')).toBeNull();
     expect(
@@ -313,6 +504,137 @@ describe('the summary', () => {
     expect(html).not.toContain('<script>');
     expect(html).toContain('&lt;script&gt;x&lt;/script&gt; &amp; Co');
     expect(html).not.toContain('<img src=x');
+  });
+
+  it('names the change first proven last week, its range and how many more (Proof Engine PR 5)', () => {
+    const proof = {
+      count: 3,
+      title: 'Pricing guide <v2>',
+      actionId: 'a9',
+      metric: 'visibility',
+      effect: 6.24,
+      low: 3.1,
+      high: 9,
+    };
+    const { html } = renderWeeklySummary(
+      { range, brands: [{ brand: 'Acme', proven: proof }] },
+      'en',
+    );
+    expect(html).toContain(
+      'Proven this week: “Pricing guide &lt;v2&gt;” raised visibility by 6.2 points against untouched prompts. (90% range +3.1 to +9) 2 more changes were proven too.',
+    );
+    expect(html).toContain('dashboard/action-center/actions?action=a9');
+    expect(html).toContain('See the proof');
+    // Citations, one change, no range, no action: Reports instead.
+    const { html: one } = renderWeeklySummary(
+      {
+        range,
+        brands: [
+          {
+            brand: 'Acme',
+            proven: { ...proof, count: 1, metric: 'citations', actionId: null, low: null },
+          },
+        ],
+      },
+      'tr',
+    );
+    expect(one).toContain(
+      "Bu hafta kanıtlandı: “Pricing guide &lt;v2&gt;” atıfları dokunulmamış Prompt'lara göre 6,2 puan artırdı.",
+    );
+    expect(one).not.toContain('%90 aralık');
+    expect(one).not.toContain('daha kanıtlandı');
+    expect(one).toContain('dashboard/reports/impact');
+  });
+
+  it('adds the conversion set-up line to a block with news, never makes one', () => {
+    const mail = renderWeeklySummary(
+      {
+        range,
+        brands: [
+          {
+            brand: 'Acme',
+            brandId: 'b1',
+            traffic: { visits: 31, prevVisits: 20, change: 55 },
+            setup: { visits: 31 },
+          },
+          { brand: 'Beta', brandId: 'b2', setup: { visits: 4 } },
+        ],
+      },
+      'en',
+    );
+    expect(brandNames(mail.html)).toEqual(['Acme']);
+    expect(mail.html).toContain(
+      'This week 31 visits came from AI. Turn on conversions to see how many filled a form or ordered · <a href="https://app.ansvisor.test/dashboard/traffic?tab=conversions"',
+    );
+    expect(mail.html).toContain('Set up (no code, 3 minutes)');
+    expect(mail.setupBrands).toEqual(['b1']);
+    expect(
+      renderWeeklySummary({ range, brands: [{ brand: 'Beta', setup: { visits: 4 } }] }, 'en'),
+    ).toBeNull();
+  });
+
+  it('says what AI visitors brought, after the week’s proof, with a link to the Revenue ledger', () => {
+    const proof = {
+      count: 1,
+      title: 'Pricing guide',
+      actionId: 'a9',
+      metric: 'visibility',
+      effect: 6,
+      low: null,
+      high: null,
+    };
+    const { html } = renderWeeklySummary(
+      {
+        range,
+        brands: [
+          {
+            brand: 'Acme',
+            brandId: 'b1',
+            traffic: { visits: 31, prevVisits: 20, change: 55 },
+            proven: proof,
+            revenue: REVENUE,
+          },
+        ],
+      },
+      'en',
+    );
+    expect(html).toContain(
+      `${REVENUE_LINE} · <a href="https://app.ansvisor.test/dashboard/traffic?tab=conversions"`,
+    );
+    expect(html).toContain('See the ledger');
+    // The proven change's line leads.
+    expect(html.indexOf('Proven this week')).toBeLessThan(html.indexOf('This week AI brought'));
+  });
+
+  it('makes a block of what AI visitors brought on its own', () => {
+    const mail = renderWeeklySummary(
+      { range, brands: [{ brand: 'Beta', brandId: 'b2', revenue: REVENUE }] },
+      'en',
+    );
+    expect(brandNames(mail.html)).toEqual(['Beta']);
+    expect(mail.html).toContain(REVENUE_LINE);
+  });
+
+  it('never puts the conversion set-up line beside the revenue line', () => {
+    const mail = renderWeeklySummary(
+      {
+        range,
+        brands: [
+          {
+            brand: 'Acme',
+            brandId: 'b1',
+            traffic: { visits: 31, prevVisits: 20, change: 55 },
+            revenue: REVENUE,
+            setup: { visits: 31 },
+          },
+        ],
+      },
+      'en',
+    );
+    expect(mail.html).toContain(REVENUE_LINE);
+    expect(mail.html).not.toContain('Turn on conversions');
+    // Not kept as sent: the set-up line didn't go.
+    expect(mail.setupBrands).toEqual([]);
   });
 
   it('counts the brands past the first ten', () => {
@@ -396,6 +718,40 @@ describe('sending the summaries', () => {
     expect(await sendWeeklySummaries(MONDAY)).toBe(0);
   });
 
+  it('adds the week’s proof for those who get the brand’s week, read once for last week', async () => {
+    db.due = [];
+    db.drafts = [];
+    db.week = [];
+    audience.byBrand = {
+      b1: {
+        weekly_actions: map([
+          ['ana', 'weekly'],
+          ['bo', 'off'],
+        ]),
+        drafts_review: map([['bo', 'weekly']]),
+      },
+      b2: { weekly_actions: map([['ana', 'off']]) },
+    };
+    proven.byBrand = {
+      b1: {
+        count: 1,
+        title: 'Pricing FAQ',
+        actionId: 'a1',
+        metric: 'visibility',
+        effect: 4,
+        low: 1.2,
+        high: 6.8,
+      },
+    };
+    // A proof alone is news: Ana gets an e-mail with nothing else in it.
+    expect(await sendWeeklySummaries(MONDAY)).toBe(1);
+    const [[mail]] = sendEmail.mock.calls;
+    expect(mail.to).toEqual(['ana@acme.test']);
+    expect(mail.html).toContain('Proven this week: “Pricing FAQ” raised visibility by 4 points');
+    // Read for Acme only (nobody gets Beta's week), Monday to Monday.
+    expect(proven.asked).toEqual([['b1', '2026-11-16T07:00:00.000Z', '2026-11-23T07:00:00.000Z']]);
+  });
+
   it('sends nothing to someone who turned every weekly e-mail off', async () => {
     audience.byBrand = {
       b1: {
@@ -454,6 +810,156 @@ describe('sending the summaries', () => {
     expect(lost.asked).toEqual([['b1', { to: '2026-11-22' }]]);
   });
 
+  it('reads the week’s sharp changes once for a brand with visibility, for those who get the Pulse weekly', async () => {
+    db.due = [];
+    db.drafts = [];
+    db.week = [];
+    audience.byBrand = {
+      b1: {
+        weekly_actions: map([
+          ['ana', 'off'],
+          ['bo', 'off'],
+        ]),
+      },
+      b2: { weekly_actions: map([['ana', 'off']]) },
+    };
+    team.byBrand = {
+      b1: map([
+        ['ana', { pulse: 'weekly', traffic: 'off' }],
+        ['bo', { pulse: 'daily', traffic: 'weekly' }],
+      ]),
+      b2: map([['ana', { pulse: 'off', traffic: 'weekly' }]]),
+    };
+    reads.metrics = { b1: pulse() };
+    reads.traffic = {
+      b1: { visits: 53, prevVisits: 45, change: 18 },
+      b2: { visits: 9, prevVisits: 4, change: 125 },
+    };
+    changeReads.byBrand = { b1: CHANGES, b2: CHANGES };
+    expect(await sendWeeklySummaries(MONDAY)).toBe(2);
+    // Beta's Pulse goes to nobody weekly: its changes are not read.
+    expect(changeReads.asked).toEqual([
+      { brandId: 'b1', organizationId: 'o1', from: '2026-11-16', to: '2026-11-22' },
+    ]);
+    const mails = Object.fromEntries(sendEmail.mock.calls.map(([mail]) => [mail.to[0], mail.html]));
+    expect(mails['ana@acme.test']).toContain('Sharp changes this week');
+    expect(mails['bo@acme.test']).not.toContain('Sharp changes');
+  });
+
+  it('adds the conversion set-up line for admins and managers only, and keeps that it went', async () => {
+    db.due = [];
+    db.drafts = [];
+    db.week = [];
+    audience.byBrand = {
+      b1: {
+        weekly_actions: map([
+          ['ana', 'off'],
+          ['bo', 'off'],
+        ]),
+      },
+      b2: { weekly_actions: map([['ana', 'off']]) },
+    };
+    team.byBrand = {
+      b1: map([
+        ['ana', { pulse: 'off', traffic: 'weekly' }],
+        ['bo', { pulse: 'off', traffic: 'weekly' }],
+      ]),
+      b2: map([['ana', { pulse: 'off', traffic: 'off' }]]),
+    };
+    reads.traffic = { b1: { visits: 31, prevVisits: 20, change: 55 } };
+    setupLines.byBrand = { b1: ['ana'], b2: ['ana'] };
+    expect(await sendWeeklySummaries(MONDAY)).toBe(2);
+    const mails = Object.fromEntries(sendEmail.mock.calls.map(([mail]) => [mail.to[0], mail.html]));
+    expect(mails['ana@acme.test']).toContain(
+      'This week 31 visits came from AI. Turn on conversions to see how many filled a form or ordered',
+    );
+    expect(mails['ana@acme.test']).toContain('dashboard/traffic?tab=conversions');
+    expect(mails['bo@acme.test']).not.toContain('Turn on conversions');
+    // Asked once, for the brand with a block to join, for this Monday's week.
+    expect(
+      setupLines.asked.map(({ brandId, readers, monday }) => [brandId, readers, monday]),
+    ).toEqual([['b1', ['ana', 'bo'], '2026-11-23']]);
+    expect(setupLines.kept).toEqual([{ userId: 'ana', brandId: 'b1', monday: '2026-11-23' }]);
+  });
+
+  it('reads the week’s AI visits for the line when nobody chose AI Traffic', async () => {
+    db.due = [];
+    db.drafts = [];
+    audience.byBrand = { b1: { weekly_actions: map([['ana', 'weekly']]) } };
+    reads.traffic = { b1: { visits: 12, prevVisits: 0, change: null } };
+    setupLines.byBrand = { b1: ['ana'] };
+    expect(await sendWeeklySummaries(MONDAY)).toBe(1);
+    const [[mail]] = sendEmail.mock.calls;
+    expect(tileLabels(mail.html)).toEqual([]);
+    expect(mail.html).toContain('This week 12 visits came from AI.');
+  });
+
+  it('gives what AI visitors brought to those who get AI Traffic weekly, read once for last week', async () => {
+    db.due = [];
+    db.drafts = [];
+    audience.byBrand = {
+      b1: {
+        weekly_actions: map([
+          ['ana', 'weekly'],
+          ['bo', 'weekly'],
+        ]),
+      },
+    };
+    team.byBrand = {
+      b1: map([
+        ['ana', { pulse: 'off', traffic: 'weekly' }],
+        ['bo', { pulse: 'off', traffic: 'off' }],
+      ]),
+    };
+    reads.traffic = { b1: { visits: 31, prevVisits: 20, change: 55 } };
+    revenueReads.byBrand = { b1: REVENUE };
+    expect(await sendWeeklySummaries(MONDAY)).toBe(2);
+    const mails = Object.fromEntries(sendEmail.mock.calls.map(([mail]) => [mail.to[0], mail.html]));
+    expect(mails['ana@acme.test']).toContain(REVENUE_LINE);
+    expect(mails['ana@acme.test']).toContain('dashboard/traffic?tab=conversions');
+    expect(mails['bo@acme.test']).not.toContain('This week AI brought');
+    expect(revenueReads.asked).toEqual([
+      {
+        brandId: 'b1',
+        organizationId: 'o1',
+        range: expect.objectContaining({
+          start: '2026-11-16T00:00:00.000Z',
+          end: '2026-11-23T00:00:00.000Z',
+        }),
+      },
+    ]);
+  });
+
+  it('leaves the conversion set-up line out for a brand whose ledger has last week’s figures', async () => {
+    db.due = [];
+    db.drafts = [];
+    audience.byBrand = { b1: { weekly_actions: map([['ana', 'off']]) } };
+    team.byBrand = { b1: map([['ana', { pulse: 'off', traffic: 'weekly' }]]) };
+    reads.traffic = { b1: { visits: 31, prevVisits: 20, change: 55 } };
+    revenueReads.byBrand = { b1: REVENUE };
+    setupLines.byBrand = { b1: ['ana'] };
+    expect(await sendWeeklySummaries(MONDAY)).toBe(1);
+    const [[mail]] = sendEmail.mock.calls;
+    expect(mail.html).toContain(REVENUE_LINE);
+    expect(mail.html).not.toContain('Turn on conversions');
+    expect(setupLines.kept).toEqual([]);
+  });
+
+  it('reads the ledger for the set-up line when nobody chose AI Traffic, and says neither', async () => {
+    db.due = [];
+    db.drafts = [];
+    audience.byBrand = { b1: { weekly_actions: map([['ana', 'weekly']]) } };
+    reads.traffic = { b1: { visits: 12, prevVisits: 0, change: null } };
+    revenueReads.byBrand = { b1: REVENUE };
+    setupLines.byBrand = { b1: ['ana'] };
+    expect(await sendWeeklySummaries(MONDAY)).toBe(1);
+    const [[mail]] = sendEmail.mock.calls;
+    expect(mail.html).not.toContain('This week 12 visits came from AI.');
+    expect(mail.html).not.toContain('This week AI brought');
+    expect(revenueReads.asked.map(({ brandId }) => brandId)).toEqual(['b1']);
+    expect(setupLines.kept).toEqual([]);
+  });
+
   it('reads nothing nobody chose', async () => {
     db.brands = [{ id: 'b1', name: 'Acme', organization_id: 'o1' }];
     team.byBrand = { b1: map([['ana', { pulse: 'daily', traffic: 'off' }]]) };
@@ -461,6 +967,7 @@ describe('sending the summaries', () => {
     expect(await sendWeeklySummaries(MONDAY)).toBe(0);
     expect(reads.asked).toEqual([]);
     expect(lost.asked).toEqual([]);
+    expect(revenueReads.asked).toEqual([]);
   });
 });
 

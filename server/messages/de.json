@@ -1,4 +1,12 @@
 {
+  "invite": {
+    "subject": "Sie wurden eingeladen, {workspace} auf Ansvisor beizutreten",
+    "title": "Treten Sie {workspace} auf Ansvisor bei",
+    "bodyBy": "{inviter} hat Sie eingeladen, {workspace} auf Ansvisor beizutreten. Melden Sie sich mit dieser E-Mail-Adresse an, um anzunehmen.",
+    "body": "Sie wurden eingeladen, {workspace} auf Ansvisor beizutreten. Melden Sie sich mit dieser E-Mail-Adresse an, um anzunehmen.",
+    "button": "Einladung annehmen",
+    "footer": "Die Einladung ist 7 Tage gültig. Wenn Sie sie nicht erwartet haben, können Sie diese E-Mail ignorieren."
+  },
   "firstResults": {
     "subject": "Ihre ersten Ergebnisse sind da: {brand}",
     "title": "Ihre ersten Ergebnisse sind da",
@@ -84,6 +92,14 @@
       "more": "und {count} weitere",
       "button": "{count, plural, one {Audit öffnen} other {Website-Audit öffnen}}"
     },
+    "threshold": {
+      "subject": "{brand}: Sichtbarkeitswert {score}, unter Ihrer Grenze von {threshold}",
+      "title": "Der Sichtbarkeitswert von {brand} ist unter {threshold} gefallen",
+      "line": "Der Sichtbarkeitswert von {brand} der letzten 7 Tage liegt bei {score}, unter der für diese Marke festgelegten Warngrenze von {threshold}.",
+      "once": "Solange der Wert unter {threshold} bleibt, erhalten Sie diese E-Mail nicht erneut. Sobald er wieder bei {threshold} oder darüber liegt, wird der nächste Rückgang wieder gemeldet.",
+      "button": "Markensichtbarkeit öffnen",
+      "why": "Sie erhalten diese E-Mail, weil die Warnung zum Sichtbarkeitswert für {brand} aktiviert ist."
+    },
     "runs": {
       "subjectOne": "{brand}: {agent} {status}",
       "subjectMany": "{brand}: {count, plural, one {# Agent-Lauf beendet} other {# Agent-Läufe beendet}}",
@@ -116,6 +132,49 @@
       "button": "Bibliothek › In Prüfung öffnen",
       "why": "Sie erhalten diese E-Mail, weil Sie über Entwürfe informiert werden möchten, die auf Ihre Prüfung warten."
     },
+    "monthly": {
+      "eyebrow": "Ihr Monat in der KI · {month}",
+      "titleUpPassed": "{brand} stieg im {month} um {change} Punkte und überholte {count, plural, one {# Wettbewerber} other {# Wettbewerber}}",
+      "titleUp": "{brand} stieg im {month} um {change} Punkte in KI-Antworten",
+      "titleDown": "Die Sichtbarkeit von {brand} fiel im {month} um {change} Punkte",
+      "titleSame": "{brand} hielt im {month} seinen Platz in KI-Antworten",
+      "titleFirst": "{brand} erreichte im {month} {score} Punkte in KI-Antworten",
+      "lead": "Wie KI-Antworten {brand} im letzten Monat nannten, verglichen mit {month}.",
+      "leadFirst": "Der erste Monat von {brand}: Es gibt noch keinen Vormonat zum Vergleich.",
+      "visibility": "Sichtbarkeitswert",
+      "pointsUp": "▲ +{change} Pkt.",
+      "pointsDown": "▼ −{change} Pkt.",
+      "same": "Wie im {month}",
+      "rankLabel": "Unter Wettbewerbern",
+      "rank": "#{rank} von {of}",
+      "rankUp": "▲ von #{rank}",
+      "rankDown": "▼ von #{rank}",
+      "rankSame": "Gleicher Platz",
+      "connect": "Verbinden",
+      "revenue": "KI-Umsatz",
+      "pctUp": "▲ {pct}",
+      "pctDown": "▼ {pct}",
+      "moved": "Was es bewegt hat",
+      "provenOne": "1 Änderung mit nachgewiesener Wirkung: {title}, {effect} Pkt. gegenüber ähnlichen Prompts.",
+      "provenMany": "{count, plural, one {# Änderung} other {# Änderungen}} mit nachgewiesener Wirkung, im Schnitt {average} Pkt. gegenüber ähnlichen Prompts: {items}.",
+      "provenItem": "{title} {effect} Pkt.",
+      "provenOpen": "Sehen, was gewirkt hat",
+      "shippedBoth": "{count, plural, one {# Änderung} other {# Änderungen}} veröffentlicht: {automatic} automatisch, {team} von Ihrem Team.",
+      "shippedTeam": "{count, plural, one {# Änderung} other {# Änderungen}} von Ihrem Team veröffentlicht.",
+      "shippedAuto": "{count, plural, one {# Änderung} other {# Änderungen}} automatisch veröffentlicht.",
+      "measuring": "{count, plural, one {# wird} other {# werden}} noch gemessen.",
+      "rivals": "Wettbewerber",
+      "youPassed": "Sie haben {names} überholt.",
+      "passedYou": "{names} hat Sie überholt.",
+      "nextTitle": "Nächstes Ziel",
+      "next": "{name} (#{rank}) überholen: noch {gap} Pkt.",
+      "nextOpen": "Sehen, wo sie gewinnen",
+      "keepLead": "Sie sind #1. Am nächsten ist {name}, {gap} Pkt. dahinter.",
+      "keepLeadOpen": "Ansehen",
+      "button": "Einseitigen Bericht öffnen",
+      "why": "Am 1. jedes Monats: der letzte Monat für {brand}.",
+      "whyOutside": "Das Team von {brand} schickt Ihnen dies am 1. jedes Monats."
+    },
     "summary": {
       "subject": "Ihre Woche in Ansvisor",
       "subjectWith": "Ihre Woche in Ansvisor: {title}",
@@ -145,6 +204,35 @@
       "lost": "{losses, plural, one {# Platz} other {# Plätze}} in KI-Antworten verloren, bei {prompts, plural, one {# Prompt} other {# Prompts}}, gegenüber der Vorwoche.",
       "lostRival": "{rival} hat die meisten übernommen.",
       "lostOpen": "Ansehen",
+      "rivals": "Wettbewerber:",
+      "rivalsPassedOne": "{name} hat Sie überholt ({theirs} zu Ihren {yours}).",
+      "rivalsPassedMany": "{names} haben Sie überholt ({name} {theirs} zu Ihren {yours}).",
+      "rivalsYouPassedOne": "Sie haben {name} überholt ({yours} zu {theirs}).",
+      "rivalsYouPassedMany": "Sie haben {names} überholt (Ihre {yours} zu {name} {theirs}).",
+      "rivalsTwo": "{first} und {second}",
+      "rivalsMore": "{first}, {second} und {more} weitere",
+      "rivalsRecover": "Zurückholen",
+      "rivalsSee": "Ansehen",
+      "provenVisibility": "Diese Woche belegt: „{title}“ hat die Sichtbarkeit gegenüber unveränderten Prompts um {effect} Punkte erhöht.",
+      "provenCitations": "Diese Woche belegt: „{title}“ hat die Zitierungen gegenüber unveränderten Prompts um {effect} Punkte erhöht.",
+      "provenInterval": "(90-%-Bereich {low} bis {high})",
+      "provenMore": "{count, plural, one {# weitere Änderung wurde ebenfalls belegt.} other {# weitere Änderungen wurden ebenfalls belegt.}}",
+      "provenOpen": "Beleg ansehen",
+      "setup": "{count, plural, one {Diese Woche kam # Besuch von KI.} other {Diese Woche kamen # Besuche von KI.}} Aktivieren Sie Conversions, um zu sehen, wie viele ein Formular ausgefüllt oder bestellt haben",
+      "setupOpen": "Einrichten (ohne Code, 3 Minuten)",
+      "revenue": "Diese Woche brachte KI {facts}.",
+      "revenueOrders": "{count, plural, one {# Bestellung} other {# Bestellungen}}",
+      "revenueOrdersMoney": "{count, plural, one {# Bestellung} other {# Bestellungen}}, {amount}",
+      "revenueOrdersMore": "{count, plural, one {# Bestellung} other {# Bestellungen}}, {amount} plus {more, plural, one {# weitere Währung} other {# weitere Währungen}}",
+      "revenuePurchases": "{count, plural, one {# Kauf} other {# Käufe}} in Google Analytics",
+      "revenuePurchasesMoney": "{count, plural, one {# Kauf} other {# Käufe}} in Google Analytics, {amount} Umsatz",
+      "revenueForms": "{count, plural, one {# Formular} other {# Formulare}}",
+      "revenueKeyEvents": "{count, plural, one {# Schlüsselereignis} other {# Schlüsselereignisse}} in Google Analytics",
+      "revenueWon": "{count, plural, one {# gewonnenen Deal} other {# gewonnene Deals}}",
+      "revenueWonMoney": "{count, plural, one {# gewonnenen Deal} other {# gewonnene Deals}} ({amount})",
+      "revenueOpened": "{count, plural, one {# neuen Deal} other {# neue Deals}}",
+      "revenueBefore": "(Vorwoche {value})",
+      "revenueOpen": "Zum Umsatzbuch",
       "actions": "Aktionen",
       "dueOrLate": "fällig oder überfällig",
       "drafts": "Entwürfe",
@@ -278,6 +366,17 @@
       "competitorCrossed": "{competitor} liegt in den letzten 7 Tagen über Ihrem Sichtbarkeitswert ({competitorRate} vs. {brandRate})",
       "lostCitations": "Der Prompt mit hohem Volumen „{prompt}“ zitiert Sie seit 3 Läufen in Folge nicht mehr"
     },
+    "rivals": {
+      "title": "⇄ Wettbewerber diese Woche",
+      "rank": "Sie sind #{rank} von {of} im Ranking (#{prevRank} in der Vorwoche).",
+      "rankSame": "Sie sind #{rank} von {of} im Ranking, wie in der Vorwoche.",
+      "passedYou": "Hat Sie überholt: {competitor}, {theirs} zu Ihren {yours}",
+      "youPassed": "Sie haben überholt: {competitor}, Ihre {yours} zu deren {theirs}",
+      "next": "Als Nächstes überholen: {competitor} (#{rank}), {gap} Pkt. voraus",
+      "lead": "Sie führen das Ranking an. {competitor} liegt {gap} Pkt. zurück.",
+      "recover": "Verlorenen Boden gegenüber {competitor} zurückholen",
+      "see": "Direktvergleich ansehen"
+    },
     "lost": {
       "title": "↘ Diese Woche verloren",
       "summary": "Sie haben {losses, plural, one {# Platz} other {# Plätze}} in KI-Antworten verloren, bei {prompts, plural, one {# Prompt} other {# Prompts}}. Ein Platz ist ein Prompt auf einer KI-Engine, der Sie in den 7 Tagen davor genannt hat und Sie in den letzten 7 Tagen nicht mehr oder 2 oder mehr Positionen tiefer nennt.",
@@ -371,8 +470,7 @@
       "eyebrow": "{count} Ideen für {brand}",
       "title": "Fragen, die Ihre Käufer der KI stellen. Ist {brand} in der Antwort?",
       "intro": "Wir haben {count} Fragen ausgewählt, die Menschen ChatGPT, Gemini und Google AI zu Unternehmen wie Ihrem stellen. Hier sind {shown}:",
-      "tableHead": "Top {shown} von {count} · geschätzte KI-Suchen pro Monat",
-      "perMonth": "/Monat",
+      "tableHead": "Top {shown} von {count} · höchste Nachfrage zuerst",
       "more": "+ {more} weitere warten in Ihrer Liste",
       "button": "Alle {count} Ideen ansehen →",
       "note": "Fügen Sie die gewünschten mit einem Klick hinzu. Aktualisieren Sie die Liste jederzeit, um neue Wachstumschancen zu finden."
@@ -495,5 +593,72 @@
       "button": "Tarif wählen →",
       "offerNote": "Begrenztes Angebot: {percent} % Rabatt auf Ihren ersten Monat bei monatlichen Tarifen. Kein Code nötig."
     }
+  },
+  "answerExport": {
+    "subject": "Ihr Antwort-Export für {brand} ist fertig",
+    "title": "Ihr Antwort-Export für {brand} ist fertig",
+    "details": "{from} bis {to} · {rows} Antworten · {size} · {format}, komprimiert (.gz)",
+    "keep": "Laden Sie ihn unter Sichtbarkeit › Export › Meine Exporte herunter. Die Datei wird {days} Tage aufbewahrt.",
+    "open": "Meine Exporte öffnen",
+    "footer": "Sie erhalten diese E-Mail, weil Sie diesen Export in Ansvisor gestartet haben."
+  },
+  "accountExport": {
+    "subject": "Ihr Datenexport für {workspace} ist bereit",
+    "title": "Ihr Datenexport für {workspace} ist bereit",
+    "details": "{brands} Marken · {rows} Zeilen · {size}, als .zip",
+    "keep": "Laden Sie ihn unter Einstellungen › Organisation › Daten exportieren herunter. Die Datei wird {days} Tage aufbewahrt.",
+    "open": "Einstellungen öffnen",
+    "footer": "Sie erhalten diese E-Mail, weil Sie diesen Datenexport in Ansvisor gestartet haben."
+  },
+  "trialBilling": {
+    "manage": "Verwalten",
+    "billing": "Abrechnung",
+    "extended": {
+      "subject": "Ihre Testphase läuft jetzt bis {date}",
+      "preheader": "Heute 0 $. Wir erinnern Sie 3 Tage vor dem Start Ihres Plans.",
+      "eyebrow": "Testphase verlängert",
+      "title": "{days} Tage mehr, von uns",
+      "limits": "Ihre kostenlose Testphase läuft jetzt bis {date}. Ansvisor verfolgt bis zu {prompts} Prompts auf {platforms, plural, one {# Plattform} other {# Plattformen}}.",
+      "charge": "Heute haben Sie nichts bezahlt. {plan} startet am {date} und Ihre Karte wird mit {amount} belastet.",
+      "chargeNoAmount": "Heute haben Sie nichts bezahlt. {plan} startet am {date} mit Ihrer Karte.",
+      "cancel": "Wir schreiben Ihnen 3 Tage vorher. Nichts für Sie? Kündigen Sie vor dem {date} unter Einstellungen › Abrechnung, dann wird nichts berechnet.",
+      "why": "Sie erhalten diese E-Mail, weil Ihrer kostenlosen Ansvisor-Testphase eine Karte hinzugefügt wurde."
+    },
+    "planStarts": {
+      "subject": "Ihr {plan}-Plan startet am {date}",
+      "preheader": "Sie müssen nichts tun, um weiter zu tracken. Kündigen Sie vor dem {date}, wenn es nichts für Sie ist.",
+      "eyebrow": "Plan startet in 3 Tagen",
+      "title": "Ihr Plan startet am {date}",
+      "ends": "Ihre {total}-tägige Testphase endet in {days, plural, one {# Tag} other {# Tagen}}.",
+      "chargeCard": "Dann startet {plan} und die Karte mit der Endung {last4} wird mit {amount} belastet.",
+      "chargeAmount": "Dann startet {plan} und Ihre Karte wird mit {amount} belastet.",
+      "chargePlain": "Dann startet {plan} mit Ihrer Karte.",
+      "result": "Diese Woche hat KI {brand} in {mentions, plural, one {# Antwort} other {# Antworten}} genannt.",
+      "resultMore": "Diese Woche hat KI {brand} in {mentions, plural, one {# Antwort} other {# Antworten}} genannt, {more} mehr als in Ihrer ersten Woche.",
+      "see": "Ergebnisse ansehen",
+      "cancel": "Nichts für Sie? Kündigen Sie vor dem {date} unter Einstellungen › Abrechnung.",
+      "why": "Sie erhalten diese E-Mail, weil Ihre Ansvisor-Testphase bald endet und Ihr Plan mit Ihrer Karte startet."
+    }
+  },
+  "pitchProjects": {
+    "ending": {
+      "subject": "Ihr Pitch-Projekt für {brand} endet am {date}",
+      "title": "Ihr Pitch-Projekt für {brand} endet am {date}",
+      "body": "Dann stoppt das Tracking. Antworten, Berichte und Freigabelink bleiben 14 Tage, danach wird das Projekt gelöscht."
+    },
+    "ended": {
+      "subject": "Ihr Pitch-Projekt für {brand} ist beendet",
+      "title": "Ihr Pitch-Projekt für {brand} ist beendet",
+      "body": "Das Tracking wurde gestoppt. Antworten, Berichte und Freigabelink bleiben bis zum {date}, danach wird das Projekt gelöscht."
+    },
+    "deleting": {
+      "subject": "Ihr Pitch-Projekt für {brand} wird am {date} gelöscht",
+      "title": "Ihr Pitch-Projekt für {brand} wird am {date} gelöscht",
+      "body": "Dann werden Antworten, Berichte und Freigabelink entfernt und können nicht wiederhergestellt werden."
+    },
+    "convert": "Kunden gewonnen? Wandeln Sie es in eine Marke um, um alles zu behalten und weiter zu tracken. Es belegt eine der Marken Ihres Plans.",
+    "button": "Ansvisor öffnen",
+    "open": "Ansvisor öffnen",
+    "why": "Sie erhalten diese E-Mail, weil Sie oder Ihr Team dieses Pitch-Projekt gestartet haben."
   }
 }

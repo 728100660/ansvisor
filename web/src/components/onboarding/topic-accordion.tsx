@@ -13,6 +13,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
+import { StageBadge } from '@/components/prompts/stage-badge';
 import type { TopicPromptPicks } from '@/lib/onboarding-prompt-picks';
 
 // A topic's suggested prompts, each ticked or not: a checklist.
@@ -57,13 +58,15 @@ export function TopicAccordion({
     <div className="border-b last:border-b-0">
       <div className="flex items-center gap-3 py-3 px-1">
         <button
+          type="button"
           onClick={() => setOpen(!open)}
+          aria-expanded={open}
           className="flex items-center gap-2 flex-1 text-start text-sm"
         >
           {open ? (
-            <ChevronDown className="h-4 w-4 text-muted-foreground shrink-0" />
+            <ChevronDown className="h-4 w-4 text-muted-foreground shrink-0" aria-hidden />
           ) : (
-            <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0" />
+            <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0" aria-hidden />
           )}
           <span className="font-medium">{data.topic}</span>
           <span className="text-xs text-muted-foreground">
@@ -95,8 +98,11 @@ export function TopicAccordion({
           </Button>
         )}
         <DropdownMenu>
-          <DropdownMenuTrigger className="p-1 rounded hover:bg-muted text-muted-foreground">
-            <MoreHorizontal className="h-4 w-4" />
+          <DropdownMenuTrigger
+            aria-label={t('topicActions', { topic: data.topic })}
+            className="p-1 rounded hover:bg-muted text-muted-foreground"
+          >
+            <MoreHorizontal className="h-4 w-4" aria-hidden />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuItem
@@ -116,15 +122,19 @@ export function TopicAccordion({
               data-slot="prompt-pick"
               className={cn(
                 'flex cursor-pointer items-center gap-2.5 rounded-md border px-3 py-2',
-                p.picked ? 'bg-muted/30' : 'text-muted-foreground',
+                // A ticked prompt white with a darker edge, an unticked one faint.
+                p.picked ? 'border-foreground/25 bg-card' : 'text-muted-foreground',
               )}
             >
               <Checkbox checked={p.picked} onCheckedChange={() => onTogglePrompt(idx)} />
               <span className="text-sm flex-1">{p.text}</span>
+              {/* The funnel stage it was written for (owner, 11 Dec 2026). */}
+              {p.stage && <StageBadge stage={p.stage} />}
             </label>
           ))}
           <div className="flex items-center gap-2 mt-2">
             <Input
+              aria-label={t('newPromptLabel', { topic: data.topic })}
               placeholder={t('newPromptPlaceholder')}
               value={newPrompt}
               onChange={(e) => setNewPrompt(e.target.value)}
@@ -137,11 +147,18 @@ export function TopicAccordion({
               onClick={handleAdd}
               disabled={newPrompt.trim().length < 10}
               className="h-9 px-2"
+              aria-label={t('addPrompt')}
             >
-              <Check className="h-4 w-4" />
+              <Check className="h-4 w-4" aria-hidden />
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => setNewPrompt('')} className="h-9 px-2">
-              <X className="h-4 w-4" />
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setNewPrompt('')}
+              className="h-9 px-2"
+              aria-label={t('clearNewPrompt')}
+            >
+              <X className="h-4 w-4" aria-hidden />
             </Button>
           </div>
         </div>

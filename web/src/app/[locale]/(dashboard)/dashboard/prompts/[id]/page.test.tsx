@@ -6,6 +6,7 @@ import messages from '../../../../../../../messages/en.json';
 import trMessages from '../../../../../../../messages/tr.json';
 import { mergeMessages, type Messages } from '@/i18n/messages';
 import type { PromptDetailData } from '@/lib/actions/tracking';
+import { nestedControls } from '@/lib/a11y-checks';
 
 /**
  * A prompt's page (step 9's detail pages): what Chat's side panel sees of
@@ -13,7 +14,11 @@ import type { PromptDetailData } from '@/lib/actions/tracking';
  */
 
 const PROMPT = '0b2c3d4e-5f60-4a1b-8c2d-3e4f5a6b7c8d';
-vi.mock('next/navigation', () => ({ useParams: () => ({ id: PROMPT }) }));
+const search = vi.hoisted(() => ({ params: new URLSearchParams() }));
+vi.mock('next/navigation', () => ({
+  useParams: () => ({ id: PROMPT }),
+  useSearchParams: () => search.params,
+}));
 vi.mock('@/i18n/navigation', () => ({
   Link: ({ children, ...props }: React.ComponentProps<'a'>) => <a {...props}>{children}</a>,
   useRouter: () => ({ push: vi.fn(), back: vi.fn() }),
@@ -21,7 +26,6 @@ vi.mock('@/i18n/navigation', () => ({
 vi.mock('@/components/citations/filter-bar', () => ({ buildCitationDetailHref: () => '#' }));
 const getPromptDetail = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/actions/tracking', () => ({ getPromptDetail }));
-vi.mock('@/lib/actions/prompt-volume', () => ({ getPromptVolume: vi.fn(async () => null) }));
 vi.mock('@/lib/actions/prompt-demand-signals', () => ({
   getPromptDemandSignals: vi.fn(async () => ({ unavailable: true })),
 }));
@@ -30,9 +34,9 @@ vi.mock('@/lib/actions/integrations', () => ({
 }));
 vi.mock('@/lib/traffic-sources', () => ({ googleSourceStatus: () => null }));
 vi.mock('@/components/prompts/demand-card', () => ({
-  DemandLevelValue: () => null,
   DemandSection: () => null,
 }));
+vi.mock('@/lib/actions/action-center', () => ({ getPromptDemand: vi.fn(async () => ({})) }));
 const getOpportunities = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/actions/content', () => ({ getOpportunities }));
 vi.mock('@/lib/actions/prompt-workflow', () => ({
@@ -148,6 +152,61 @@ describe('the AI answers', () => {
       expect(scrollIntoView).toHaveBeenCalled();
       expect(scrollIntoView.mock.contexts[0]).toBe(answers);
     } finally {
+      window.history.replaceState(null, '', '/');
+    }
+  });
+
+  it('opens the answer a link names (?answer=), on its platform', async () => {
+    const result = (id: string, platform: string, createdAt: string) => ({
+      id,
+      platform,
+      createdAt,
+      modelUsed: null,
+      region: null,
+      mentionCount: 1,
+      citationCount: 0,
+      visibilityScore: 50,
+      sentiment: 'positive',
+      response: 'An answer.',
+      competitorMentions: [],
+      citations: [],
+    });
+    getPromptDetail.mockResolvedValue({
+      ...detail,
+      results: [
+        result('r-gpt', 'chatgpt', '2026-12-17T02:32:00Z'),
+        result('r-gem-new', 'gemini', '2026-12-17T02:41:00Z'),
+        result('r-gem-old', 'gemini', '2026-12-16T02:40:00Z'),
+      ],
+    });
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    search.params = new URLSearchParams('answer=r-gem-old');
+    window.history.replaceState(
+      null,
+      '',
+      `/dashboard/prompts/${PROMPT}?answer=r-gem-old#ai-answers`,
+    );
+    try {
+      await render();
+      const run = (id: string) =>
+        container.querySelector(`[data-answer-id="${id}"] button[aria-expanded]`);
+      expect(run('r-gem-old')?.getAttribute('aria-expanded')).toBe('true');
+      expect(run('r-gem-new')?.getAttribute('aria-expanded')).toBe('false');
+      // Only the linked platform is open: ChatGPT's runs aren't listed.
+      expect(run('r-gpt')).toBeNull();
+      // An answer's row isn't a button holding its own Show button (#3452), and
+      // the platform's header says whether it is open.
+      expect(nestedControls(container)).toEqual([]);
+      const headers = [...container.querySelectorAll('[role="button"]')];
+      expect(headers.length).toBeGreaterThan(0);
+      expect(headers.map((h) => h.getAttribute('aria-expanded'))).toContain('true');
+      expect(headers.every((h) => h.hasAttribute('aria-expanded'))).toBe(true);
+      expect(scrollIntoView.mock.contexts[0]).toBe(
+        container.querySelector('[data-answer-id="r-gem-old"]'),
+      );
+    } finally {
+      search.params = new URLSearchParams();
       window.history.replaceState(null, '', '/');
     }
   });

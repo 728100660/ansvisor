@@ -46,6 +46,17 @@ const URLS = {
 const textOf = (blocks) => JSON.stringify(blocks);
 
 describe('pulseMessage', () => {
+  it('leaves Positive sentiment out when staff turned the brand’s sentiment off', () => {
+    const { blocks } = pulseMessage({
+      brandName: 'Northwind',
+      metrics: { ...METRICS, kpis: { ...METRICS.kpis, sentimentPct: null, sentimentChange: null } },
+      ...URLS,
+    });
+    const fields = blocks[2].fields.map((f) => f.text);
+    expect(fields).toHaveLength(5);
+    expect(fields.join('\n')).not.toContain('Positive sentiment');
+  });
+
   it("says the day's numbers, highlights and warnings, with its links", () => {
     const { text, blocks } = pulseMessage({ brandName: 'Northwind', metrics: METRICS, ...URLS });
     expect(text).toBe(
@@ -194,5 +205,46 @@ describe('pulseMessage', () => {
       ...URLS,
     });
     expect(textOf(none.blocks)).not.toContain('Lost this week');
+  });
+});
+
+describe('Rivals this week in Slack', () => {
+  it('puts the passes in one section in a weekly pulse, out of Highlights and Needs attention', () => {
+    const { blocks } = pulseMessage({
+      brandName: 'Northwind',
+      metrics: {
+        ...METRICS,
+        windowDays: 7,
+        warnings: [
+          ...METRICS.warnings,
+          { type: 'competitor_crossed', competitorName: 'Acme', competitorRate: 58, brandRate: 56 },
+        ],
+        rivals: {
+          passedYou: [{ id: 'c1', name: 'Acme', theirs: 58, yours: 56 }],
+          youPassed: [{ id: 'c2', name: 'Contoso', theirs: 30, yours: 34 }],
+          recoverActionId: null,
+        },
+        leaderboard: {
+          rank: 2,
+          of: 4,
+          prevRank: 2,
+          next: { id: 'c1', name: 'Acme', rank: 1, gap: 2 },
+          behind: null,
+        },
+      },
+      ...URLS,
+    });
+    const text = textOf(blocks);
+    expect(text).toContain('*Rivals this week*');
+    expect(text).toContain("You're #2 of 4 on the leaderboard, as the week before.");
+    expect(text).toContain('Passed you: *Acme*, 58 vs your 56');
+    expect(text).toContain('You passed: *Contoso*, your 34 vs their 30');
+    expect(text).toContain('Next to pass: *Acme* (#1), 2 pts ahead');
+    expect(text).toContain(
+      'https://app.test/dashboard/competitors?competitor=c1|Recover ground lost to Acme',
+    );
+    expect(text).not.toContain('crossed above');
+    expect(text).not.toContain('You overtook');
+    expect(text).toContain('Fabrikam');
   });
 });

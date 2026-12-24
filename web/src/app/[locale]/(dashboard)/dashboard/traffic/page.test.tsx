@@ -6,7 +6,7 @@ import messages from '../../../../../../messages/en.json';
 
 /**
  * AI Traffic's tabs (the redesign: the long page split under its header):
- * Overview, Pages, Conversions, Google Search, AI bots and Visits, the one
+ * Overview, Pages, Revenue ledger, Google Search, AI bots and Visits, the one
  * shown in the address (`?tab=`), Overview by default. Every section is on
  * exactly one tab, and only the open tab's are drawn. The range and Export,
  * an icon named on hover with both formats, sit on the tabs' row.
@@ -58,8 +58,17 @@ vi.mock('./_use-first-snippet-check', () => ({ useFirstSnippetCheck: () => false
 vi.mock('./_kpis', () => ({ TrafficKpis: stub('TrafficKpis') }));
 vi.mock('./_google-trend', () => ({ GoogleTrendView: stub('GoogleTrendView') }));
 vi.mock('./_pages-card', () => ({ PagesCard: stub('PagesCard') }));
+vi.mock('./_revenue-ledger', () => ({ RevenueLedgerSection: stub('RevenueLedgerSection') }));
+vi.mock('./_ledger-setup', () => ({
+  LedgerSetupMenu: () => <button type="button" data-slot="ledger-setup-menu" />,
+}));
+vi.mock('./_use-ledger-setup-hidden', () => ({
+  useLedgerSetupHidden: () => ({ hidden: false, hide: () => {}, show: () => {} }),
+}));
+vi.mock('./_change-revenue', () => ({ ChangeRevenueCard: stub('ChangeRevenueCard') }));
 vi.mock('./_conversions', () => ({ ConversionsSection: stub('ConversionsSection') }));
 vi.mock('./_ai-pipeline', () => ({ AiPipelineSection: stub('AiPipelineSection') }));
+vi.mock('./_survey-card', () => ({ SurveyCard: stub('SurveyCard') }));
 vi.mock('./_google-section', () => ({ GoogleSection: stub('GoogleSection') }));
 vi.mock('./_bots-report', () => ({ BotsReportSection: stub('BotsReportSection') }));
 vi.mock('./_source-gate', () => ({ NeedsTag: () => null }));
@@ -159,14 +168,14 @@ describe('AI Traffic’s tabs', () => {
     expect(tabs()).toEqual([
       ['Overview', 'true'],
       ['Pages', 'false'],
-      ['Conversions', 'false'],
+      ['Revenue ledger', 'false'],
       ['Google Search', 'false'],
       ['AI bots', 'false'],
       ['Visits', 'false'],
     ]);
     expect(panel().dataset.tabPanel).toBe('overview');
     // The header keeps the title and the site.
-    expect(container.querySelector('h1')?.textContent).toBe('AI Traffic Analytics');
+    expect(container.querySelector('h1')?.textContent).toBe('AI Traffic & Revenue');
     expect(container.textContent).toContain('acme.com · AI-referred visits to your website');
   });
 
@@ -174,7 +183,13 @@ describe('AI Traffic’s tabs', () => {
     const expected: Record<string, string[]> = {
       Overview: ['SourcesStrip', 'TrafficKpis'],
       Pages: ['PagesCard'],
-      Conversions: ['ConversionsSection', 'AiPipelineSection'],
+      'Revenue ledger': [
+        'RevenueLedgerSection',
+        'ChangeRevenueCard',
+        'ConversionsSection',
+        'AiPipelineSection',
+        'SurveyCard',
+      ],
       'Google Search': ['GoogleSection'],
       'AI bots': ['BotsReportSection'],
       Visits: [],
@@ -200,7 +215,8 @@ describe('AI Traffic’s tabs', () => {
     expect(texts()).toContain('https://acme.com/pricing');
     await act(async () => tab('Visits').click());
     expect(texts()).toContain('Recent AI Referral Visits');
-    expect(container.querySelector('input[placeholder]')).not.toBeNull();
+    // Its search is a small button that opens the field (owner, 22 Dec 2026).
+    expect(container.querySelector('button[aria-label="Search by URL or path"]')).not.toBeNull();
     expect(texts()).not.toContain('Referrals by Platform');
   });
 
@@ -216,7 +232,13 @@ describe('AI Traffic’s tabs', () => {
   it('open the tab the address names, or a section’s anchor’s', async () => {
     await render('/dashboard/traffic?tab=conversions');
     expect(panel().dataset.tabPanel).toBe('conversions');
-    expect(sections()).toEqual(['ConversionsSection', 'AiPipelineSection']);
+    expect(sections()).toEqual([
+      'RevenueLedgerSection',
+      'ChangeRevenueCard',
+      'ConversionsSection',
+      'AiPipelineSection',
+      'SurveyCard',
+    ]);
     // Only the open tab's sections are drawn: the others' reads wait for them.
     expect(sections()).not.toContain('PagesCard');
 
@@ -259,6 +281,14 @@ describe('the tabs’ row', () => {
     expect(
       [...document.body.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent),
     ).toEqual(['Excel (.xlsx)Whole page, one sheet per section', 'CSV (.zip)One CSV per section']);
+  });
+
+  it('holds the Revenue ledger’s … menu on its tab only', async () => {
+    await render('/dashboard/traffic?tab=conversions');
+    const row = () => container.querySelector('[data-slot="traffic-actions"]')!;
+    expect(row().querySelector('[data-slot="ledger-setup-menu"]')).not.toBeNull();
+    await act(async () => tab('Pages').click());
+    expect(row().querySelector('[data-slot="ledger-setup-menu"]')).toBeNull();
   });
 
   it('titles the trend chart from the messages, for the range picked (2026-11-30)', async () => {

@@ -63,6 +63,7 @@ import { toCsv } from '@/lib/csv';
 import { readUrlChoice, readUrlParam, writeUrlParams } from '@/lib/url-state';
 import { exportFileName } from '@/lib/white-label/export-name';
 import type { KpiTrendPoint } from '@/lib/actions/kpis';
+import { KPI_TREND_TINTS } from '../../(brand-visibility)/insights/_kpi-cards';
 import { signalChangeTone, signedPercent, type SignalMetric } from '@/lib/signals/metrics';
 import { matchesSignalCode, signalCode } from '@/lib/signals/signal-code';
 import { useUpgradeGate } from '@/components/providers/upgrade-gate';
@@ -607,97 +608,105 @@ function SignalsContent({ brand }: { brand: Brand }) {
         </div>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <CategoryPill
-            label={t('allSignals')}
-            count={allGroups.length}
-            isActive={category === 'all'}
-            onClick={() => setCategory('all')}
-          />
-          {SIGNAL_CATEGORIES.filter((key) => (categoryCounts.get(key) ?? 0) > 0).map((key) => (
+      {/* The list's card holds its own controls (owner, 11 Dec 2026), as
+          Actions' does: the categories, then the filters and search. The rows
+          scroll inside the card under a header that stays, so the controls
+          stay in view all the way down. */}
+      <Card data-slot="signals-list" className="gap-0 py-0">
+        <div data-slot="signals-toolbar" className="space-y-3 border-b px-4 py-3">
+          <div className="flex flex-wrap items-center gap-2">
             <CategoryPill
-              key={key}
-              label={tCategories(key)}
-              count={categoryCounts.get(key) ?? 0}
-              isActive={category === key}
-              onClick={() => setCategory(key)}
+              label={t('allSignals')}
+              count={allGroups.length}
+              isActive={category === 'all'}
+              onClick={() => setCategory('all')}
             />
-          ))}
-          {countsNote && (
-            <span className="flex items-center text-muted-foreground" title={countsNote}>
-              <Info className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="sr-only">{countsNote}</span>
-            </span>
-          )}
-        </div>
-      </div>
+            {SIGNAL_CATEGORIES.filter((key) => (categoryCounts.get(key) ?? 0) > 0).map((key) => (
+              <CategoryPill
+                key={key}
+                label={tCategories(key)}
+                count={categoryCounts.get(key) ?? 0}
+                isActive={category === key}
+                onClick={() => setCategory(key)}
+              />
+            ))}
+            {countsNote && (
+              <span className="flex items-center text-muted-foreground" title={countsNote}>
+                <Info className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="sr-only">{countsNote}</span>
+              </span>
+            )}
+          </div>
 
-      <div className="flex flex-wrap items-center gap-2">
-        <FilterSelect
-          label={t('filters.impact')}
-          value={impact}
-          onChange={(v) => setImpact(v as SignalImpact | 'all')}
-          options={SIGNAL_IMPACTS.map((v) => ({ value: v, label: t(`impact.${v}`) }))}
-          allLabel={t('filters.all')}
-        />
-        <FilterSelect
-          label={t('filters.status')}
-          value={status}
-          onChange={(v) => setStatus(v as SignalStatus | 'all')}
-          options={SIGNAL_STATUSES.map((v) => ({ value: v, label: t(`status.${v}`) }))}
-          allLabel={t('filters.all')}
-        />
-        <FilterSelect
-          label={t('filters.source')}
-          value={source}
-          onChange={(v) => setSource(v as SignalSource | 'all')}
-          options={SIGNAL_SOURCES.map((v) => ({ value: v, label: t(`sources.${v}`) }))}
-          allLabel={t('filters.all')}
-        />
-        <FilterSelect
-          label={t('filters.platform')}
-          value={platform}
-          onChange={(v) => setPlatform(v as AIProviderKey | 'all')}
-          options={platformOptions}
-          allLabel={t('filters.all')}
-        />
-        <div className="relative">
-          <Search className="pointer-events-none absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={t('filters.search')}
-            className="h-8 w-56 ps-8 text-xs"
+          <div className="flex flex-wrap items-center gap-2">
+            <FilterSelect
+              label={t('filters.impact')}
+              value={impact}
+              onChange={(v) => setImpact(v as SignalImpact | 'all')}
+              options={SIGNAL_IMPACTS.map((v) => ({ value: v, label: t(`impact.${v}`) }))}
+              allLabel={t('filters.all')}
+            />
+            <FilterSelect
+              label={t('filters.status')}
+              value={status}
+              onChange={(v) => setStatus(v as SignalStatus | 'all')}
+              options={SIGNAL_STATUSES.map((v) => ({ value: v, label: t(`status.${v}`) }))}
+              allLabel={t('filters.all')}
+            />
+            <FilterSelect
+              label={t('filters.source')}
+              value={source}
+              onChange={(v) => setSource(v as SignalSource | 'all')}
+              options={SIGNAL_SOURCES.map((v) => ({ value: v, label: t(`sources.${v}`) }))}
+              allLabel={t('filters.all')}
+            />
+            <FilterSelect
+              label={t('filters.platform')}
+              value={platform}
+              onChange={(v) => setPlatform(v as AIProviderKey | 'all')}
+              options={platformOptions}
+              allLabel={t('filters.all')}
+            />
+            {hasActiveFilters && (
+              <Button variant="ghost" size="sm" className="text-xs" onClick={clearFilters}>
+                <X className="h-3.5 w-3.5" />
+                {t('filters.clear')}
+              </Button>
+            )}
+            {/* Search at the row's end, longer, as on Actions. */}
+            <div className="relative ms-auto w-full sm:w-72">
+              <Search className="pointer-events-none absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={t('filters.search')}
+                className="h-8 ps-8 text-xs"
+              />
+            </div>
+          </div>
+        </div>
+
+        {visible.length > 0 ? (
+          <SignalTable
+            groups={groups}
+            onSelect={selectSignal}
+            onStatusChange={guard(
+              (targets: Signal[], next: SignalStatus) => void handleStatusChange(targets, next),
+              { action: tActions('changeSignalStatus') },
+            )}
+            busyIds={busyIds}
+            selectedId={selected?.id ?? null}
           />
-        </div>
-        {hasActiveFilters && (
-          <Button variant="ghost" size="sm" className="text-xs" onClick={clearFilters}>
-            <X className="h-3.5 w-3.5" />
-            {t('filters.clear')}
-          </Button>
+        ) : (
+          <div className="flex flex-col items-center justify-center py-16 text-center">
+            <p className="text-sm text-muted-foreground">{t('noResults')}</p>
+            <Button variant="outline" size="sm" className="mt-3" onClick={clearFilters}>
+              {t('filters.clear')}
+            </Button>
+          </div>
         )}
-      </div>
-
-      {visible.length > 0 ? (
-        <SignalTable
-          groups={groups}
-          onSelect={selectSignal}
-          onStatusChange={guard(
-            (targets: Signal[], next: SignalStatus) => void handleStatusChange(targets, next),
-            { action: tActions('changeSignalStatus') },
-          )}
-          busyIds={busyIds}
-          selectedId={selected?.id ?? null}
-        />
-      ) : (
-        <div className="flex flex-col items-center justify-center rounded-lg border border-dashed py-16 text-center">
-          <p className="text-sm text-muted-foreground">{t('noResults')}</p>
-          <Button variant="outline" size="sm" className="mt-3" onClick={clearFilters}>
-            {t('filters.clear')}
-          </Button>
-        </div>
-      )}
+      </Card>
 
       <SignalDrawer
         brandId={brand.id}
@@ -714,6 +723,18 @@ function SignalsContent({ brand }: { brand: Brand }) {
     </div>,
   );
 }
+
+/**
+ * Each summary card's top stripe, in the KPI cards' colours (owner's mockup,
+ * 22 Dec 2026): Total amber, the rest orange, as each counts what needs you.
+ */
+const SUMMARY_TONES: Record<SignalMetric | 'impact', keyof typeof KPI_TREND_TINTS> = {
+  total: 'neutral',
+  important: 'bad',
+  new: 'bad',
+  resolved: 'bad',
+  impact: 'bad',
+};
 
 function SummaryCard({
   metric,
@@ -739,7 +760,10 @@ function SummaryCard({
   const t = useTranslations('actionCenter.signalsPage');
   const change = prev > 0 ? Math.round(((value - prev) / prev) * 100) : null;
   return (
-    <Card>
+    <Card
+      data-tone={SUMMARY_TONES[metric]}
+      className={cn('relative overflow-hidden', KPI_TREND_TINTS[SUMMARY_TONES[metric]].card)}
+    >
       <CardContent className="p-4">
         <p className="flex items-center gap-1 text-xs font-medium text-muted-foreground">
           {label}
@@ -808,7 +832,10 @@ function AvgImpactCard({ summary, days }: { summary: SignalsSummary; days: numbe
           : t('cards.impactLower', { days });
   const filled = level === 'high' ? 10 : level === 'medium' ? 6 : 3;
   return (
-    <Card>
+    <Card
+      data-tone={SUMMARY_TONES.impact}
+      className={cn('relative overflow-hidden', KPI_TREND_TINTS[SUMMARY_TONES.impact].card)}
+    >
       <CardContent className="p-4">
         <p className="text-xs font-medium text-muted-foreground">{t('cards.avgImpact')}</p>
         <p className="mt-1 text-2xl font-bold">{t(`impact.${level}`)}</p>

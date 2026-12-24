@@ -4,7 +4,14 @@ import { useFormatter, useLocale, useTranslations } from 'next-intl';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import type { MarketUgc, SourceClass, SourceClassShare } from '@/lib/citations/classes';
+import {
+  SOURCE_CLASSES,
+  classTrendChange,
+  type ClassTrendDay,
+  type MarketUgc,
+  type SourceClass,
+  type SourceClassShare,
+} from '@/lib/citations/classes';
 import { regionLabel } from '@/lib/region';
 import { cn } from '@/lib/utils';
 
@@ -22,6 +29,13 @@ export const CLASS_COLORS: Record<SourceClass, string> = {
 };
 
 /**
+ * The five class cards: by the card's own width, not the window's, so a page
+ * narrowed by the sidebar and Chat shows them three and two rather than five
+ * with a word or two a line (owner, 24 Dec 2026).
+ */
+const CLASS_GRID = 'grid gap-3 @sm:grid-cols-2 @lg:grid-cols-3 @3xl:grid-cols-5';
+
+/**
  * Source classes (development plan, item 05): the share of the period's
  * citations each of the five classes holds, as a bar and a card each.
  * Clicking a class lists its sites on Domains; Gap opens Competitor Gaps.
@@ -32,6 +46,7 @@ export function SourceClassesCard({
   onRetry,
   selected,
   onSelect,
+  trend,
 }: {
   /** Null while the competitor gaps the Gap class needs are read. */
   shares: SourceClassShare[] | null;
@@ -39,6 +54,8 @@ export function SourceClassesCard({
   onRetry: () => void;
   selected: SourceClass | null;
   onSelect: (sourceClass: SourceClass) => void;
+  /** The last 30 days by class; null while read, or before 00651 (no trend then). */
+  trend?: ClassTrendDay[] | null;
 }) {
   const t = useTranslations('citations.classes');
   const format = useFormatter();
@@ -60,7 +77,7 @@ export function SourceClassesCard({
         </div>
         <p className="text-sm text-muted-foreground">{t('description')}</p>
       </CardHeader>
-      <CardContent className="space-y-4">
+      <CardContent className="@container space-y-4">
         {failed ? (
           <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
             {t('gapsFailed')}
@@ -71,7 +88,7 @@ export function SourceClassesCard({
         ) : !shares ? (
           <div className="space-y-4" data-testid="source-classes-loading">
             <Skeleton className="h-2 w-full" />
-            <div className="grid gap-3 sm:grid-cols-5">
+            <div className={CLASS_GRID}>
               {Array.from({ length: 5 }, (_, i) => (
                 <Skeleton key={i} className="h-28" />
               ))}
@@ -101,7 +118,7 @@ export function SourceClassesCard({
                   />
                 ))}
             </div>
-            <div className="grid gap-3 sm:grid-cols-5">
+            <div className={CLASS_GRID}>
               {shares.map((share) => (
                 <button
                   key={share.sourceClass}
@@ -134,10 +151,85 @@ export function SourceClassesCard({
                 </button>
               ))}
             </div>
+            {trend && trend.some((d) => d.total > 0) && <ClassTrend trend={trend} />}
           </>
         )}
       </CardContent>
     </Card>
+  );
+}
+
+/**
+ * Who AI cites over time (owner's mockup, 21 Dec 2026): each day's split of
+ * the citations by class over the last 30 days, as one stacked column a day,
+ * and how many points Yours moved from the first week to the last.
+ */
+function ClassTrend({ trend }: { trend: ClassTrendDay[] }) {
+  const t = useTranslations('citations.classes.trend');
+  const tNames = useTranslations('citations.classes.names');
+  const format = useFormatter();
+  const percent = (pct: number) =>
+    format.number(pct / 100, { style: 'percent', maximumFractionDigits: 0 });
+  const day = (d: string) =>
+    format.dateTime(new Date(`${d}T00:00:00Z`), {
+      month: 'short',
+      day: 'numeric',
+      timeZone: 'UTC',
+    });
+  const yours = classTrendChange(trend, 'yours');
+
+  return (
+    <section data-slot="source-classes-trend" className="space-y-2 border-t pt-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h3 className="text-sm font-medium">{t('title')}</h3>
+        {yours !== null && (
+          <span
+            data-slot="source-classes-trend-yours"
+            className={cn(
+              'text-xs tabular-nums',
+              yours > 0
+                ? 'text-emerald-700 dark:text-emerald-400'
+                : yours < 0
+                  ? 'text-red-700 dark:text-red-400'
+                  : 'text-muted-foreground',
+            )}
+          >
+            {yours === 0
+              ? t('yoursFlat')
+              : t('yoursChange', { points: format.number(yours, { signDisplay: 'exceptZero' }) })}
+          </span>
+        )}
+      </div>
+      <div
+        role="img"
+        aria-label={t('label', { from: day(trend[0].day), to: day(trend[trend.length - 1].day) })}
+        className="flex h-28 items-stretch gap-px"
+      >
+        {trend.map((d) => (
+          <div
+            key={d.day}
+            data-slot="source-classes-trend-day"
+            title={
+              d.total
+                ? `${day(d.day)} · ${SOURCE_CLASSES.filter((c) => d.pct[c] > 0)
+                    .map((c) => `${tNames(c)} ${percent(d.pct[c])}`)
+                    .join(' · ')}`
+                : t('noCitations', { day: day(d.day) })
+            }
+            className="flex min-w-0 flex-1 flex-col-reverse overflow-hidden rounded-[2px] bg-muted"
+          >
+            {SOURCE_CLASSES.filter((c) => d.pct[c] > 0).map((c) => (
+              <div key={c} className={CLASS_COLORS[c]} style={{ height: `${d.pct[c]}%` }} />
+            ))}
+          </div>
+        ))}
+      </div>
+      <div className="flex justify-between text-[11px] text-muted-foreground tabular-nums">
+        <span>{day(trend[0].day)}</span>
+        <span>{day(trend[trend.length - 1].day)}</span>
+      </div>
+      <p className="text-xs text-muted-foreground">{t('note')}</p>
+    </section>
   );
 }
 

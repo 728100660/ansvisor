@@ -119,6 +119,8 @@ export const CONNECTION_TOOLS: readonly ConnectionTool[] = [
   tool('merchant_center', 'ecommerce', CATALOG_CONNECTION, 'read_only', { offeredOnly: true }),
   tool('woocommerce', 'ecommerce', CATALOG_CONNECTION, 'read_only', { settingsHref: CATALOG_CARD }),
   tool('bigcommerce', 'ecommerce', CATALOG_CONNECTION, 'read_only', { settingsHref: CATALOG_CARD }),
+  tool('squarespace', 'ecommerce', CATALOG_CONNECTION, 'read_only', { settingsHref: CATALOG_CARD }),
+  tool('opencart', 'ecommerce', CATALOG_CONNECTION, 'read_only', { settingsHref: CATALOG_CARD }),
   // A feed URL the API reads daily, or a file someone uploaded.
   tool('product_feed', 'ecommerce', CATALOG_CONNECTION, 'read_only', {
     settingsHref: CATALOG_CARD,
@@ -146,6 +148,8 @@ const CATALOG_KINDS: Record<string, readonly string[]> = {
   merchant_center: ['merchant_center'],
   woocommerce: ['woocommerce'],
   bigcommerce: ['bigcommerce'],
+  squarespace: ['squarespace'],
+  opencart: ['opencart'],
   product_feed: ['feed_url', 'upload'],
 };
 

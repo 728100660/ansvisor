@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 import {
@@ -30,12 +30,21 @@ import {
 import { scoreRange, type ScoreRange } from '@/lib/audit/score-range';
 import { AUTHORITY_SIGNAL, AuthoritySources } from './authority-sources';
 import { BOT_ACCESS_SIGNAL, BotAccess } from './bot-access';
+import {
+  BRAND_ENTITY_SIGNAL,
+  BrandEntityFinding,
+  BrandEntityFix,
+  brandEntityEvidence,
+} from './brand-entity';
 import { NO_JS_SIGNAL, NoJsFinding, noJsEvidence } from './no-js-finding';
 import { GoogleEligibilitySection, type GoogleRecheck } from './google-eligibility';
+import { SignalComparison } from './signal-comparison';
 import { STATUS_COLOR, STATUS_ICON } from './status-icon';
 import { ScoreRangeMark, useScoreRangeTip } from './score-range';
 import { ScoreFormula } from './score-formula';
 import { formatMonthDay } from '@/lib/format';
+import { Link } from '@/i18n/navigation';
+import type { AuditCitationDrop } from '@/lib/audit/citation-drop';
 import { cn } from '@/lib/utils';
 import { auditNextGoal } from '@/lib/audit/next-goal';
 import { GoalCard } from '@/components/ui/goal-card';
@@ -166,6 +175,35 @@ export function ScoreGauge({
 // figure the page doesn't have: none is left to research.
 const PLACEHOLDER = /(\[[A-Za-z][A-Za-z ]{1,38}\])/;
 
+/**
+ * AI answers cited the page less after its text changed since its previous
+ * audit (#3534), with a link to that audit to compare.
+ */
+function CitationDropNote({ drop }: { drop: AuditCitationDrop }) {
+  const t = useTranslations('audit');
+  const from = formatMonthDay(drop.changedAfter);
+  return (
+    <p className="flex items-start justify-center gap-1.5 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 sm:justify-start dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
+      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+      <span>
+        {t('citationDrop', {
+          from,
+          to: formatMonthDay(drop.changedBy),
+          days: drop.days,
+          before: drop.before,
+          after: drop.after,
+        })}{' '}
+        <Link
+          href={`/dashboard/audit/${drop.previousAuditId}`}
+          className="font-medium underline underline-offset-2"
+        >
+          {t('citationDropCompare', { date: from })}
+        </Link>
+      </span>
+    </p>
+  );
+}
+
 function hasPlaceholder(text: string | null | undefined): boolean {
   return !!text && PLACEHOLDER.test(text);
 }
@@ -277,6 +315,9 @@ function Finding({ signal }: { signal: AuditSignal }) {
   }
   // AI bot access: each bot's answer, from robots.txt and the live test (SA-008).
   if (signal.key === BOT_ACCESS_SIGNAL) return <BotAccess signal={signal} />;
+  // Brand entity: the Wikidata item found by the brand's domain, and its facts (#3474).
+  const entity = signal.key === BRAND_ENTITY_SIGNAL ? brandEntityEvidence(evidence) : null;
+  if (entity) return <BrandEntityFinding evidence={entity} />;
   // Main text without JavaScript: how much a bot misses, and where (SA-009).
   const noJs = signal.key === NO_JS_SIGNAL ? noJsEvidence(evidence) : null;
   if (noJs) return <NoJsFinding evidence={noJs} />;
@@ -311,11 +352,15 @@ function SignalRow({
   const rubric = useRubricText();
   const words = (field: RubricSignalField, english: string) =>
     rubric.signal(signal.key, field, english);
+  // Brand entity's fix is by case, from its evidence (#3474); an older audit's is the rubric's.
+  const entity =
+    signal.key === BRAND_ENTITY_SIGNAL ? brandEntityEvidence(signal.evidence ?? {}) : null;
 
   return (
-    <div className="border-b last:border-b-0">
+    <div className="break-inside-avoid border-b last:border-b-0">
       <button
         type="button"
+        data-print-keep
         onClick={() => setOpen((v) => !v)}
         className="flex w-full items-center gap-3 py-3 text-start hover:bg-muted/40"
         aria-expanded={open}
@@ -337,56 +382,63 @@ function SignalRow({
           </Badge>
         )}
         <ChevronDown
-          className={cn('h-4 w-4 text-muted-foreground transition-transform', open && 'rotate-180')}
+          className={cn(
+            'h-4 w-4 text-muted-foreground transition-transform print:hidden',
+            open && 'rotate-180',
+          )}
         />
       </button>
-      {open && (
-        <div
-          id={`signal-panel-${signal.key}`}
-          className="space-y-2 pb-4 ps-7 text-sm text-muted-foreground"
-        >
-          <Finding signal={signal} />
-          {signal.key === AUTHORITY_SIGNAL ? (
-            <AuthoritySources signal={signal} />
-          ) : (
-            signal.what && <p>{words('what', signal.what)}</p>
-          )}
-          {signal.why && (
-            <p>
-              <span className="font-medium text-foreground">{t('why')}: </span>
-              {words('why', signal.why)}
-            </p>
-          )}
-          {signal.evidenceNote && (
-            <p>
-              <span className="font-medium text-foreground">{t('evidenceNote')}: </span>
-              {words('evidenceNote', signal.evidenceNote)}
-              {signal.evidenceLevel === 'informational' && ` ${t('notScored')}.`}
-            </p>
-          )}
-          {/* Prefer the page-specific AI recommendation when we have one; fall
+      {/* Closed, it is still there for paper: a printed report shows every check open (#3628). */}
+      <div
+        id={`signal-panel-${signal.key}`}
+        className={cn(
+          'space-y-2 pb-4 ps-7 text-sm text-muted-foreground',
+          !open && 'hidden print:block',
+        )}
+      >
+        <Finding signal={signal} />
+        {signal.key === AUTHORITY_SIGNAL ? (
+          <AuthoritySources signal={signal} />
+        ) : (
+          signal.what && <p>{words('what', signal.what)}</p>
+        )}
+        {signal.why && (
+          <p>
+            <span className="font-medium text-foreground">{t('why')}: </span>
+            {words('why', signal.why)}
+          </p>
+        )}
+        {signal.evidenceNote && (
+          <p>
+            <span className="font-medium text-foreground">{t('evidenceNote')}: </span>
+            {words('evidenceNote', signal.evidenceNote)}
+            {signal.evidenceLevel === 'informational' && ` ${t('notScored')}.`}
+          </p>
+        )}
+        {/* Prefer the page-specific AI recommendation when we have one; fall
               back to the rubric's generic fix otherwise. */}
-          {recommendation ? (
-            <div className="space-y-2">
-              <p>
-                <span className="inline-flex items-center gap-1 font-medium text-primary">
-                  <Sparkles className="h-3.5 w-3.5" /> {t('recommendedFix')}:
-                </span>{' '}
-                {recommendation.recommendation}
-              </p>
-              <PasteBlocks rec={recommendation} />
-            </div>
-          ) : (
-            signal.status !== 'pass' &&
-            signal.howToFix && (
-              <p>
-                <span className="font-medium text-foreground">{t('fix')}: </span>
-                {words('howToFix', signal.howToFix)}
-              </p>
-            )
-          )}
-        </div>
-      )}
+        {entity && signal.status !== 'pass' ? (
+          <BrandEntityFix evidence={entity} />
+        ) : recommendation ? (
+          <div className="space-y-2">
+            <p>
+              <span className="inline-flex items-center gap-1 font-medium text-primary">
+                <Sparkles className="h-3.5 w-3.5" /> {t('recommendedFix')}:
+              </span>{' '}
+              {recommendation.recommendation}
+            </p>
+            <PasteBlocks rec={recommendation} />
+          </div>
+        ) : (
+          signal.status !== 'pass' &&
+          signal.howToFix && (
+            <p>
+              <span className="font-medium text-foreground">{t('fix')}: </span>
+              {words('howToFix', signal.howToFix)}
+            </p>
+          )
+        )}
+      </div>
     </div>
   );
 }
@@ -415,8 +467,11 @@ export function AuditReport({
   audit,
   recheckGoogle,
   onGoogleEligibilityChange,
+  afterHeadline,
 }: {
   audit: AuditResult;
+  /** Shown right under the score card: the page's Target prompts. */
+  afterHeadline?: ReactNode;
   /** Mark fixed on a Google eligibility check: the page read again (none: no button). */
   recheckGoogle?: GoogleRecheck;
   onGoogleEligibilityChange?: (group: GoogleEligibility) => void;
@@ -523,6 +578,7 @@ export function AuditReport({
             {range && audit.totalScore !== null && (
               <p className="text-xs text-muted-foreground">{rangeTip(range)}</p>
             )}
+            {audit.citationDrop && <CitationDropNote drop={audit.citationDrop} />}
             {audit.partial && (
               <p className="flex items-start justify-center gap-1.5 text-xs text-amber-700 sm:justify-start dark:text-amber-400">
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
@@ -535,6 +591,8 @@ export function AuditReport({
           </div>
         </CardContent>
       </Card>
+
+      {afterHeadline}
 
       {/* AI fix recommendations */}
       {recommendations.length > 0 && (
@@ -624,6 +682,14 @@ export function AuditReport({
           group={audit.googleEligibility}
           recheck={recheckGoogle}
           onChange={onGoogleEligibilityChange}
+        />
+      )}
+
+      {audit.previousSignals && (
+        <SignalComparison
+          previous={audit.previousSignals}
+          current={audit.signals}
+          date={previousDate}
         />
       )}
 

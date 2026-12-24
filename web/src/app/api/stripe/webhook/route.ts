@@ -5,11 +5,14 @@ import { alignPromptsToPlanForOrg } from '@/lib/plan-engines';
 import { periodEndIso } from '@/lib/billing/period-end';
 import { startFirstTrackingRun } from '@/lib/billing/first-run';
 import { isSubscriptionActive } from '@/config/plans';
+import { contractPlanOfMetadata, endedContractPlanColumns } from '@/lib/agency-plans';
+import { openOrLinkAgencyCheckout, openPaidAgencyPlan } from '@/lib/billing/agency-open';
 import { hideDemoBrandAfterPurchase } from '@/lib/demo/hide-after-purchase';
 import { handleAddOnEvent } from '@/lib/billing/add-on-webhook';
 import { syncAddOns } from '@/lib/billing/add-on-sync';
 import { handleTrialWillEnd } from '@/lib/billing/trial-ending';
 import { ADD_CARD_METADATA_KEY, finishAddCard } from '@/lib/billing/no-card-add-card';
+import { updatedSubscriptionPlan } from '@/lib/billing/no-card-trial';
 import { applyTrialFirstMonthOffer } from '@/lib/billing/trial-offer';
 import { sendBillingEvent } from '@/lib/billing/trial-events';
 import { sendGa4Purchase } from '@/lib/ga4/purchase';
@@ -89,17 +92,49 @@ export async function POST(req: NextRequest) {
             subscriptionId,
           );
 
+          // An agency plan bought in Billing (agency PR 1): it opens only once
+          // its first invoice is paid (lib/billing/agency-open.ts), with its
+          // preset; a payment still processing opens nothing, only links the
+          // subscription (no second Checkout beside it), and invoice.paid
+          // opens it later.
+          if (orgId && contractPlanOfMetadata(subscription.metadata)) {
+            const opened = await openOrLinkAgencyCheckout(subscriptionId, 'webhook:checkout');
+            if (opened.opened) {
+              await hideDemoBrandAfterPurchase(opened.orgId, 'active', 'webhook:checkout');
+              await startFirstTrackingRun({
+                orgId: opened.orgId,
+                subscriptionStatus: 'active',
+                purchaseStarted: session.created,
+                ctx: 'webhook:checkout',
+              });
+            } else {
+              console.log('[webhook] Agency plan checkout not paid yet for org:', orgId);
+            }
+            await sendBillingEvent(event, subscription, orgId);
+            break;
+          }
+
           if (orgId) {
             // The period end too: no update event follows a new subscription
             // until it renews or changes, and the quota period and Cancel's
             // "give us 3 days" read it.
             const endsAt = periodEndIso(subscription);
+            // An agency contract plan (00618) ends with any other plan bought.
+            const { data: contract } =
+              (planId || 'starter') === 'enterprise'
+                ? { data: null }
+                : await supabaseAdmin
+                    .from('organizations')
+                    .select('contract_plan')
+                    .eq('id', orgId)
+                    .maybeSingle();
             const { error } = await supabaseAdmin
               .from('organizations')
               .update({
                 // trialing for a first subscription, active without a trial.
                 subscription_status: subscription.status,
                 plan: planId || 'starter',
+                ...endedContractPlanColumns(planId || 'starter', contract),
                 stripe_customer_id: customerId,
                 stripe_subscription_id: subscriptionId,
                 ...(endsAt ? { subscription_ends_at: endsAt } : {}),
@@ -166,8 +201,10 @@ export async function POST(req: NextRequest) {
           // while it trials: paid on a saved card at its end, they lift.
           if (subscription.status !== 'trialing') updates.trial_without_card = false;
 
-          // Update plan if metadata has plan_id
-          const newPlanId = subscription.metadata.plan_id;
+          // Update plan if metadata has plan_id, except while a trial without
+          // a card runs: a card saved for Growth names it at once, and the
+          // trial keeps Starter's limits until it ends.
+          const newPlanId = updatedSubscriptionPlan(subscription);
           if (newPlanId) {
             updates.plan = newPlanId;
           }
@@ -179,9 +216,12 @@ export async function POST(req: NextRequest) {
           // re-run the alignment unnecessarily.
           const { data: orgBefore } = await supabaseAdmin
             .from('organizations')
-            .select('id, plan')
+            .select('id, plan, contract_plan')
             .eq('stripe_customer_id', customerId)
             .maybeSingle();
+          // Stripe names a plan other than Enterprise: an agency contract
+          // plan (00618) ends, its preset with it.
+          if (newPlanId) Object.assign(updates, endedContractPlanColumns(newPlanId, orgBefore));
 
           await supabaseAdmin
             .from('organizations')
@@ -189,7 +229,7 @@ export async function POST(req: NextRequest) {
             .eq('stripe_customer_id', customerId);
 
           const planChanged = Boolean(orgBefore && newPlanId && newPlanId !== orgBefore.plan);
-          if (orgBefore && planChanged) {
+          if (orgBefore && planChanged && newPlanId) {
             // Plan changed — re-align prompts. Handles both expansion
             // (Starter → Growth: 2 → 5 engines) and contraction
             // (Growth → Starter: 4 → 2 engines). Issue #79.
@@ -249,7 +289,7 @@ export async function POST(req: NextRequest) {
           // no-op anyway, but skipping the call avoids needless queries.
           const { data: orgBefore } = await supabaseAdmin
             .from('organizations')
-            .select('id, plan')
+            .select('id, plan, contract_plan')
             .eq('stripe_customer_id', customerId)
             .maybeSingle();
 
@@ -258,6 +298,8 @@ export async function POST(req: NextRequest) {
             .update({
               subscription_status: 'canceled',
               plan: 'starter',
+              // An agency contract plan (00618) ends with it, its preset too.
+              ...endedContractPlanColumns('starter', orgBefore),
               // Ended: read-only now, so no "plan ends" band.
               cancel_at_period_end: false,
             })
@@ -305,6 +347,18 @@ export async function POST(req: NextRequest) {
           // answer: it never holds the webhook up, and never fails it.
           after(() => sendGa4Purchase(invoice));
         }
+        break;
+      }
+
+      case 'invoice.paid': {
+        // An agency plan bought in Billing (agency PR 1) opens on its paid
+        // invoice: the first one of a Checkout paid later (a bank debit), or
+        // the difference of a switch. Any other subscription's invoice opens
+        // nothing (openPaidAgencyPlan reads its metadata and latest invoice).
+        const invoice = event.data.object as Stripe.Invoice;
+        const parent = invoice.parent?.subscription_details?.subscription;
+        const subscriptionId = typeof parent === 'string' ? parent : parent?.id;
+        if (subscriptionId) await openPaidAgencyPlan(subscriptionId, 'webhook:invoice.paid');
         break;
       }
 

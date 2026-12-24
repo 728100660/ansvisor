@@ -8,6 +8,7 @@ import { useFeatureGate } from '@/hooks/use-feature-gate';
 import { useFirstRun } from '@/hooks/use-first-run';
 import { FirstRunEmptyState } from '@/components/first-run/first-run-empty-state';
 import { useUserRole } from '@/hooks/use-user-role';
+import { useBrandShine } from '@/hooks/use-brand-shine';
 import { useUpgradeGate } from '@/components/providers/upgrade-gate';
 import {
   getCompetitors,
@@ -22,6 +23,7 @@ import type { SuggestedCompetitor } from '@/lib/ai-brand-setup';
 import { SuggestCompetitorsDialog } from '@/components/competitors/suggest-competitors-dialog';
 import {
   getCompetitorComparison,
+  getCompetitorSentiment,
   getHeadToHeadComparison,
   getHeadToHeadRuns,
   getInsightsSections,
@@ -57,12 +59,19 @@ import { slugify } from '@/lib/slug';
 import { readUrlChoice, readUrlParam, writeUrlParams } from '@/lib/url-state';
 import { DateRangeFilter, type DateRangePreset } from '@/components/filters/date-range-filter';
 import { getDateRange } from '@/lib/date-range';
+import { toneSplit, type ToneSplit } from '@/lib/competitors/sentiment';
+import { CardSentiment, SentimentKey } from './_card-sentiment';
 import { useChatPageContext, useChatPanel } from '@/components/chat/panel/chat-panel-context';
 import { rangeChipLabel } from '@/lib/chat/page-context';
 import { viewRows } from '@/lib/chat/page-view';
 import { MODEL_LABELS } from '@/config/platform-labels';
 import { PLANS } from '@/config/plans';
 import { usePlanContext } from '@/components/providers/plan-provider';
+import {
+  useBrandFreshness,
+  useStaleDay,
+  useStaleRangeLabel,
+} from '@/components/providers/brand-freshness-provider';
 import { breakdownForPlan, planEngineKeys } from '@/lib/competitors/plan-engines';
 import type { Brand, Competitor } from '@/types';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -104,6 +113,7 @@ import {
   promptCategories,
   type PromptSort,
 } from '@/lib/competitors/prompt-list';
+import { useSentimentShown } from '@/components/brand-visibility/use-sentiment-shown';
 import {
   Plus,
   Sparkles,
@@ -441,6 +451,13 @@ interface CardStats {
   citations: number;
 }
 
+/**
+ * The cards' grid: as many columns as fit at 20rem each, by the card's own
+ * width rather than the window's, so a page narrowed by the sidebar and Chat
+ * shows one roomy column, not two that cut every name (owner, 24 Dec 2026).
+ */
+const COMPETITOR_GRID = 'grid grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))] gap-2';
+
 /** Its place by Visibility score (UX audit CP-06): "#2", blank when not ranked. */
 function RankNumber({ rank, className }: { rank: number | null; className?: string }) {
   const t = useTranslations('competitors');
@@ -525,6 +542,7 @@ function YouCard({
   period,
   change,
   periodKind,
+  sentiment = null,
 }: {
   brand: Pick<Brand, 'name' | 'logoUrl' | 'domains'>;
   stats: CardStats | null;
@@ -534,14 +552,19 @@ function YouCard({
   /** Score change against the window before; null without one (All time). */
   change: number | null;
   periodKind: PeriodKind;
+  /** The tone of the answers naming it; null when not read or none analysed. */
+  sentiment?: ToneSplit | null;
 }) {
   const t = useTranslations('competitors');
   const f = numberFormat(intlLocaleOf(useLocale()));
   const domain = getPrimaryDomain(brand.domains) ?? brand.domains[0]?.domain;
+  // The light across your card: once a session, and when the pointer comes on it.
+  const shine = useBrandShine('competitors');
   return (
     <div
       data-slot="you-card"
-      className="flex min-w-0 items-center gap-3 rounded-lg border-2 border-primary bg-primary/5 p-3 dark:bg-primary/10"
+      className="brand-shine flex min-w-0 items-center gap-3 rounded-lg border-2 border-primary bg-primary/5 p-3 dark:bg-primary/10"
+      {...shine}
     >
       <RankNumber rank={rank} className="font-semibold text-foreground" />
       <BrandAvatar
@@ -562,7 +585,9 @@ function YouCard({
           </span>
           <Badge className="shrink-0 px-1.5 py-0 text-[10px]">{t('rank.you')}</Badge>
         </div>
-        <div className="flex min-w-0 items-center gap-1.5 text-xs">
+        {/* The change goes under the domain when both don't fit, never over the
+            score beside it (owner, 24 Dec 2026). */}
+        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs">
           <span
             data-slot="card-domain"
             className="min-w-0 truncate text-muted-foreground"
@@ -592,6 +617,7 @@ function YouCard({
             </span>
           )}
         </div>
+        {sentiment && <CardSentiment split={sentiment} />}
       </div>
       <CardScore stats={stats} period={period} lowSample={lowSample} />
     </div>
@@ -610,6 +636,7 @@ function CompetitorCard({
   period,
   rank = null,
   lowSample = false,
+  sentiment = null,
 }: {
   competitor: Competitor;
   /** The names and domains merged into it (00543), counted as its own. */
@@ -627,6 +654,8 @@ function CompetitorCard({
   deleting: boolean;
   /** The picker's range in words ("the last 30 days"), for the prompt count's tooltip. */
   period: string;
+  /** The tone of the answers naming it; null when not read or none analysed. */
+  sentiment?: ToneSplit | null;
 }) {
   const t = useTranslations('competitors');
 
@@ -680,6 +709,7 @@ function CompetitorCard({
           </span>
           <CompetitorTypeBadge type={competitor.type} className="shrink-0" />
         </div>
+        {sentiment && <CardSentiment split={sentiment} />}
         <CompetitorAliases name={competitor.name} aliases={aliases} />
       </div>
 
@@ -910,6 +940,8 @@ function ModelSubGroup({
   showModel?: boolean;
 }) {
   const t = useTranslations('competitors');
+  // No sentiment column when staff turned the brand's sentiment off (00622).
+  const sentimentShown = useSentimentShown();
   const locale = intlLocaleOf(useLocale());
   const hasHistory = group.runs > 1;
   const model = MODEL_LABELS[group.modelUsed] ?? group.modelUsed;
@@ -1034,9 +1066,11 @@ function ModelSubGroup({
                   <TableHead className="text-[10px] h-7 text-center">{brandName}</TableHead>
                   <TableHead className="text-[10px] h-7 text-center">{competitorName}</TableHead>
                   <TableHead className="text-[10px] h-7 text-center">{t('h2h.diff')}</TableHead>
-                  <TableHead className="text-[10px] h-7 text-center">
-                    {t('h2h.sentiment')}
-                  </TableHead>
+                  {sentimentShown && (
+                    <TableHead className="text-[10px] h-7 text-center">
+                      {t('h2h.sentiment')}
+                    </TableHead>
+                  )}
                   <TableHead className="text-[10px] h-7 w-[60px]" />
                 </TableRow>
               </TableHeader>
@@ -1057,9 +1091,11 @@ function ModelSubGroup({
                         diff={Math.round((row.brandScore - row.competitorScore) * 10) / 10}
                       />
                     </TableCell>
-                    <TableCell className="text-center py-1.5">
-                      <SentimentBadge sentiment={row.sentiment} />
-                    </TableCell>
+                    {sentimentShown && (
+                      <TableCell className="text-center py-1.5">
+                        <SentimentBadge sentiment={row.sentiment} />
+                      </TableCell>
+                    )}
                     <TableCell className="text-center py-1.5">
                       <Button
                         variant="ghost"
@@ -1464,7 +1500,7 @@ function GapStrengthList({
   if (groups.length === 0) {
     return (
       <div className="flex items-center justify-center py-8 text-sm text-muted-foreground">
-        {isGap ? t('h2h.noGaps') : t('h2h.noStrengths')}
+        {isGap ? t('h2h.noGaps') : t('h2h.noStrengths', { competitor: competitorName })}
       </div>
     );
   }
@@ -1678,7 +1714,11 @@ function HeadToHeadSection({
               ) : (
                 <TrendingDown className="h-3.5 w-3.5" />
               )}
-              {t('h2h.overallDiff')}
+              {overallDiff > 0
+                ? t('h2h.leadBy')
+                : overallDiff < 0
+                  ? t('h2h.trailBy')
+                  : t('h2h.level')}
             </div>
             <div
               className={cn(
@@ -1687,8 +1727,7 @@ function HeadToHeadSection({
                 overallDiff < 0 && 'text-red-600 dark:text-red-400',
               )}
             >
-              {overallDiff > 0 ? '+' : ''}
-              {t('h2h.points', { value: overallDiff })}
+              {t('h2h.points', { value: Math.abs(overallDiff) })}
             </div>
           </CardContent>
         </Card>
@@ -1705,7 +1744,7 @@ function HeadToHeadSection({
               <TabsList className="mb-3">
                 <TabsTrigger value="gaps" className="gap-1.5 text-xs">
                   <ShieldAlert className="h-3.5 w-3.5" />
-                  {t('h2h.gaps')} ({data.gaps.length})
+                  {t('h2h.gaps', { competitor: competitorName })} ({data.gaps.length})
                 </TabsTrigger>
                 <TabsTrigger value="strengths" className="gap-1.5 text-xs">
                   <TrendingUp className="h-3.5 w-3.5" />
@@ -1798,6 +1837,11 @@ export default function CompetitorsPage() {
   // The brand's first run while it goes on: the cards' "No data" and an
   // empty head-to-head are answers on their way, and the page says so.
   const firstRun = useFirstRun();
+  // A brand whose figures are old (paused, or no run for 36 hours): the
+  // scores say their day, and no change or next goal shows (lib/brand-freshness).
+  const freshness = useBrandFreshness();
+  const staleDay = useStaleDay();
+  const staleRangeLabel = useStaleRangeLabel();
 
   const [competitors, setCompetitors] = useState<Competitor[]>([]);
   const [comparisonData, setComparisonData] = useState<CompetitorComparisonData | null>(null);
@@ -2036,6 +2080,35 @@ export default function CompetitorsPage() {
   useEffect(() => {
     loadComparison();
   }, [loadComparison]);
+
+  // Each card's tone over the ranking's days (00688), kept with the brand and
+  // days it was read for. Not read when staff turned the brand's sentiment off
+  // (00622); a failed read costs the bars, not the page.
+  const sentimentShown = useSentimentShown();
+  const sentimentDays = rangeWindow ? JSON.stringify(rangeWindow.days) : null;
+  const [sentimentRead, setSentimentRead] = useState<{
+    key: string;
+    data: Awaited<ReturnType<typeof getCompetitorSentiment>>;
+  } | null>(null);
+  useEffect(() => {
+    if (!brand || !sentimentShown || sentimentDays === null) return;
+    const key = `${brand.id} ${sentimentDays}`;
+    let live = true;
+    getCompetitorSentiment(brand.id, JSON.parse(sentimentDays)).then(
+      (data) => live && setSentimentRead({ key, data }),
+      () => live && setSentimentRead(null),
+    );
+    return () => {
+      live = false;
+    };
+  }, [brand, sentimentDays, sentimentShown]);
+  const sentimentCurrent =
+    sentimentShown &&
+    brand &&
+    sentimentDays !== null &&
+    sentimentRead?.key === `${brand.id} ${sentimentDays}`
+      ? sentimentRead
+      : null;
 
   useEffect(() => {
     if (!linkedCompetitorId || loading) return;
@@ -2497,6 +2570,7 @@ export default function CompetitorsPage() {
             to={dateTo}
             onFromChange={setDateFrom}
             onToChange={setDateTo}
+            latestRunLabel={staleRangeLabel}
           />
           {comparisonLoading && (
             <Loader2
@@ -2546,20 +2620,27 @@ export default function CompetitorsPage() {
       ) : (
         <>
           {firstRun && <FirstRunEmptyState run={firstRun} />}
-          {/* Your next goal and the Road to #1, above the grid (the owner's mockup, 1 Dec 2026). */}
-          {(goal || road) && (
-            <div className="space-y-3">
-              {goal && (
-                <NextGoalCard
-                  goal={goal}
-                  period={rangePresetPhrase(datePreset, common)}
-                  platform={goalPlatform}
-                  topics={goalTopics}
-                  onCompare={showCompetitor}
-                />
-              )}
-              {road && <RoadToTop {...road} passed={passed} periodKind={periodKind} />}
-            </div>
+          {/* Your next goal and the Road to #1, above the grid (the owner's mockup, 1 Dec 2026).
+              Old figures have none: nothing came in to aim from, and the page says when it will. */}
+          {freshness.stale && (goal || road) ? (
+            <p data-slot="goal-waits" className="text-sm text-muted-foreground">
+              {t(freshness.paused ? 'goal.waitsForResume' : 'goal.waitsForRun')}
+            </p>
+          ) : (
+            (goal || road) && (
+              <div className="space-y-3">
+                {goal && (
+                  <NextGoalCard
+                    goal={goal}
+                    period={rangePresetPhrase(datePreset, common)}
+                    platform={goalPlatform}
+                    topics={goalTopics}
+                    onCompare={showCompetitor}
+                  />
+                )}
+                {road && <RoadToTop {...road} passed={passed} periodKind={periodKind} />}
+              </div>
+            )
           )}
 
           {/* Competitor List */}
@@ -2610,9 +2691,14 @@ export default function CompetitorsPage() {
                   : datePreset === 'custom'
                     ? t('windowSelectedRange')
                     : datePreset === '24h'
-                      ? t('windowLatestRun')
+                      ? staleDay
+                        ? t(freshness.paused ? 'windowLastRunPaused' : 'windowLastRun', {
+                            date: staleDay,
+                          })
+                        : t('windowLatestRun')
                       : t('windowLastDays', { days: PRESET_DAYS[datePreset] })}
               </p>
+              {sentimentCurrent && <SentimentKey />}
               {hint && (
                 <DuplicateHint
                   a={nameOf(hint[0])}
@@ -2663,7 +2749,7 @@ export default function CompetitorsPage() {
                 <div
                   data-slot="competitor-grid-loading"
                   aria-busy="true"
-                  className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3"
+                  className={COMPETITOR_GRID}
                 >
                   {Array.from({ length: Math.min(listedCompetitors.length + 1, 9) }, (_, i) => (
                     <Skeleton key={i} className="h-16 rounded-lg" />
@@ -2693,7 +2779,7 @@ export default function CompetitorsPage() {
                           </span>
                         </h3>
                       )}
-                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                      <div data-slot="competitor-grid" className={COMPETITOR_GRID}>
                         {group.shown.map(({ item: comp, rank, lowSample }) =>
                           comp === null ? (
                             <YouCard
@@ -2703,8 +2789,9 @@ export default function CompetitorsPage() {
                               rank={rank}
                               lowSample={lowSample}
                               period={periodWords}
-                              change={ownEntry?.scoreChange ?? null}
+                              change={freshness.stale ? null : (ownEntry?.scoreChange ?? null)}
                               periodKind={periodKind}
+                              sentiment={toneSplit(sentimentCurrent?.data.brand)}
                             />
                           ) : (
                             <CompetitorCard
@@ -2715,6 +2802,7 @@ export default function CompetitorsPage() {
                               competitor={comp}
                               aliases={aliasesOf(comp.id)}
                               stats={scoreMap.get(comp.name) ?? null}
+                              sentiment={toneSplit(sentimentCurrent?.data.competitors[comp.id])}
                               isSelected={selectedCompetitorId === comp.id}
                               onSelect={() => pickCompetitor(comp.id)}
                               onSetType={

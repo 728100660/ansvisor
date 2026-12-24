@@ -1,11 +1,11 @@
 ---
 title: Choose your e-mails
 route: /dashboard/settings/notifications
-keywords: [notifications, lost this week e-mail, e-mails, trial tips, trial e-mails, email preferences, daily pulse, weekly digest, unsubscribe, weekly e-mail, weekly summary, monday summary, your week, too many e-mails, ask chat tip, trial ended, trial offer]
+keywords: [notifications, sharp changes in the summary, lost this week e-mail, e-mails, trial tips, trial e-mails, email preferences, daily pulse, weekly digest, unsubscribe, weekly e-mail, weekly summary, monday summary, who passed you, rivals in the weekly e-mail, your week, proven this week, proven change, too many e-mails, ask chat tip, trial ended, trial offer, turn on conversions, ai revenue this week, orders from ai this week, revenue ledger in the weekly summary, monthly summary, monthly e-mail, your month in ai, executive summary, change alerts]
 synonyms: [stop the emails, too many emails, email settings, notification settings, who gets the pulse]
 plan: all
-updated: 2026-12-08
-last_checked: 2026-12-08
+updated: 2026-12-24
+last_checked: 2026-12-20
 owner: Cihan
 app_version: 0.3.0
 approved: true
@@ -15,7 +15,7 @@ sources: [docs/guides/daily-pulse.mdx, docs/guides/ai-traffic-analytics.mdx]
 
 ## Pick your e-mails
 
-The e-mails are grouped: **Brand Visibility** (the Daily Pulse), **AI Traffic** (the weekly digest), **Action Center**, **Agents and Chat**, **Site Audit**, **Content**, **Free trial** and, for Admins, **Account**. Each has its own choices, such as **Right away**, **Daily summary**, **Weekly** or **Off**. Press **Save changes** to keep them. **Turn off all optional e-mails** sets every e-mail that can be turned off to **Off**; save to keep it.
+The e-mails are grouped: **Brand Visibility** (the Daily Pulse, the Monthly summary, the Visibility score alert and Change alerts), **AI Traffic** (the weekly digest), **Action Center**, **Agents and Chat**, **Site Audit**, **Content**, **Free trial** and, for Admins, **Account**. Each has its own choices, such as **Right away**, **Daily summary**, **Weekly** or **Off**. Press **Save changes** to keep them. **Turn off all optional e-mails** sets every e-mail that can be turned off to **Off**; save to keep it.
 
 Until you save for the first time, the page shows the e-mails you get today, so nothing changes by itself.
 
@@ -33,18 +33,42 @@ Each e-mail comes once, only for brands you can open.
 
 **Overdue and due today** lists the open actions assigned to you whose due date is today or past, with how many days late each is, one e-mail per brand. It comes as a **Daily summary**, or on Mondays in your weekly summary with **Weekly summary**, the choice everyone starts with. Nothing comes when nothing is due.
 
-**Weekly action summary** comes on Mondays in your weekly summary: how many actions were completed in the last seven days, how many are open, and the next three by priority. Everyone starts with it on; set it to **Off** to stop it.
+**Weekly action summary** comes on Mondays in your weekly summary: how many actions were completed in the last seven days, how many are open, and the next three by priority. When a change you shipped was first proven that week (**Improved** with Medium or High confidence), it names the one with the largest lift, with a link to its proof. Everyone starts with it on; set it to **Off** to stop it.
 
 ## One weekly summary on Mondays
 
-On Mondays, everything you set to **Weekly** comes in one e-mail, **Your week in Ansvisor**, about last week, with all your brands, instead of one e-mail each. The title tells the week's best news or what waits for you. Each brand then has a block:
+On Mondays, everything you set to **Weekly** comes in one e-mail, **Your week in Ansvisor**, about last week, with all your brands. The title tells the week's best news or what waits for you. Each brand then has a block:
 
-- **Visibility**: the visibility score, its change and the spots lost in AI answers. The Daily Pulse starts at **Weekly**.
+- **Visibility**: the visibility score and its change, spots lost in AI answers, **Rivals** (who passed you, whom you passed) and the week's biggest **Change alerts**. The Daily Pulse starts at **Weekly**.
 - **AI visits**: visits from AI assistants and their change.
 - **Actions** due or late for you, and **Drafts** to review, with a **Next** line and a link.
-- Actions done last week, how many are open and the next by priority.
+- Actions done and open, the next by priority and a change proven that week.
 
-A part with nothing to say is left out, and so is a brand with nothing to say; with nothing at all, no e-mail comes. Up to ten brands are shown, most waiting first. E-mails set to **Daily summary** still come every day.
+Parts and brands with nothing to say are left out; with nothing at all, no e-mail comes. Up to ten brands are shown. E-mails set to **Daily summary** still come every day.
+
+## Reports for paying workspaces
+
+On Ansvisor Cloud, the weekly summary, the monthly summary, the Daily Pulse and the AI Traffic e-mails go to paying workspaces only. They don't come during a free trial; **Trial tips** do.
+
+## The monthly summary
+
+On the 1st of each month, from 09:00 in the brand's tracking time zone, the **Monthly summary** brings one brand's last month on one screen, against the month before. Its title says the outcome plainly. Then:
+
+- **Tiles**: the Visibility score, the place among rivals, AI visits (**Connect** when none is set up) and AI revenue from the Revenue ledger.
+- **What moved it**: the changes proven that month, with their lift against similar prompts, and the changes shipped, by your team or automatically.
+- **Rivals**: whom you passed and who passed you that month.
+- **Next goal**: the competitor just above you and the points to go; at #1, the closest behind.
+- **Sharp changes**: the month's three biggest Change alerts, the rest counted.
+
+Every figure is measured. It's **On** for Admins and **Off** for others until they choose, per brand. Paying workspaces only. A month without tracking results sends nothing.
+
+## What AI visitors brought
+
+With **AI visits** in your summary, a brand's block also says what AI visitors brought last week, from **AI Traffic › Revenue ledger**: the orders and their revenue against the week before, such as **This week AI brought 11 orders, ₺24,900 (last week ₺19,300)**, then forms and HubSpot deals on their own. Revenue is in the currency most orders came in; currencies are never added together, and orders never to deals. **See the ledger** opens the tab. A week with nothing in the ledger has no line. When a change was proven that week, its line comes first.
+
+## A line to turn on conversions
+
+For admins and managers, while the AI Traffic snippet sees AI visits and nothing measures who became a customer, a brand's block in the weekly summary can get one more line: how many visits came from AI that week, with **Set up (no code, 3 minutes)**, which opens **AI Traffic › Revenue ledger**. It comes at most twice per brand: once, then once more four weeks later if nothing is set up yet. Once one way of measuring is ready, it stops, and it never goes beside the line about what AI visitors brought.
 
 ## Audit finished and Score dropped
 
@@ -62,13 +86,13 @@ Both are **Off** until you pick them, and each audit is told once. With **Audit 
 
 ## Trial tips
 
-**Trial tips**, under **Free trial**, are a few e-mails during your free trial with ideas from your own data. On day two: your brand's five prompt ideas with the most estimated monthly AI searches, and **See all 100 ideas** to open **Prompt Suggestions**. If the list isn't ready, it comes when it is, up to day four. On day three, if a competitor's AI visibility score is ahead of yours: the scores, how often each AI platform named you and them, your first move in the **Action Center**, and **See all competitors**. While you lead, it doesn't come.
+**Trial tips**, under **Free trial**, are a few e-mails during your free trial with ideas from your own data. On day three, one e-mail brings two things. If a competitor's AI visibility score is ahead of yours: the scores, how often each AI platform named you and them, your first move in the **Action Center**, and **See all competitors**. Then your brand's five prompt ideas with the most demand, and **See all 100 ideas** to open **Prompt Suggestions**. If only one part is ready, it comes with that part; if neither is, it waits, up to day five.
 
 They come in your daytime, by the time zone in your profile, at most one a day, and each only once. Everyone who can open the brand gets them. They're on until you turn them off here; **Unsubscribe** in one of them brings you here.
 
-## The day-five Chat tip
+## The day-six Chat tip
 
-On day five, a Trial tip shows **Ask Chat**: it opens on the side of every page and answers from your data, to help you set up, understand your results and act. **Ask Chat** in the e-mail opens Ansvisor, where you click **Ask Chat** at the top right or press **Ctrl J** (**⌘J** on a Mac). It also shows the **Chat** button by the logo, for working in Chat alone, and **How to connect** to use Ansvisor from Claude, ChatGPT and other assistants with MCP (**Settings › MCP & API Keys**). It comes only when Chat is on for your workspace, on day five or six.
+On day six, a Trial tip shows **Ask Chat**: it opens on the side of every page and answers from your data, to help you set up, understand your results and act. **Ask Chat** in the e-mail opens Ansvisor, where you click **Ask Ansvisor** at the top right or press **Ctrl J** (**⌘J** on a Mac). It also shows the **Chat** button by the logo, for working in Chat alone, and **How to connect** to use Ansvisor from Claude, ChatGPT and other assistants with MCP (**Settings › MCP & API Keys**). It comes only when Chat is on for your workspace, on day six.
 
 ## When the free trial ends
 
@@ -84,7 +108,7 @@ With more than one brand, **For** picks what your choices apply to. **All my bra
 
 ## Send to people outside the workspace
 
-Admins can send a brand's Daily Pulse and AI Traffic weekly digest to people without an Ansvisor seat, such as a client. Under **Send to people outside the workspace**, each brand has a list of addresses, separated by commas, how often its Daily Pulse comes, and a tick box for the weekly digest. Press **Save changes** under the brand. An address that isn't valid is listed under the field, and nothing is saved until you fix it. People outside the workspace keep the Daily Pulse and the digest as e-mails of their own, and never get approvals or account e-mails.
+Admins can send a brand's Daily Pulse, AI Traffic weekly digest and Monthly summary to people without an Ansvisor seat, such as a client. Under **Send to people outside the workspace**, each brand has a list of addresses, separated by commas, how often its Daily Pulse comes, and tick boxes for the weekly digest and the monthly summary, which they get without its button. Press **Save changes** under the brand. An address that isn't valid is listed under the field, and nothing is saved until you fix it. People outside the workspace keep these as e-mails of their own, and never get approvals or account e-mails.
 
 ## Teammates who haven't chosen yet
 

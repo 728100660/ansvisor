@@ -1,7 +1,15 @@
 'use client';
 
+import { SsoSettingsCard } from '@/components/settings/sso-settings-card';
+import { IpAllowlistCard } from '@/components/settings/ip-allowlist-card';
+import { getSsoSettings, type SsoSettings } from '@/lib/actions/sso-settings';
+import { getIpAllowlistSettings, type IpAllowlistSettings } from '@/lib/actions/ip-allowlist';
+import { getIdleSignOutSettings, type IdleSignOutSettings } from '@/lib/actions/idle-sign-out';
+import { IdleSignOutCard } from '@/components/settings/idle-sign-out-card';
+import { getScimSettings, type ScimSettings } from '@/lib/actions/scim';
+import { ScimSection } from '@/components/settings/scim-section';
 import { useCallback, useEffect, useState } from 'react';
-import { useFormatter, useTranslations } from 'next-intl';
+import { useFormatter, useNow, useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -50,6 +58,17 @@ import { HeaderIconAction } from '@/components/layout/header-icon-action';
 import { usePlanContext } from '@/components/providers/plan-provider';
 import { HoverDetail, InfoTip } from '@/components/settings/info-tip';
 import { RoleDot } from '@/components/settings/role-dot';
+import {
+  CustomRolesContext,
+  CustomRolesSection,
+  customRoleIdOf,
+  customRoleValue,
+  useCustomRole,
+  useGivableCustomRoles,
+} from '@/components/settings/custom-roles-section';
+import { listCustomRoles, type CustomRolesView } from '@/lib/actions/custom-roles';
+import { MemberTeamCell, TeamsSection, teamByMember } from '@/components/settings/teams-section';
+import { listTeams, type Team, type TeamsView } from '@/lib/actions/teams';
 import {
   listMembers,
   listInvitations,
@@ -120,7 +139,7 @@ function initials(name: string | null, email: string): string {
 }
 
 /** Team & access's views (the redesign), each a tab; the address keeps the one shown. */
-const TEAM_VIEWS = ['members', 'roles', 'requests'] as const;
+const TEAM_VIEWS = ['members', 'roles', 'teams', 'requests', 'sso', 'scim'] as const;
 type TeamView = (typeof TEAM_VIEWS)[number];
 const VIEW_PARAM = 'view';
 
@@ -167,6 +186,30 @@ export function TeamSection({
   const [currentRole, setCurrentRole] = useState<TeamRole | null>(null);
   // The brands an admin may share (BRAND-ACCESS §3.2); none for anyone else.
   const [brands, setBrands] = useState<ShareableBrand[]>([]);
+  // The workspace's custom roles (00670): Roles & permissions' cards and the
+  // Members role picker. One that fails to read leaves both without them.
+  const [customRoles, setCustomRoles] = useState<CustomRolesView | null>(null);
+  const loadCustomRoles = useCallback(() => {
+    listCustomRoles()
+      .then(setCustomRoles)
+      .catch(() => setCustomRoles(null));
+  }, []);
+  useEffect(() => {
+    loadCustomRoles();
+  }, [loadCustomRoles]);
+  // The workspace's teams (00670, 00672): the Teams tab and Members' Team
+  // column. One that fails to read leaves both out.
+  const [teamsView, setTeamsView] = useState<TeamsView | null>(null);
+  const loadTeams = useCallback(() => {
+    listTeams()
+      .then(setTeamsView)
+      .catch(() => setTeamsView(null));
+  }, []);
+  useEffect(() => {
+    if (withChatAccess) loadTeams();
+  }, [withChatAccess, loadTeams]);
+  const showTeamColumn = Boolean(withChatAccess && teamsView?.available);
+  const memberTeams = teamByMember(teamsView);
 
   const loadData = useCallback(async () => {
     try {
@@ -244,6 +287,102 @@ export function TeamSection({
   const planPrice = usePlanPrice(plan);
 
   const isAdmin = currentRole === 'admin';
+  // Company sign-in (00639): Admins of a plan with SSO only, its own tab.
+  const [sso, setSso] = useState<SsoSettings | null>(null);
+  const [ssoVersion, setSsoVersion] = useState(0);
+  useEffect(() => {
+    if (!isAdmin) return;
+    let live = true;
+    getSsoSettings()
+      .then((read) => {
+        if (live) setSso(read);
+      })
+      .catch(() => {
+        // Without it the tab stays hidden; the rest of the page works.
+      });
+    return () => {
+      live = false;
+    };
+  }, [isAdmin, ssoVersion]);
+  // The IP allowlist (00684): in the same tab, for the same Admins; shown on
+  // a plan with it, or while it's still on (so it can be turned off).
+  const [ipAllowlist, setIpAllowlist] = useState<IpAllowlistSettings | null>(null);
+  const [ipVersion, setIpVersion] = useState(0);
+  useEffect(() => {
+    if (!isAdmin) return;
+    let live = true;
+    getIpAllowlistSettings()
+      .then((read) => {
+        if (live) setIpAllowlist(read);
+      })
+      .catch(() => {
+        // Without it the card stays hidden; the rest of the page works.
+      });
+    return () => {
+      live = false;
+    };
+  }, [isAdmin, ipVersion]);
+  const showIpAllowlist = Boolean(ipAllowlist && (ipAllowlist.allowed || ipAllowlist.enabled));
+  // Sign-out after inactivity (00678, #3486): every Admin sees it in Sign-in &
+  // security, locked where the plan doesn't have it.
+  const [idle, setIdle] = useState<IdleSignOutSettings | null>(null);
+  const [idleVersion, setIdleVersion] = useState(0);
+  useEffect(() => {
+    if (!isAdmin) return;
+    let live = true;
+    getIdleSignOutSettings()
+      .then((read) => {
+        if (live) setIdle(read);
+      })
+      .catch(() => {
+        // Without it the card stays hidden; the rest of the page works.
+      });
+    return () => {
+      live = false;
+    };
+  }, [isAdmin, idleVersion]);
+  // The Sign-in & security tab (once Sign-in (SSO)): company sign-in where the
+  // plan has it, the IP allowlist, and sign-out after inactivity for every Admin.
+  const showSso = Boolean(sso?.allowed) || Boolean(idle) || showIpAllowlist;
+  // Provisioning (SCIM, 00674): on the same plans, for the same Admins.
+  const [scim, setScim] = useState<ScimSettings | null>(null);
+  const [scimVersion, setScimVersion] = useState(0);
+  useEffect(() => {
+    if (!isAdmin) return;
+    let live = true;
+    getScimSettings()
+      .then((read) => {
+        if (live) setScim(read);
+      })
+      .catch(() => {
+        // Without it the tab stays hidden; the rest of the page works.
+      });
+    return () => {
+      live = false;
+    };
+  }, [isAdmin, scimVersion]);
+  const showScim = Boolean(scim?.allowed);
+  // What a SCIM group can be mapped to: the workspace's teams and custom roles.
+  const scimTeams = (teamsView?.teams ?? []).map((team) => ({ id: team.id, name: team.name }));
+  const scimRoles = (customRoles?.roles ?? []).map((r) => ({
+    id: r.id,
+    name: r.name,
+    baseRole: r.baseRole as string,
+  }));
+  const idleCard = idle ? (
+    <IdleSignOutCard
+      key={`idle-${idle.minutes ?? 'off'}`}
+      settings={idle}
+      onSaved={() => setIdleVersion((n) => n + 1)}
+    />
+  ) : null;
+  const ssoCard = sso ? (
+    <SsoSettingsCard key={ssoVersion} settings={sso} onSaved={() => setSsoVersion((n) => n + 1)} />
+  ) : null;
+  const ipCard =
+    showIpAllowlist && ipAllowlist ? (
+      <IpAllowlistCard settings={ipAllowlist} onChanged={() => setIpVersion((n) => n + 1)} />
+    ) : null;
   // Brands to choose only on a plan with more than one (BRAND-ACCESS §9 Q1).
   const multiBrand = Boolean(info?.multiBrand);
   const showBrandsColumn = multiBrand || withChatAccess;
@@ -312,6 +451,7 @@ export function TeamSection({
                 <TableRow>
                   <TableHead className="ps-4">{tAccess('roles.columns.member')}</TableHead>
                   <TableHead>{tAccess('roles.columns.role')}</TableHead>
+                  {showTeamColumn && <TableHead>{t('teams.columns.team')}</TableHead>}
                   {showBrandsColumn && <TableHead>{tAccess('roles.columns.brands')}</TableHead>}
                   {withChatAccess && (
                     <>
@@ -335,7 +475,19 @@ export function TeamSection({
                     brands={brands}
                     withChatAccess={withChatAccess}
                     chat={chatRows?.get(member.userId) ?? null}
-                    onChanged={loadData}
+                    teamColumn={
+                      showTeamColumn
+                        ? {
+                            team: memberTeams.get(member.userId) ?? null,
+                            teams: teamsView?.teams ?? [],
+                            onChanged: loadTeams,
+                          }
+                        : null
+                    }
+                    onChanged={() => {
+                      loadData();
+                      if (showTeamColumn) loadTeams();
+                    }}
                   />
                 ))}
               </TableBody>
@@ -400,73 +552,149 @@ export function TeamSection({
   );
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-start gap-3">
-        <div className="min-w-60 flex-1 space-y-1">
-          <h2 className="text-lg font-semibold">
-            {withChatAccess ? t('nav.rolesAccess') : t('team')}
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            {withChatAccess ? t('team_subtitleAccess') : t('team_description')}
-          </p>
+    <CustomRolesContext.Provider value={customRoles}>
+      <div className="space-y-5">
+        <div className="flex flex-wrap items-start gap-3">
+          <div className="min-w-60 flex-1 space-y-1">
+            <h2 className="text-lg font-semibold">
+              {withChatAccess ? t('nav.rolesAccess') : t('team')}
+            </h2>
+            <p className="text-sm text-muted-foreground">
+              {withChatAccess ? t('team_subtitleAccess') : t('team_description')}
+            </p>
+          </div>
+          {isAdmin && info && (
+            <InviteDialog
+              canInvite={info.canInvite}
+              brands={multiBrand ? brands : []}
+              onInvited={() => {
+                loadData();
+              }}
+            />
+          )}
         </div>
-        {isAdmin && info && (
-          <InviteDialog
-            canInvite={info.canInvite}
-            brands={multiBrand ? brands : []}
-            onInvited={() => {
-              loadData();
-            }}
-          />
-        )}
-      </div>
 
-      {withChatAccess ? (
-        <Tabs value={view} onValueChange={(next) => showView(next as TeamView)} className="gap-4">
-          <TabsList variant="area" aria-label={t('teamViews.label')}>
-            <TabsTrigger value="members">
-              {t('teamViews.members')}
-              {!isLoading && (
-                <span className="text-xs text-muted-foreground tabular-nums">{members.length}</span>
+        {withChatAccess ? (
+          <Tabs
+            value={
+              (view === 'sso' && !showSso) ||
+              (view === 'scim' && !showScim) ||
+              (view === 'teams' && !teamsView)
+                ? 'members'
+                : view
+            }
+            onValueChange={(next) => showView(next as TeamView)}
+            className="gap-4"
+          >
+            <TabsList variant="area" aria-label={t('teamViews.label')}>
+              <TabsTrigger value="members">
+                {t('teamViews.members')}
+                {!isLoading && (
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {members.length}
+                  </span>
+                )}
+              </TabsTrigger>
+              <TabsTrigger value="roles">{t('teamViews.roles')}</TabsTrigger>
+              {teamsView && (
+                <TabsTrigger value="teams">
+                  {t('teamViews.teams')}
+                  {teamsView.available && (
+                    <span className="text-xs text-muted-foreground tabular-nums">
+                      {teamsView.teams.length}
+                    </span>
+                  )}
+                </TabsTrigger>
               )}
-            </TabsTrigger>
-            <TabsTrigger value="roles">{t('teamViews.roles')}</TabsTrigger>
-            <TabsTrigger value="requests">
-              {t('teamViews.requests')}
-              {pendingRequests > 0 && (
-                <span className="text-xs text-muted-foreground tabular-nums">
-                  {pendingRequests}
-                </span>
+              <TabsTrigger value="requests">
+                {t('teamViews.requests')}
+                {pendingRequests > 0 && (
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {pendingRequests}
+                  </span>
+                )}
+              </TabsTrigger>
+              {showSso && <TabsTrigger value="sso">{t('teamViews.sso')}</TabsTrigger>}
+              {showScim && <TabsTrigger value="scim">{t('teamViews.scim')}</TabsTrigger>}
+            </TabsList>
+            <TabsContent value="members">{membersPanel}</TabsContent>
+            <TabsContent value="roles" className="space-y-6">
+              {customRoles && (
+                <CustomRolesSection
+                  view={customRoles}
+                  onChanged={() => {
+                    loadCustomRoles();
+                    loadData();
+                  }}
+                />
               )}
-            </TabsTrigger>
-          </TabsList>
-          <TabsContent value="members">{membersPanel}</TabsContent>
-          <TabsContent value="roles">
-            {access === undefined ? (
-              <Skeleton className="h-96 w-full" />
-            ) : access === 'failed' ? (
-              <div role="status" className="space-y-2 text-sm text-muted-foreground">
-                <p>{tAccess('roles.loadError')}</p>
-                <Button size="sm" variant="outline" onClick={reloadAccess}>
-                  {tAccess('roles.retry')}
-                </Button>
-              </div>
-            ) : (
-              <RolesPanel
-                access={access}
-                onChanged={reloadAccess}
-                onRequestSent={() => setRequestsVersion((n) => n + 1)}
+              {access === undefined ? (
+                <Skeleton className="h-96 w-full" />
+              ) : access === 'failed' ? (
+                <div role="status" className="space-y-2 text-sm text-muted-foreground">
+                  <p>{tAccess('roles.loadError')}</p>
+                  <Button size="sm" variant="outline" onClick={reloadAccess}>
+                    {tAccess('roles.retry')}
+                  </Button>
+                </div>
+              ) : (
+                <RolesPanel
+                  access={access}
+                  onChanged={reloadAccess}
+                  onRequestSent={() => setRequestsVersion((n) => n + 1)}
+                />
+              )}
+            </TabsContent>
+            {teamsView && (
+              <TabsContent value="teams">
+                <TeamsSection
+                  view={teamsView}
+                  brands={brands}
+                  members={members}
+                  onChanged={loadTeams}
+                />
+              </TabsContent>
+            )}
+            <TabsContent value="requests">
+              <RequestsSection version={requestsVersion} onChanged={onRequestsChanged} />
+            </TabsContent>
+            {showSso && (
+              <TabsContent value="sso" className="space-y-4">
+                {ssoCard}
+                {ipCard}
+                {idleCard}
+              </TabsContent>
+            )}
+            {showScim && scim && (
+              <TabsContent value="scim">
+                <ScimSection
+                  settings={scim}
+                  onChanged={() => setScimVersion((n) => n + 1)}
+                  onOpenSso={() => showView('sso')}
+                  teams={scimTeams}
+                  customRoles={scimRoles}
+                />
+              </TabsContent>
+            )}
+          </Tabs>
+        ) : (
+          <>
+            {membersPanel}
+            {showSso && ssoCard}
+            {showSso && ipCard}
+            {showSso && idleCard}
+            {showScim && scim && (
+              <ScimSection
+                settings={scim}
+                onChanged={() => setScimVersion((n) => n + 1)}
+                teams={scimTeams}
+                customRoles={scimRoles}
               />
             )}
-          </TabsContent>
-          <TabsContent value="requests">
-            <RequestsSection version={requestsVersion} onChanged={onRequestsChanged} />
-          </TabsContent>
-        </Tabs>
-      ) : (
-        membersPanel
-      )}
-    </div>
+          </>
+        )}
+      </div>
+    </CustomRolesContext.Provider>
   );
 }
 
@@ -491,15 +719,23 @@ function useTeamErrorText() {
 function useMemberActions(member: TeamMember, onChanged: () => void) {
   const t = useTranslations('settings');
   const caughtError = useCaughtErrorText();
-  const [pendingRole, setPendingRole] = useState<TeamRole | null>(null);
+  const [pendingRole, setPendingRole] = useState<string | null>(null);
   const [removing, setRemoving] = useState(false);
   const [removeDialogOpen, setRemoveDialogOpen] = useState(false);
 
-  async function changeRole(role: TeamRole) {
-    if (role === member.role) return;
-    setPendingRole(role);
+  /** A built-in role, or a custom role's picker value (customRoleValue). */
+  async function changeRole(value: string) {
+    const customRoleId = customRoleIdOf(value);
+    if (
+      customRoleId
+        ? customRoleId === member.customRoleId
+        : value === member.role && !member.customRoleId
+    ) {
+      return;
+    }
+    setPendingRole(value);
     try {
-      await updateMemberRole(member.userId, role);
+      await updateMemberRole(member.userId, value as TeamRole, customRoleId);
       toast.success(t('team_roleUpdated'));
       onChanged();
     } catch (error) {
@@ -572,19 +808,27 @@ function MemberRole({
   // instead. Remove stays open: it ends a member's access.
   const { guard } = useUpgradeGate();
   const tActions = useTranslations('readOnly.actions');
+  const held = useCustomRole(member.customRoleId);
+  const custom = useGivableCustomRoles();
+  // The custom roles (00670) after the built-in ones, and the one they hold
+  // even on a plan without them, so it reads as theirs.
+  const customOptions = [...custom, ...(held && !custom.includes(held) ? [held] : [])].map(
+    (role) => ({ value: customRoleValue(role.id), label: role.name, base: role.baseRole }),
+  );
+  const options = [...roleOptions(t), ...customOptions];
   if (!canEdit) {
     return (
       <span data-slot="member-role" className="inline-flex items-center gap-2 text-sm">
         <RoleDot role={member.role} />
-        {roleLabel(t, member.role)}
+        {held ? held.name : roleLabel(t, member.role)}
       </span>
     );
   }
   return (
     <Select
-      items={roleOptions(t)}
-      value={member.role}
-      onValueChange={guard((v: string | null) => void actions.changeRole(v as TeamRole), {
+      items={options}
+      value={held ? customRoleValue(held.id) : member.role}
+      onValueChange={guard((v: string | null) => v && void actions.changeRole(v), {
         action: tActions('changeRoles'),
       })}
       disabled={actions.pendingRole !== null}
@@ -605,6 +849,15 @@ function MemberRole({
             <span className="inline-flex items-center gap-2">
               <RoleDot role={opt.value} />
               {opt.label}
+            </span>
+          </SelectItem>
+        ))}
+        {customOptions.map((opt) => (
+          <SelectItem key={opt.value} value={opt.value}>
+            <span className="inline-flex items-center gap-2">
+              <RoleDot role={opt.base} />
+              {opt.label}
+              <span className="text-xs text-muted-foreground">{t('customRoles.badge')}</span>
             </span>
           </SelectItem>
         ))}
@@ -697,10 +950,13 @@ function MemberTableRow({
   brands,
   withChatAccess,
   chat,
+  teamColumn,
   onChanged,
 }: {
   member: TeamMember;
   isAdmin: boolean;
+  /** The Team column's facts (00670), or null without the column. */
+  teamColumn: { team: Team | null; teams: Team[]; onChanged: () => void } | null;
   /** The table has a Brands column. */
   showBrandsColumn: boolean;
   /** The member's brands: an admin sees everyone's, anyone else their own. */
@@ -713,6 +969,7 @@ function MemberTableRow({
 }) {
   const tAccess = useTranslations('chatAccess');
   const format = useFormatter();
+  const now = useNow({ updateInterval: 60_000 });
   const actions = useMemberActions(member, onChanged);
   const canEdit = isAdmin && !member.isCurrentUser;
   return (
@@ -723,6 +980,17 @@ function MemberTableRow({
       <TableCell>
         <MemberRole member={member} canEdit={canEdit} actions={actions} />
       </TableCell>
+      {teamColumn && (
+        <TableCell>
+          <MemberTeamCell
+            member={member}
+            team={teamColumn.team}
+            teams={teamColumn.teams}
+            canEdit={isAdmin}
+            onChanged={teamColumn.onChanged}
+          />
+        </TableCell>
+      )}
       {showBrandsColumn && (
         <TableCell>
           {showBrands ? (
@@ -752,7 +1020,7 @@ function MemberTableRow({
             {!chat
               ? '–'
               : chat.lastActiveAt
-                ? format.relativeTime(new Date(chat.lastActiveAt))
+                ? format.relativeTime(new Date(chat.lastActiveAt), now)
                 : tAccess('roles.neverSignedIn')}
           </TableCell>
         </>
@@ -801,9 +1069,9 @@ function InvitationRow({
   async function handleResend() {
     setBusy('resend');
     try {
-      const { inviteLink } = await resendInvitation(invitation.id);
+      const { inviteLink, emailSent } = await resendInvitation(invitation.id);
       await navigator.clipboard.writeText(inviteLink).catch(() => {});
-      toast.success(t('team_invitationResent'));
+      toast.success(emailSent ? t('team_invitationResent') : t('team_invitationResentNoEmail'));
       onChanged();
     } catch (error) {
       toast.error(caughtError(error, t('team_invitationResendFailed')));

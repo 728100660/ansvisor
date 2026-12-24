@@ -4,7 +4,9 @@ import { NextIntlClientProvider } from 'next-intl';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import messages from '../../../messages/en.json';
 import { RoleProvider, type TeamRole } from '@/components/providers/role-provider';
+import { StaffProvider } from '@/components/providers/staff-provider';
 import type { SettingsState } from '@/lib/settings-dots';
+import { ChatPanelContext, type ChatPanelState } from '@/components/chat/panel/chat-panel-context';
 import { useAuthStore } from '@/stores/use-auth-store';
 import { useBrandStore } from '@/stores/use-brand-store';
 import { useSettingsStateStore } from '@/stores/use-settings-state-store';
@@ -30,6 +32,7 @@ vi.mock('@/i18n/navigation', () => ({
 const plan = vi.hoisted(() => ({
   isCloud: true,
   ownPlanId: 'growth',
+  contractPlan: null as string | null,
   subscriptionStatus: 'active' as string | null,
   trialEndsAt: null as string | null,
   workspaceName: 'Brewline',
@@ -70,13 +73,22 @@ const { UserProfileNavItem } = await import('./user-profile-nav-item');
 let container: HTMLDivElement;
 let root: Root;
 
-async function render(role: TeamRole, collapsed = false) {
+async function render(
+  role: TeamRole,
+  collapsed = false,
+  staff = false,
+  panel: ChatPanelState | null = null,
+) {
   await act(async () =>
     root.render(
       <NextIntlClientProvider locale="en" messages={messages}>
-        <RoleProvider role={role}>
-          <UserProfileNavItem collapsed={collapsed} />
-        </RoleProvider>
+        <ChatPanelContext.Provider value={panel}>
+          <RoleProvider role={role}>
+            <StaffProvider staff={staff}>
+              <UserProfileNavItem collapsed={collapsed} />
+            </StaffProvider>
+          </RoleProvider>
+        </ChatPanelContext.Provider>
       </NextIntlClientProvider>,
     ),
   );
@@ -98,6 +110,8 @@ beforeEach(() => {
   document.body.appendChild(container);
   root = createRoot(container);
   plan.isCloud = true;
+  plan.ownPlanId = 'growth';
+  plan.contractPlan = null;
   plan.subscriptionStatus = 'active';
   plan.trialEndsAt = null;
   read.state = null;
@@ -143,7 +157,7 @@ describe('UserProfileNavItem', () => {
       'API & MCP',
       'Plans & billing',
       'Language',
-      'Help',
+      'Ask Ansvisor',
       'Send feedback',
       'Sign out',
     ]);
@@ -194,6 +208,19 @@ describe('UserProfileNavItem', () => {
     );
   });
 
+  it('offers Ansvisor staff their Staff pages, and names an agency contract plan (00618)', async () => {
+    plan.ownPlanId = 'enterprise';
+    plan.contractPlan = 'agency_10';
+    await render('admin', false, true);
+    const items = await openMenu();
+    expect(document.querySelector('[data-slot="dropdown-menu-label"]')?.textContent).toBe(
+      'ayse@brewline.comBrewline · Agency 10',
+    );
+    expect(names(items).slice(-2)).toEqual(['Staff', 'Sign out']);
+    await act(async () => items.at(-2)!.click());
+    expect(push).toHaveBeenCalledWith('/dashboard/admin/accounts');
+  });
+
   it('opens the same menu from the avatar while collapsed, with no gear', async () => {
     await render('analyst', true);
     expect(container.querySelector('a')).toBeNull();
@@ -222,6 +249,47 @@ describe('UserProfileNavItem', () => {
       expect(push).toHaveBeenCalledWith('/dashboard/chat/chat-9');
     } finally {
       globalThis.fetch = realFetch;
+    }
+  });
+
+  it("opens Chat's side panel on Help's questions from Ask Ansvisor, on the same page", async () => {
+    const openHelp = vi.fn();
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+    try {
+      await render('analyst', false, false, {
+        available: true,
+        openHelp,
+      } as unknown as ChatPanelState);
+      await openMenu();
+      const item = document.querySelector<HTMLElement>('[data-account-item="ask-ansvisor"]')!;
+      await act(async () => item.click());
+      expect(openHelp).toHaveBeenCalledTimes(1);
+      expect(open).not.toHaveBeenCalled();
+      expect(push).not.toHaveBeenCalled();
+    } finally {
+      open.mockRestore();
+    }
+  });
+
+  it('opens the Help site in a new tab where the panel is not available', async () => {
+    const openHelp = vi.fn();
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+    try {
+      await render('analyst', false, false, {
+        available: false,
+        openHelp,
+      } as unknown as ChatPanelState);
+      await openMenu();
+      const item = document.querySelector<HTMLElement>('[data-account-item="ask-ansvisor"]')!;
+      await act(async () => item.click());
+      expect(openHelp).not.toHaveBeenCalled();
+      expect(open).toHaveBeenCalledWith(
+        'https://docs.ansvisor.com',
+        '_blank',
+        'noopener,noreferrer',
+      );
+    } finally {
+      open.mockRestore();
     }
   });
 

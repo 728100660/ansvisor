@@ -1,4 +1,12 @@
 {
+  "invite": {
+    "subject": "您受邀加入 Ansvisor 上的 {workspace}",
+    "title": "加入 Ansvisor 上的 {workspace}",
+    "bodyBy": "{inviter} 邀请您加入 Ansvisor 上的 {workspace}。请使用此邮箱地址登录以接受邀请。",
+    "body": "您受邀加入 Ansvisor 上的 {workspace}。请使用此邮箱地址登录以接受邀请。",
+    "button": "接受邀请",
+    "footer": "邀请在 7 天内有效。如果您没有预期收到此邀请，可以忽略这封邮件。"
+  },
   "firstResults": {
     "subject": "您的首批结果已就绪：{brand}",
     "title": "您的首批结果已就绪",
@@ -84,6 +92,14 @@
       "more": "以及另外 {count} 个",
       "button": "{count, plural, =1 {打开该审核} other {打开网站审计}}"
     },
+    "threshold": {
+      "subject": "{brand}：可见度得分 {score}，低于您设定的 {threshold}",
+      "title": "{brand} 的可见度得分已低于 {threshold}",
+      "line": "{brand} 过去 7 天的可见度得分为 {score}，低于为该品牌设定的提醒线 {threshold}。",
+      "once": "在得分低于 {threshold} 期间，您不会再次收到此邮件。得分回到 {threshold} 或以上后，下一次下降会再次通知您。",
+      "button": "打开品牌可见度",
+      "why": "您收到此邮件，是因为 {brand} 的可见度得分提醒已开启。"
+    },
     "runs": {
       "subjectOne": "{brand}：{agent} 运行{status}",
       "subjectMany": "{brand}：{count, plural, other {# 次智能体运行已结束}}",
@@ -116,6 +132,49 @@
       "button": "打开“内容库 › 审核中”",
       "why": "您收到此邮件，是因为您选择了接收等待您审阅的草稿通知。"
     },
+    "monthly": {
+      "eyebrow": "你在 AI 中的一个月 · {month}",
+      "titleUpPassed": "{brand} 在{month}上升 {change} 分，超过了 {count, plural, other {#}} 个竞争对手",
+      "titleUp": "{brand} 在{month}的 AI 回答中上升 {change} 分",
+      "titleDown": "{brand} 的可见度在{month}下降 {change} 分",
+      "titleSame": "{brand} 在{month}保持了在 AI 回答中的位置",
+      "titleFirst": "{brand} 在{month}的 AI 回答中得分 {score}",
+      "lead": "上个月 AI 回答如何提及 {brand}，与{month}相比。",
+      "leadFirst": "{brand} 的第一个月：还没有可比较的上个月。",
+      "visibility": "可见度得分",
+      "pointsUp": "▲ +{change} 分",
+      "pointsDown": "▼ −{change} 分",
+      "same": "与{month}相同",
+      "rankLabel": "在竞争对手中",
+      "rank": "{of} 个中第 {rank}",
+      "rankUp": "▲ 从第 {rank}",
+      "rankDown": "▼ 从第 {rank}",
+      "rankSame": "排名不变",
+      "connect": "连接",
+      "revenue": "AI 收入",
+      "pctUp": "▲ {pct}",
+      "pctDown": "▼ {pct}",
+      "moved": "推动因素",
+      "provenOne": "1 项变更被证明有效：{title}，相比类似提示词 {effect} 分。",
+      "provenMany": "{count, plural, other {#}} 项变更被证明有效，相比类似提示词平均 {average} 分：{items}。",
+      "provenItem": "{title} {effect} 分",
+      "provenOpen": "查看有效的做法",
+      "shippedBoth": "已发布 {count, plural, other {#}} 项变更：{automatic} 项自动，{team} 项由你的团队完成。",
+      "shippedTeam": "你的团队发布了 {count, plural, other {#}} 项变更。",
+      "shippedAuto": "{count, plural, other {#}} 项变更已自动发布。",
+      "measuring": "{count, plural, other {#}} 项仍在衡量中。",
+      "rivals": "竞争对手",
+      "youPassed": "你超过了 {names}。",
+      "passedYou": "{names} 超过了你。",
+      "nextTitle": "下一个目标",
+      "next": "超过 {name}（第 {rank}）：还差 {gap} 分。",
+      "nextOpen": "查看他们领先的地方",
+      "keepLead": "你排第 1。最接近的是 {name}，落后 {gap} 分。",
+      "keepLeadOpen": "查看",
+      "button": "打开单页报告",
+      "why": "每月 1 日，{brand} 的上月总结。",
+      "whyOutside": "{brand} 的团队会在每月 1 日向你发送此邮件。"
+    },
     "summary": {
       "subject": "您在 Ansvisor 的一周",
       "subjectWith": "您在 Ansvisor 的一周：{title}",
@@ -145,6 +204,35 @@
       "lost": "与前一周相比，您在 AI 回答中失去了 {losses, plural, other {# 个位置}}，涉及 {prompts, plural, other {# 个 Prompt}}。",
       "lostRival": "{rival} 夺走的最多。",
       "lostOpen": "查看详情",
+      "rivals": "竞争对手：",
+      "rivalsPassedOne": "{name} 超过了您（{theirs} 对您的 {yours}）。",
+      "rivalsPassedMany": "{names} 超过了您（{name} {theirs} 对您的 {yours}）。",
+      "rivalsYouPassedOne": "您超过了 {name}（{yours} 对 {theirs}）。",
+      "rivalsYouPassedMany": "您超过了 {names}（您的 {yours} 对 {name} {theirs}）。",
+      "rivalsTwo": "{first} 和 {second}",
+      "rivalsMore": "{first}、{second} 等另外 {more} 个",
+      "rivalsRecover": "夺回",
+      "rivalsSee": "查看",
+      "provenVisibility": "本周已证实：“{title}”相对未改动的 Prompt 将可见度提升了 {effect} 分。",
+      "provenCitations": "本周已证实：“{title}”相对未改动的 Prompt 将引用提升了 {effect} 分。",
+      "provenInterval": "（90% 区间 {low} 至 {high}）",
+      "provenMore": "{count, plural, other {另有 # 项更改也已证实。}}",
+      "provenOpen": "查看证据",
+      "setup": "{count, plural, other {本周有 # 次访问来自 AI。}}开启转化跟踪，即可查看有多少人填写了表单或下了订单",
+      "setupOpen": "去设置（无需代码，3 分钟）",
+      "revenue": "本周 AI 带来了 {facts}。",
+      "revenueOrders": "{count, plural, other {# 笔订单}}",
+      "revenueOrdersMoney": "{count, plural, other {# 笔订单}}，{amount}",
+      "revenueOrdersMore": "{count, plural, other {# 笔订单}}，{amount}，另有 {more, plural, other {# 种货币}}",
+      "revenuePurchases": "Google Analytics 中 {count, plural, other {# 次购买}}",
+      "revenuePurchasesMoney": "Google Analytics 中 {count, plural, other {# 次购买}}，收入 {amount}",
+      "revenueForms": "{count, plural, other {# 份表单}}",
+      "revenueKeyEvents": "Google Analytics 中 {count, plural, other {# 个关键事件}}",
+      "revenueWon": "赢单 {count, plural, other {# 笔交易}}",
+      "revenueWonMoney": "赢单 {count, plural, other {# 笔交易}}（{amount}）",
+      "revenueOpened": "{count, plural, other {# 笔新交易}}",
+      "revenueBefore": "（上周 {value}）",
+      "revenueOpen": "查看台账",
       "actions": "行动",
       "dueOrLate": "到期或逾期",
       "drafts": "草稿",
@@ -278,6 +366,17 @@
       "competitorCrossed": "过去 7 天内，{competitor} 的可见度得分超过了您（{competitorRate} 对比 {brandRate}）",
       "lostCitations": "高搜索量 Prompt“{prompt}”已连续 3 次运行未引用您"
     },
+    "rivals": {
+      "title": "⇄ 本周竞争对手",
+      "rank": "您在排行榜 {of} 个品牌中位列第 #{rank}（上周第 #{prevRank}）。",
+      "rankSame": "您在排行榜 {of} 个品牌中位列第 #{rank}，与上周相同。",
+      "passedYou": "超过您的：{competitor}，{theirs} 对您的 {yours}",
+      "youPassed": "您超过的：{competitor}，您的 {yours} 对 {theirs}",
+      "next": "下一个目标：{competitor}（#{rank}），领先 {gap} 分",
+      "lead": "您在排行榜领先。{competitor} 落后 {gap} 分。",
+      "recover": "夺回被 {competitor} 抢走的位置",
+      "see": "查看对比"
+    },
     "lost": {
       "title": "↘ 本周失去的位置",
       "summary": "您在 AI 回答中失去了 {losses, plural, other {# 个位置}}，涉及 {prompts, plural, other {# 个 Prompt}}。一个位置是指某个 Prompt 在某个 AI 引擎上，前 7 天提及了您，而在过去 7 天未提及您，或提及您的排名下降了 2 位或更多。",
@@ -371,8 +470,7 @@
       "eyebrow": "为 {brand} 准备的 {count} 个灵感",
       "title": "买家向 AI 提出的问题。{brand} 出现在答案中吗？",
       "intro": "我们挑选了 {count} 个人们就与您类似的企业向 ChatGPT、Gemini 和 Google AI 提出的问题。以下是其中 {shown} 个：",
-      "tableHead": "前 {shown} 个（共 {count} 个）· 预估每月 AI 搜索量",
-      "perMonth": "/月",
+      "tableHead": "前 {shown} 个（共 {count} 个）· 按需求从高到低",
       "more": "+ 列表中还有 {more} 个等待您查看",
       "button": "查看全部 {count} 个灵感 →",
       "note": "一键添加您想要的问题。随时刷新列表，发现新的增长机会。"
@@ -495,5 +593,72 @@
       "button": "选择您的方案 →",
       "offerNote": "限时优惠：月付方案首月立减 {percent}%。无需优惠码。"
     }
+  },
+  "answerExport": {
+    "subject": "{brand} 的回答导出已就绪",
+    "title": "{brand} 的回答导出已就绪",
+    "details": "{from} 至 {to} · {rows} 条回答 · {size} · {format}，已压缩（.gz）",
+    "keep": "请在 可见度 › 导出 › 我的导出 中下载。文件保留 {days} 天。",
+    "open": "打开我的导出",
+    "footer": "您收到此邮件是因为您在 Ansvisor 中发起了此次导出。"
+  },
+  "accountExport": {
+    "subject": "{workspace} 的数据导出已准备就绪",
+    "title": "{workspace} 的数据导出已准备就绪",
+    "details": "{brands} 个品牌 · {rows} 行 · {size},.zip 格式",
+    "keep": "请在 设置 › 组织 › 导出数据 中下载。文件保留 {days} 天。",
+    "open": "打开设置",
+    "footer": "您收到这封邮件,是因为您在 Ansvisor 中发起了此次数据导出。"
+  },
+  "trialBilling": {
+    "manage": "管理",
+    "billing": "账单",
+    "extended": {
+      "subject": "您的试用现已延长至 {date}",
+      "preheader": "今天 $0。我们会在套餐开始前 3 天提醒您。",
+      "eyebrow": "试用已延长",
+      "title": "再送您 {days} 天",
+      "limits": "您的免费试用现已延长至 {date}。Ansvisor 在 {platforms, plural, other {#}} 个平台上最多跟踪 {prompts} 个提示词。",
+      "charge": "您今天无需付款。{plan} 将于 {date} 开始，届时您的卡将被扣款 {amount}。",
+      "chargeNoAmount": "您今天无需付款。{plan} 将于 {date} 在您的卡上开始。",
+      "cancel": "我们会提前 3 天发邮件提醒。不适合您？在 {date} 之前于 设置 › 账单 中取消，不会产生任何费用。",
+      "why": "您收到这封邮件，是因为您的 Ansvisor 免费试用添加了一张卡。"
+    },
+    "planStarts": {
+      "subject": "您的 {plan} 套餐将于 {date} 开始",
+      "preheader": "无需任何操作即可继续跟踪。如果不适合您，请在 {date} 之前取消。",
+      "eyebrow": "套餐 3 天后开始",
+      "title": "您的套餐将于 {date} 开始",
+      "ends": "您为期 {total} 天的试用将在 {days, plural, other {#}} 天后结束。",
+      "chargeCard": "之后 {plan} 开始，尾号 {last4} 的卡将被扣款 {amount}。",
+      "chargeAmount": "之后 {plan} 开始，您的卡将被扣款 {amount}。",
+      "chargePlain": "之后 {plan} 在您的卡上开始。",
+      "result": "本周 AI 在 {mentions, plural, other {#}} 条回答中提到了 {brand}。",
+      "resultMore": "本周 AI 在 {mentions, plural, other {#}} 条回答中提到了 {brand}，比您的第一周多 {more} 条。",
+      "see": "查看结果",
+      "cancel": "不适合您？请在 {date} 之前于 设置 › 账单 中取消。",
+      "why": "您收到这封邮件，是因为您的 Ansvisor 试用即将结束，套餐将在您的卡上开始。"
+    }
+  },
+  "pitchProjects": {
+    "ending": {
+      "subject": "{brand} 的提案项目将于 {date} 结束",
+      "title": "{brand} 的提案项目将于 {date} 结束",
+      "body": "届时追踪将停止。其回答、报告和分享链接会保留 14 天，之后项目将被删除。"
+    },
+    "ended": {
+      "subject": "{brand} 的提案项目已结束",
+      "title": "{brand} 的提案项目已结束",
+      "body": "追踪已停止。其回答、报告和分享链接保留到 {date}，之后项目将被删除。"
+    },
+    "deleting": {
+      "subject": "{brand} 的提案项目将于 {date} 删除",
+      "title": "{brand} 的提案项目将于 {date} 删除",
+      "body": "届时其回答、报告和分享链接将被删除，且无法恢复。"
+    },
+    "convert": "赢得客户了吗？将其转换为品牌即可保留全部内容并继续追踪。它会占用您套餐中的一个品牌名额。",
+    "button": "打开 Ansvisor",
+    "open": "打开 Ansvisor",
+    "why": "您收到此邮件，是因为您或您的团队创建了这个提案项目。"
   }
 }

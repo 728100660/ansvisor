@@ -30,6 +30,8 @@ const db = vi.hoisted(() => ({
     plan: string;
     name?: string;
     stripe_subscription_id?: string | null;
+    trial_without_card?: boolean;
+    no_card_trial_plan?: string | null;
   } | null,
   // The person's organization: none yet for a new account.
   orgId: 'org-1' as string | null,
@@ -209,9 +211,6 @@ const finishSetup = vi.hoisted(() =>
 );
 vi.mock('@/lib/actions/setup-after-purchase', () => ({ finishSetupAfterPurchase: finishSetup }));
 vi.mock('@/lib/actions/volumes', () => ({ bootstrapBrandVolumes: vi.fn() }));
-// AI Traffic's Check again, on "Connect your site": the server's read of the home page.
-const checkTrackingSnippet = vi.hoisted(() => vi.fn());
-vi.mock('@/lib/traffic-snippet-client', () => ({ checkTrackingSnippet }));
 const setup = vi.hoisted(() => ({
   suggestTopics: vi.fn(),
   generatePromptsFromTopics: vi.fn(),
@@ -231,7 +230,23 @@ const stable = vi.hoisted(() => ({
 vi.mock('@/i18n/navigation', () => ({ useRouter: () => stable.router }));
 vi.mock('@/stores/use-brand-store', () => ({ useBrandStore: () => stable.store }));
 vi.mock('@/components/onboarding/onboarding-frame', () => ({
-  OnboardingFrame: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  OnboardingFrame: ({
+    width,
+    badge,
+    steps,
+    children,
+  }: {
+    width: string;
+    badge?: ReactNode;
+    steps?: ReactNode;
+    children: ReactNode;
+  }) => (
+    <div data-slot="onboarding-card" data-width={width}>
+      {badge}
+      {steps}
+      {children}
+    </div>
+  ),
 }));
 vi.mock('@/components/onboarding/dashboard-preview', () => ({ DashboardPreview: () => null }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -243,6 +258,7 @@ const { toast } = await import('sonner');
 const { SetupDailyLimitError } = await import('@/lib/ai-brand-setup');
 // The brand's saved topics: Coffee, unless a test says none.
 const getTopics = vi.mocked((await import('@/lib/actions/topic')).getTopics);
+const createTopics = vi.mocked((await import('@/lib/actions/topic')).createTopics);
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT =
   true;
@@ -294,8 +310,14 @@ async function render() {
 }
 
 const text = () => container.textContent ?? '';
-const button = (name: string) =>
-  [...container.querySelectorAll('button')].find((b) => b.textContent?.trim() === name);
+const button = (name: string | RegExp) =>
+  [...container.querySelectorAll('button')].find((b) => {
+    const label = b.textContent?.trim() ?? '';
+    return typeof name === 'string' ? label === name : name.test(label);
+  });
+// The Topics and Prompts steps' main buttons say how many they go on with.
+const TOPICS_NEXT = /^Continue with \d+ topics?$/;
+const PROMPTS_NEXT = /^Continue with \d+ prompts?$/;
 
 describe('setup suggestions used up for the day', () => {
   it('says so on the competitors step, with no Try again', async () => {
@@ -321,7 +343,7 @@ describe('setup suggestions used up for the day', () => {
   it('says on the prompts step to add your own to each topic to continue', async () => {
     setup.generatePromptsFromTopics.mockRejectedValue(new SetupDailyLimitError('limit'));
     await render();
-    await act(async () => button('Looks good')!.click());
+    await act(async () => button(TOPICS_NEXT)!.click());
     expect(setup.generatePromptsFromTopics).toHaveBeenCalledOnce();
     expect(text()).toContain(
       'Setup suggestions are used up for today. Add your own prompts to each topic below to continue.',
@@ -342,7 +364,7 @@ describe('setup suggestions used up for the day', () => {
 });
 
 describe('the prompts step', () => {
-  it('offers the suggested prompts as a checklist, 15 ticked, and saves only the ticked ones', async () => {
+  it('offers the suggested prompts as a checklist, 18 ticked, and saves only the ticked ones', async () => {
     const topics = ['Beans', 'Brewing', 'Grinders', 'Gifts'];
     setup.generatePromptsFromTopics.mockResolvedValue({
       topicPrompts: topics.map((topic) => ({
@@ -351,33 +373,100 @@ describe('the prompts step', () => {
       })),
     });
     await render();
-    await act(async () => button('Looks good')!.click());
-    expect(text()).toContain('Choose your prompts');
-    expect(container.querySelector('[data-slot="prompt-count"]')?.textContent).toBe(
-      '15 of 20 prompts ticked',
+    await act(async () => button(TOPICS_NEXT)!.click());
+    expect(text()).toContain('What do your customers ask AI?');
+    expect(text()).toContain(
+      'Tick the questions potential customers ask AI before they buy. Ansvisor asks them every day and shows where you appear, so you can grow your visibility, traffic and revenue.',
     );
+    // No meter or list title above the list (owner, 12 Dec 2026): the bar
+    // under the step counts the ticked prompts against the plan's room.
+    expect(container.querySelector('[data-slot="prompt-meter"]')).toBeNull();
+    expect(container.querySelector('[data-slot="prompt-count"]')).toBeNull();
+    expect(text()).not.toContain('Your prompt list');
+    expect(text()).not.toContain('free trial');
+    const prompts = () => container.querySelector<HTMLElement>('[data-slot="setup-prompt-count"]')!;
+    expect(prompts().textContent).toBe('18 of 50 prompts ticked');
+    // No empty "Topic" header row.
+    expect([...container.querySelectorAll('span')].some((el) => el.textContent === 'Topic')).toBe(
+      false,
+    );
+    expect(button(PROMPTS_NEXT)?.textContent).toBe('Continue with 18 prompts');
+    // 18 over four topics of five: 5, 5, 4 and 4.
+    expect(text()).toContain('5 of 5 ticked');
     expect(text()).toContain('4 of 5 ticked');
-    expect(text()).toContain('3 of 5 ticked');
-    // The first topic is open: its first four ticked, its fifth not.
+    // The first topic is open: all five ticked.
     const boxes = () => [...container.querySelectorAll<HTMLButtonElement>('[role="checkbox"]')];
-    expect(boxes().map((b) => b.getAttribute('aria-checked'))).toEqual([
-      'true',
-      'true',
-      'true',
-      'true',
-      'false',
-    ]);
+    expect(boxes().map((b) => b.getAttribute('aria-checked'))).toEqual(Array(5).fill('true'));
     await act(async () => boxes()[0].click());
-    expect(container.querySelector('[data-slot="prompt-count"]')?.textContent).toBe(
-      '14 of 20 prompts ticked',
-    );
+    expect(prompts().textContent).toBe('17 of 50 prompts ticked');
     const { savePromptSet } = await import('@/lib/actions/prompt');
-    await act(async () => button('Continue')!.click());
+    await act(async () => button(PROMPTS_NEXT)!.click());
     const saved = vi.mocked(savePromptSet).mock.calls[0][0].prompts.map((p) => p.text);
-    expect(saved).toHaveLength(14);
+    expect(saved).toHaveLength(17);
     expect(saved).not.toContain('Best beans question 1');
-    expect(saved).not.toContain('Best beans question 5');
-    expect(saved).toContain('Best gifts question 3');
+    expect(saved).toContain('Best beans question 5');
+    expect(saved).toContain('Best gifts question 4');
+    expect(saved).not.toContain('Best gifts question 5');
+  });
+  it('asks for prompts Mixed by funnel stage, and labels each with its stage (owner, 11 Dec 2026)', async () => {
+    setup.generatePromptsFromTopics.mockResolvedValue({
+      topicPrompts: [
+        {
+          topic: 'Beans',
+          prompts: [
+            'What is single origin?',
+            'Arabica vs robusta',
+            'Beans vs pods',
+            'Best beans 2027',
+            'Best beans for espresso',
+          ],
+          stages: ['learn', 'compare', 'compare', 'choose', 'choose'],
+        },
+      ],
+    });
+    await render();
+    await act(async () => button(TOPICS_NEXT)!.click());
+    expect(setup.generatePromptsFromTopics).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.any(Array),
+      { stage: 'balanced' },
+    );
+    // Above the list, a sentence names the three stages; the three sit together
+    // on the line under it, with what they mean behind the (i) (owner, 12 Dec 2026).
+    const line = container.querySelector('[data-slot="prompt-stages"]')!;
+    const [sentence, badges] = [...line.children];
+    expect(sentence.textContent).toBe(
+      "Each topic's prompts cover the three steps before people buy:",
+    );
+    expect(sentence.querySelector('[data-stage]')).toBeNull();
+    expect(badges.getAttribute('data-slot')).toBe('prompt-stage-badges');
+    expect([...badges.querySelectorAll('[data-stage]')].map((b) => b.textContent)).toEqual([
+      'Learn · TOFU',
+      'Compare · MOFU',
+      'Choose · BOFU',
+    ]);
+    expect(badges.querySelector('[aria-label="What are TOFU, MOFU and BOFU?"]')).not.toBeNull();
+    // Each prompt wears its stage, one of each first.
+    const rows = [...container.querySelectorAll('[data-slot="prompt-pick"]')];
+    expect(rows.map((row) => row.querySelector('[data-stage]')?.textContent)).toEqual([
+      'Learn · TOFU',
+      'Compare · MOFU',
+      'Choose · BOFU',
+      'Compare · MOFU',
+      'Choose · BOFU',
+    ]);
+    expect(rows[2].textContent).toContain('Best beans 2027');
+    // Saved, each ticked prompt keeps its stage (prompts.funnel_stage, 00610).
+    const { savePromptSet } = await import('@/lib/actions/prompt');
+    await act(async () => button(PROMPTS_NEXT)!.click());
+    const saved = vi.mocked(savePromptSet).mock.calls.at(-1)![0].prompts;
+    expect(saved.map((p) => [p.text, p.funnelStage])).toEqual([
+      ['What is single origin?', 'learn'],
+      ['Arabica vs robusta', 'compare'],
+      ['Best beans 2027', 'choose'],
+      ['Beans vs pods', 'compare'],
+      ['Best beans for espresso', 'choose'],
+    ]);
   });
   it('ticks no more than the plan has room for, so no note shows until more are ticked', async () => {
     const { getPromptCapacity } = await import('@/lib/actions/prompt');
@@ -389,16 +478,134 @@ describe('the prompts step', () => {
       })),
     });
     await render();
-    await act(async () => button('Looks good')!.click());
-    expect(container.querySelector('[data-slot="prompt-count"]')?.textContent).toBe(
-      '10 of 20 prompts ticked',
-    );
+    await act(async () => button(TOPICS_NEXT)!.click());
+    // The bar's count, amber once past the plan's room.
+    const count = () => container.querySelector('[data-slot="setup-prompt-count"]')!;
+    expect(count().textContent).toBe('10 of 10 prompts ticked');
+    expect(count().className).not.toContain('amber');
     expect(text()).not.toContain('saved as waiting');
     const unticked = container.querySelector<HTMLButtonElement>(
       '[role="checkbox"][aria-checked="false"]',
     )!;
     await act(async () => unticked.click());
     expect(text()).toContain('Your plan can track 10 more prompts: the other 1 will be saved');
+    expect(count().textContent).toBe('11 of 10 prompts ticked');
+    expect(count().className).toContain('text-amber-700 dark:text-amber-400');
+  });
+});
+
+/**
+ * Back on Topics, then Continue (owner, 12 Dec 2026): the prompts made
+ * already stay as they are, ticks and prompts typed in with them, and only
+ * topics with none yet get new ones; the day's generations aren't spent again.
+ */
+describe('going back to Topics', () => {
+  const savedTopics = (...names: string[]) =>
+    names.map((name, i) => ({ id: `t${i}`, brandId: 'b1', name, isActive: true, createdAt: '' }));
+  /** Types into the field with this placeholder, then presses Enter. */
+  async function enter(placeholder: string, value: string) {
+    const input = container.querySelector<HTMLInputElement>(`input[placeholder="${placeholder}"]`)!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+  }
+  const boxes = () => [...container.querySelectorAll<HTMLButtonElement>('[role="checkbox"]')];
+  /** Continue on the prompts step: what it saves, each ticked prompt's topic and text. */
+  async function saved() {
+    const { savePromptSet } = await import('@/lib/actions/prompt');
+    await act(async () => button(PROMPTS_NEXT)!.click());
+    return vi
+      .mocked(savePromptSet)
+      .mock.calls.at(-1)![0]
+      .prompts.map((p) => [p.category, p.text]);
+  }
+  /** On the prompts step, then Back to the topics. */
+  async function backToTopics() {
+    await act(async () => button('Back')!.click());
+    expect(text()).toContain('Find the topics your customers ask AI about');
+  }
+
+  beforeEach(() => {
+    getTopics.mockResolvedValueOnce(savedTopics('Beans', 'Brewing'));
+    setup.generatePromptsFromTopics.mockImplementation(
+      async (_brand: unknown, topics: string[]) => ({
+        topicPrompts: topics.map((topic) => ({
+          topic,
+          prompts: [1, 2, 3, 4, 5].map((n) => `${topic} question ${n}`),
+        })),
+      }),
+    );
+  });
+
+  it('keeps the prompts as they are on the same topics, with no second generation', async () => {
+    await render();
+    await act(async () => button(TOPICS_NEXT)!.click());
+    expect(text()).toContain('What do your customers ask AI?');
+    // The first topic is open: its first prompt unticked, and one typed in.
+    await act(async () => boxes()[0].click());
+    await enter('Enter new prompt...', 'My own question about beans');
+    await backToTopics();
+    await act(async () => button(TOPICS_NEXT)!.click());
+    expect(text()).toContain('What do your customers ask AI?');
+    expect(setup.generatePromptsFromTopics).toHaveBeenCalledOnce();
+    // The topics saved already aren't saved again.
+    expect(createTopics).toHaveBeenCalledOnce();
+    expect(boxes()[0].getAttribute('aria-checked')).toBe('false');
+    const prompts = await saved();
+    expect(prompts).toHaveLength(10);
+    expect(prompts).not.toContainEqual(['Beans', 'Beans question 1']);
+    expect(prompts).toContainEqual(['Beans', 'My own question about beans']);
+  });
+
+  it('writes prompts only for a topic added, after the others, ticked as its share', async () => {
+    await render();
+    await act(async () => button(TOPICS_NEXT)!.click());
+    await act(async () => boxes()[0].click());
+    await backToTopics();
+    await enter('Add custom topic...', 'Gifts');
+    await act(async () => button(TOPICS_NEXT)!.click());
+    expect(setup.generatePromptsFromTopics).toHaveBeenCalledTimes(2);
+    expect(setup.generatePromptsFromTopics.mock.calls[1][1]).toEqual(['Gifts']);
+    expect(createTopics).toHaveBeenLastCalledWith('b1', ['Beans', 'Brewing', 'Gifts']);
+    expect(boxes()[0].getAttribute('aria-checked')).toBe('false');
+    // The first 18 spread over three topics of five: all five of the new one.
+    const prompts = await saved();
+    expect(prompts.map(([topic]) => topic)).toEqual([
+      ...Array(4).fill('Beans'),
+      ...Array(5).fill('Brewing'),
+      ...Array(5).fill('Gifts'),
+    ]);
+    expect(prompts).not.toContainEqual(['Beans', 'Beans question 1']);
+  });
+
+  it('drops the prompts of a topic unticked, writing none', async () => {
+    await render();
+    await act(async () => button(TOPICS_NEXT)!.click());
+    await backToTopics();
+    await act(async () => button('Brewing')!.click());
+    await act(async () => button(TOPICS_NEXT)!.click());
+    expect(text()).toContain('What do your customers ask AI?');
+    expect(setup.generatePromptsFromTopics).toHaveBeenCalledOnce();
+    expect(createTopics).toHaveBeenLastCalledWith('b1', ['Beans']);
+    expect(text()).not.toContain('Brewing');
+    expect((await saved()).map(([topic]) => topic)).toEqual(Array(5).fill('Beans'));
+  });
+
+  it("keeps the prompts made when a new topic's can't be written, with an empty group for it", async () => {
+    await render();
+    await act(async () => button(TOPICS_NEXT)!.click());
+    await backToTopics();
+    setup.generatePromptsFromTopics.mockRejectedValueOnce(new Error('Server error: 500'));
+    await enter('Add custom topic...', 'Gifts');
+    await act(async () => button(TOPICS_NEXT)!.click());
+    expect(setup.generatePromptsFromTopics.mock.calls[1][1]).toEqual(['Gifts']);
+    expect(text()).toContain("Couldn't generate prompt suggestions right now");
+    expect(text()).toContain('Gifts0 of 0 ticked');
+    expect(await saved()).toHaveLength(10);
   });
 });
 
@@ -428,7 +635,7 @@ describe('topic suggestions', () => {
     getTopics.mockResolvedValueOnce([]);
     const answer = suggestLater();
     await render();
-    expect(text()).toContain('Choose topics to monitor');
+    expect(text()).toContain('Find the topics your customers ask AI about');
     expect(text()).toContain('Researching topics for your brand...');
     await answer();
     expect(setup.suggestTopics).toHaveBeenCalledOnce();
@@ -439,10 +646,60 @@ describe('topic suggestions', () => {
       language: 'en',
     });
     expect(topicRows()).toEqual(['Espresso', 'Cold brew']);
-    expect(button('Looks good')!.disabled).toBe(false);
+    expect(button(TOPICS_NEXT)!.disabled).toBe(false);
   });
 
-  it('are fetched once on the way from the target market to the topics step', async () => {
+  it('says behind (i) by the title that prompts sit under topics and come next, with the plan cap', async () => {
+    getTopics.mockResolvedValueOnce([]);
+    const answer = suggestLater();
+    await render();
+    await answer();
+    // The tips sit behind (i) beside the title; the bar under the step counts
+    // the topics, where the tracking plan stood (owner, 14 Dec 2026).
+    expect(container.querySelector('h1 [data-slot="info-tip"]')?.getAttribute('aria-label')).toBe(
+      'How it works',
+    );
+    expect(container.querySelector('[data-slot="tracking-plan"]')).toBeNull();
+    expect(container.querySelector('[data-slot="setup-topic-count"]')?.textContent).toMatch(
+      /^\d+ of 10 topics selected$/,
+    );
+    // Under the title: what topics are for, and that prompts come next.
+    expect(container.querySelector('h1 + p')?.textContent).toBe(
+      "Pick the themes potential customers ask AI about. Next, we'll gather the questions they ask under each one.",
+    );
+    expect(text()).toContain('Prompts sit under topics');
+    expect(text()).toContain('Pick topics for a quick start');
+    expect(text()).toContain(
+      'Next, Ansvisor suggests five prompts for each topic and ticks some for you. Your plan tracks up to 50 prompts. More suggestions wait on the Prompts page.',
+    );
+    expect(text()).not.toContain('from the dashboard');
+  });
+
+  it('show grey rows shaped like the list while they load, under what Ansvisor is doing', async () => {
+    getTopics.mockResolvedValueOnce([]);
+    const answer = suggestLater();
+    await render();
+    const skeleton = container.querySelector('[data-slot="suggestion-skeleton"]');
+    expect(skeleton?.getAttribute('aria-busy')).toBe('true');
+    expect(skeleton?.querySelectorAll('[aria-hidden="true"].rounded-lg')).toHaveLength(5);
+    expect(skeleton?.querySelector('[role="status"]')?.textContent).not.toBe('');
+    await answer();
+    expect(container.querySelector('[data-slot="suggestion-skeleton"]')).toBeNull();
+  });
+
+  it("come all ticked, so a person only unticks the ones they don't want", async () => {
+    getTopics.mockResolvedValueOnce([]);
+    const five = ['Espresso', 'Cold brew', 'Decaf', 'Oat milk', 'Grinders'];
+    setup.suggestTopics.mockResolvedValueOnce({ topics: five });
+    await render();
+    await act(async () => {});
+    const ticked = (topic: string) => button(topic)!.getAttribute('aria-pressed') === 'true';
+    expect(five.filter(ticked)).toEqual(five);
+    await act(async () => button('Decaf')!.click());
+    expect(five.filter(ticked)).toEqual(['Espresso', 'Cold brew', 'Oat milk', 'Grinders']);
+  });
+
+  it('are fetched once on the way from the brand step, its market included, to the topics step', async () => {
     db.ownBrand = false;
     createBrand.mockResolvedValueOnce({
       brand: {
@@ -458,13 +715,32 @@ describe('topic suggestions', () => {
     const answer = suggestLater();
     await render();
     expect(text()).toContain('Set up your brand');
+    // The first empty field says where to start, and the bar why Continue
+    // waits; no tracking plan beside the form (owner, 14 Dec 2026).
+    const summary = () => container.querySelector('[data-slot="setup-summary"]')?.textContent;
+    const current = () =>
+      container.querySelector('[data-slot="setup-field"][data-state="current"] label')?.textContent;
+    expect(container.querySelector('[data-slot="tracking-plan"]')).toBeNull();
+    expect(current()).toBe('1Brand nameStart here');
+    expect(summary()).toBe('Add your brand name and website to continue');
     await type('brandName', 'Acme');
+    expect(current()).toBe('2WebsiteStart here');
     await type('website', 'acme.com');
-    await act(async () => button('Continue')!.click());
-    expect(text()).toContain('Select your target market');
+    expect(current()).toBeUndefined();
+    expect(summary()).toBe('Ready: next, pick your topics');
+    // The market is asked on this step, between the website and the
+    // description (owner, 23 Dec 2026): no Market step.
+    const fields = [...container.querySelectorAll('[data-slot="setup-field"] label')].map((l) =>
+      l.getAttribute('for'),
+    );
+    expect(fields).toEqual(['brandName', 'website', 'region', 'language', 'description']);
+    // Under Language: the prompts' language, not the app's (owner, 12 Dec 2026).
+    expect(text()).toContain(
+      'The language your prompts are asked in. Pick the one your customers use with AI.',
+    );
     await act(async () => button('Continue')!.click());
     await act(async () => {});
-    expect(text()).toContain('Choose topics to monitor');
+    expect(text()).toContain('Find the topics your customers ask AI about');
     expect(text()).toContain('Researching topics for your brand...');
     await answer();
     expect(createBrand).toHaveBeenCalledOnce();
@@ -490,12 +766,11 @@ describe('topic suggestions', () => {
     await type('brandName', 'Acme');
     await type('website', 'acme.com');
     await act(async () => button('Continue')!.click());
-    await act(async () => button('Continue')!.click());
     await act(async () => {});
-    expect(text()).toContain('Choose topics to monitor');
+    expect(text()).toContain('Find the topics your customers ask AI about');
 
     await act(async () => button('Back')!.click());
-    expect(text()).toContain('Select your target market');
+    expect(text()).toContain('Set up your brand');
     await act(async () => button('Continue')!.click());
     await act(async () => {});
     expect(createBrand).toHaveBeenCalledOnce();
@@ -514,9 +789,230 @@ describe('topic suggestions', () => {
   it('are not fetched on coming back with topics saved', async () => {
     await render();
     await act(async () => {});
-    expect(text()).toContain('Choose topics to monitor');
+    expect(text()).toContain('Find the topics your customers ask AI about');
     expect(setup.suggestTopics).not.toHaveBeenCalled();
     expect(topicRows()).toEqual(['Coffee']);
+  });
+});
+
+/**
+ * Rivals are looked for from the brand step's Continue on, beside the topics, so the
+ * last step has them ready instead of a wait (owner, 14 Dec 2026).
+ */
+describe('competitor suggestions, found early', () => {
+  async function type(id: string, value: string) {
+    const input = container.querySelector<HTMLInputElement>(`#${id}`)!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  }
+  const brand = {
+    id: 'b1',
+    organizationId: 'org-1',
+    name: 'Acme',
+    slug: 'acme',
+    region: 'US',
+    language: 'en',
+    domains: [{ id: 'd1', brandId: 'b1', domain: 'acme.com', isPrimary: true }],
+  };
+  const rivals = {
+    competitors: [
+      { name: 'Rival One', domain: 'rivalone.com' },
+      { name: 'Rival Two', domain: 'rivaltwo.com' },
+    ],
+    isEcommerce: false,
+  };
+  const foundEarly = () =>
+    container.querySelector('[data-slot="competitors-found-early"]')?.textContent;
+
+  beforeEach(async () => {
+    db.ownBrand = false;
+    createBrand.mockResolvedValueOnce({ brand });
+    setup.suggestTopics.mockResolvedValue({ topics: ['Espresso'] });
+    setup.generatePromptsFromTopics.mockResolvedValue({
+      topicPrompts: [{ topic: 'Espresso', prompts: ['Best espresso beans?'] }],
+    });
+    const { savePromptSet } = await import('@/lib/actions/prompt');
+    vi.mocked(savePromptSet).mockResolvedValue({} as never);
+  });
+
+  /** The brand and its market filled in, then on to Topics. */
+  async function toTopics() {
+    await render();
+    await type('brandName', 'Acme');
+    await type('website', 'acme.com');
+    await act(async () => button('Continue')!.click());
+    await act(async () => {});
+    expect(text()).toContain('Find the topics your customers ask AI about');
+  }
+  /** Topics and Prompts done: the last step. */
+  async function toCompetitors() {
+    await act(async () => button(TOPICS_NEXT)!.click());
+    await act(async () => button(PROMPTS_NEXT)!.click());
+    await act(async () => {});
+    expect(text()).toContain('Who do you want to beat in AI answers?');
+  }
+
+  /**
+   * The fields and buttons a screen reader can't name (#3443): a field needs
+   * a label, aria-label or aria-labelledby; a button its text or aria-label.
+   */
+  function unnamed() {
+    const fields = [...container.querySelectorAll('input, textarea, select')].filter(
+      (el) =>
+        (el as HTMLInputElement).type !== 'hidden' &&
+        !el.closest('[aria-hidden="true"]') &&
+        !el.getAttribute('aria-label') &&
+        !el.getAttribute('aria-labelledby') &&
+        !(el.id && container.querySelector(`label[for="${el.id}"]`)),
+    );
+    const buttons = [...container.querySelectorAll('button, [role="combobox"]')].filter(
+      (el) =>
+        !el.getAttribute('aria-label') &&
+        !el.getAttribute('aria-labelledby') &&
+        !(el.id && container.querySelector(`label[for="${el.id}"]`)) &&
+        !el.textContent?.trim(),
+    );
+    return [...fields, ...buttons].map((el) => el.outerHTML.slice(0, 120));
+  }
+
+  it('names every field and button on each step, for screen readers (#3443)', async () => {
+    setup.suggestCompetitors.mockResolvedValue(rivals);
+    await render();
+    expect(unnamed()).toEqual([]);
+    await type('brandName', 'Acme');
+    await type('website', 'acme.com');
+    await act(async () => button('Continue')!.click());
+    await act(async () => {});
+    expect(unnamed()).toEqual([]);
+    expect(container.querySelector('input[aria-label="Custom topic"]')).not.toBeNull();
+    expect(container.querySelector('button[aria-label="Add topic"]')).not.toBeNull();
+    await toCompetitors();
+    expect(unnamed()).toEqual([]);
+    expect(container.querySelector('input[aria-label="Competitor name"]')).not.toBeNull();
+    expect(container.querySelector('input[aria-label="Competitor website"]')).not.toBeNull();
+    expect(container.querySelector('button[aria-label="Remove Rival One"]')).not.toBeNull();
+  });
+
+  it('lets the keyboard tick and untick a suggested competitor (#3443)', async () => {
+    setup.suggestCompetitors.mockResolvedValue(rivals);
+    await toTopics();
+    await toCompetitors();
+    const toggle = () =>
+      [...container.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')].find((b) =>
+        b.textContent?.includes('Rival One'),
+      )!;
+    expect(toggle().getAttribute('aria-pressed')).toBe('true');
+    // Enter or Space on a button is a click: it reaches the row's own toggle once.
+    await act(async () => toggle().click());
+    expect(toggle().getAttribute('aria-pressed')).toBe('false');
+    await act(async () => toggle().click());
+    expect(toggle().getAttribute('aria-pressed')).toBe('true');
+    // Remove stays its own button, outside the toggle.
+    expect(toggle().querySelector('button')).toBeNull();
+  });
+
+  it("are asked for at the brand step's Continue, and ready on the last step with no second search", async () => {
+    setup.suggestCompetitors.mockResolvedValue(rivals);
+    await toTopics();
+    expect(setup.suggestCompetitors).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        brandName: 'Acme',
+        website: 'acme.com',
+        language: 'en',
+        region: 'US',
+      }),
+    );
+    expect(setup.suggestTopics).toHaveBeenCalledOnce();
+
+    await toCompetitors();
+    expect(setup.suggestCompetitors).toHaveBeenCalledOnce();
+    expect(foundEarly()).toBe(
+      'Found while you set up your topics: 2 rivals in your market (United States).',
+    );
+    expect(text()).toContain('Rival One');
+    expect(text()).toContain('Rival Two');
+    expect(container.querySelector('[data-slot="setup-competitor-count"]')?.textContent).toBe(
+      '2 competitors selected',
+    );
+  });
+
+  it('are asked for again only when the brand or market changes, the old ones dropped', async () => {
+    setup.suggestCompetitors.mockResolvedValue(rivals);
+    updateBrand.mockResolvedValue(brand);
+    await toTopics();
+    // Back → Continue with nothing changed: no second search.
+    await act(async () => button('Back')!.click());
+    await act(async () => button('Continue')!.click());
+    await act(async () => {});
+    expect(setup.suggestCompetitors).toHaveBeenCalledOnce();
+
+    // A new brand name: asked again, and the first search's rivals go.
+    setup.suggestCompetitors.mockResolvedValue({
+      competitors: [{ name: 'Rival Three', domain: 'rivalthree.com' }],
+      isEcommerce: false,
+    });
+    updateBrand.mockResolvedValue({ ...brand, name: 'Acme Coffee' });
+    await act(async () => button('Back')!.click());
+    await type('brandName', 'Acme Coffee');
+    await act(async () => button('Continue')!.click());
+    await act(async () => {});
+    expect(setup.suggestCompetitors).toHaveBeenCalledTimes(2);
+    expect(setup.suggestCompetitors).toHaveBeenLastCalledWith(
+      expect.objectContaining({ brandName: 'Acme Coffee' }),
+    );
+
+    await toCompetitors();
+    expect(text()).toContain('Rival Three');
+    expect(text()).not.toContain('Rival One');
+  });
+
+  it('are asked for again after a failed search, with nothing said about it', async () => {
+    setup.suggestCompetitors
+      .mockRejectedValueOnce(new Error('Server error: 500'))
+      .mockResolvedValue(rivals);
+    await toTopics();
+    await toCompetitors();
+    expect(setup.suggestCompetitors).toHaveBeenCalledTimes(2);
+    expect(text()).toContain('Rival One');
+    expect(text()).not.toContain("Couldn't fetch competitor suggestions");
+  });
+
+  it('still out on the last step: no rows or Start until they come, and no "found" line', async () => {
+    let answer!: (value: typeof rivals) => void;
+    setup.suggestCompetitors.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    await toTopics();
+    await toCompetitors();
+    expect(text()).not.toContain('Rival One');
+    expect(button(/^Start tracking/)).toBeUndefined();
+
+    await act(async () => answer(rivals));
+    expect(setup.suggestCompetitors).toHaveBeenCalledOnce();
+    expect(text()).toContain('Rival One');
+    expect(button('Start tracking with 2 competitors')).toBeDefined();
+    expect(foundEarly()).toBeUndefined();
+  });
+
+  it('turn on Product Visibility for an online store only once the prompts are saved', async () => {
+    const { markBrandAsEcommerce } = await import('@/lib/actions/brand');
+    const { savePromptSet } = await import('@/lib/actions/prompt');
+    setup.suggestCompetitors.mockResolvedValue({ ...rivals, isEcommerce: true });
+    await toTopics();
+    await act(async () => button(TOPICS_NEXT)!.click());
+    // It updates the prompts one by one: none are saved yet.
+    expect(markBrandAsEcommerce).not.toHaveBeenCalled();
+
+    await act(async () => button(PROMPTS_NEXT)!.click());
+    await act(async () => {});
+    expect(markBrandAsEcommerce).toHaveBeenCalledExactlyOnceWith('b1');
+    expect(vi.mocked(savePromptSet).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(markBrandAsEcommerce).mock.invocationCallOrder[0],
+    );
   });
 });
 
@@ -591,7 +1087,7 @@ describe('the plan step', () => {
     getCompetitors.mockResolvedValue([]);
   });
 
-  it('comes straight after the competitors, the last of six steps, with no "What do you work on?"', async () => {
+  it('comes straight after the competitors, the last of five steps, with no "What do you work on?"', async () => {
     db.onboarded = false;
     db.promptSets = [{ id: 's1' }];
     setup.suggestCompetitors.mockResolvedValue({
@@ -608,10 +1104,16 @@ describe('the plan step', () => {
     await act(async () => {});
     expect(text()).toContain('Choose how to start');
     expect(text()).not.toContain('What do you work on?');
-    // The step dots: six, the plan's the current one.
-    const dots = [...container.querySelector('.w-6.bg-foreground')!.parentElement!.children];
-    expect(dots).toHaveLength(6);
-    expect(dots.findIndex((dot) => dot.classList.contains('w-6'))).toBe(5);
+    // The named steps: five (the market is on Brand), the plan's the current one.
+    const steps = [...container.querySelectorAll('[data-slot="setup-steps"] > li')];
+    expect(steps.map((li) => li.textContent?.replace(/^\d/, ''))).toEqual([
+      'Brand',
+      'Topics',
+      'Prompts',
+      'Competitors',
+      'Plan',
+    ]);
+    expect(steps.findIndex((li) => li.getAttribute('aria-current') === 'step')).toBe(4);
     // Today's flow: no setup after purchase, and its events as they were.
     expect(finishSetup).not.toHaveBeenCalled();
     expect(container.querySelector('[data-slot="manage-plan"]')).toBeNull();
@@ -973,9 +1475,9 @@ describe('the plan step', () => {
         'Start 7-day free trial',
       ]);
       expect(modeButtons('trial').every((b) => !b.disabled)).toBe(true);
-      // Nothing before it, and no brand yet: no Back, no step dots, no brand line.
+      // Nothing before it, and no brand yet: no Back, no steps, no brand line.
       expect(button('Back')).toBeUndefined();
-      expect(container.querySelector('.w-6.bg-foreground')).toBeNull();
+      expect(container.querySelector('[data-slot="setup-steps"]')).toBeNull();
       expect(container.querySelector('[data-slot="ready-to-track"]')).toBeNull();
       expect(text()).not.toContain('Set up your brand');
       // Opening it makes no organization (someone with an invitation leaves
@@ -1270,7 +1772,7 @@ describe('the plan step', () => {
         isEcommerce: false,
       });
       await render();
-      expect(text()).toContain('Add your competitors');
+      expect(text()).toContain('Who do you want to beat in AI answers?');
       expect(button('Continue with 1 competitor')).toBeDefined();
       expect(text()).not.toContain('How do you want to start?');
     });
@@ -1295,7 +1797,6 @@ describe('the plan step', () => {
       await act(async () => input('brandName', 'Acme'));
       await act(async () => input('website', 'acme.com'));
       await act(async () => button('Continue')!.click());
-      await act(async () => button('Continue')!.click());
       expect(inserted()).toEqual([
         { organizations: { insert: { id: db.orgId, name: 'Acme', slug: 'acme' } } },
       ]);
@@ -1307,9 +1808,7 @@ describe('the plan step', () => {
 });
 
 describe('setup after purchase', () => {
-  const stepDots = () => [
-    ...container.querySelector('.w-6.bg-foreground')!.parentElement!.children,
-  ];
+  const stepDots = () => [...container.querySelectorAll('[data-slot="setup-steps"] > li')];
   async function type(id: string, value: string) {
     const input = container.querySelector<HTMLInputElement>(`#${id}`)!;
     await act(async () => {
@@ -1346,13 +1845,85 @@ describe('setup after purchase', () => {
     vi.unstubAllGlobals();
   });
 
-  it('opens at the website step, never the plan step, with six steps, "Connect your site" the last', async () => {
+  it("keeps each step's main button in the footer, right of Back", async () => {
+    await render();
+    expect(text()).toContain('Set up your brand');
+    // The first step: no Back, its button alone on the footer's right. The
+    // (i) beside a count in the bar is no step button.
+    const buttons = (el: Element) =>
+      [...el.querySelectorAll('button:not([data-slot="info-tip"])')].map((b) => b.textContent);
+    let footer = container.querySelector('[data-slot="setup-footer"]')!;
+    expect(buttons(footer)).toEqual(['Continue']);
+
+    db.onboarded = false;
+    db.ownBrand = true;
+    db.promptSets = [{ id: 's1' }];
+    act(() => root.unmount());
+    root = createRoot(container);
+    await render();
+    expect(text()).toContain('Who do you want to beat in AI answers?');
+    footer = container.querySelector('[data-slot="setup-footer"]')!;
+    expect(buttons(footer)).toEqual(['Back', 'Start tracking with 1 competitor']);
+  });
+
+  it('shows every step in the same wide card, its footer on the bottom', async () => {
+    createBrand.mockResolvedValueOnce({
+      brand: {
+        id: 'b1',
+        organizationId: 'org-1',
+        name: 'Acme',
+        slug: 'acme',
+        region: 'US',
+        language: 'en',
+        domains: [{ id: 'd1', brandId: 'b1', domain: 'acme.com', isPrimary: true }],
+      },
+    });
+    setup.suggestTopics.mockResolvedValue({ topics: ['Espresso'] });
+    setup.generatePromptsFromTopics.mockResolvedValue({
+      topicPrompts: [{ topic: 'Espresso', prompts: ['Best espresso beans?'] }],
+    });
+    const { savePromptSet } = await import('@/lib/actions/prompt');
+    vi.mocked(savePromptSet).mockResolvedValueOnce({} as never);
+    // The step fills the card (a column) and its footer sits on the bottom:
+    // by its own auto margin, or by the content above it taking the room.
+    const expectSameCard = (title: string) => {
+      expect(text()).toContain(title);
+      const card = container.querySelector<HTMLElement>('[data-slot="onboarding-card"]')!;
+      expect(card.dataset.width).toBe('wide');
+      const footer = card.querySelector('[data-slot="setup-footer"]')!;
+      const step = footer.parentElement!;
+      expect(step.parentElement).toBe(card);
+      expect(step.className.split(' ')).toEqual(
+        expect.arrayContaining(['flex', 'flex-1', 'flex-col']),
+      );
+      expect(step.lastElementChild).toBe(footer);
+      expect(
+        footer.classList.contains('mt-auto') ||
+          footer.previousElementSibling!.classList.contains('flex-1'),
+      ).toBe(true);
+    };
+    await render();
+
+    expectSameCard('Set up your brand');
+    await type('brandName', 'Acme');
+    await type('website', 'acme.com');
+    await act(async () => button('Continue')!.click());
+    await act(async () => {});
+    expectSameCard('Find the topics your customers ask AI about');
+    await act(async () => button(TOPICS_NEXT)!.click());
+    expectSameCard('What do your customers ask AI?');
+    await act(async () => button(PROMPTS_NEXT)!.click());
+    await act(async () => {});
+    expectSameCard('Who do you want to beat in AI answers?');
+  });
+
+  it('opens at the website step, never the plan step, with four steps', async () => {
     const push = vi.spyOn(stable.router, 'push');
     await render();
     expect(push).not.toHaveBeenCalled();
     expect(text()).toContain('Set up your brand');
     expect(text()).not.toContain('Choose how to start');
-    expect(stepDots()).toHaveLength(6);
+    expect(stepDots()).toHaveLength(4);
     expect(track).toHaveBeenCalledWith('onboarding_step_viewed', {
       step: 1,
       step_name: 'brand_setup',
@@ -1386,23 +1957,31 @@ describe('setup after purchase', () => {
     await type('brandName', 'Acme');
     await type('website', 'acme.com');
     await act(async () => button('Continue')!.click());
-    await act(async () => button('Continue')!.click());
     await act(async () => {});
     // Onboarding stays as it is: left half-way, setup resumes from the brand's own data.
     expect(db.log).toEqual(['createBrand']);
-    expect(text()).toContain('Choose topics to monitor');
-    await act(async () => button('Looks good')!.click());
-    expect(text()).toContain('Choose your prompts');
+    expect(text()).toContain('Find the topics your customers ask AI about');
+    await act(async () => button(TOPICS_NEXT)!.click());
+    expect(text()).toContain('What do your customers ask AI?');
+    // No free trial meter above the list (owner, 12 Dec 2026): the bar counts
+    // the prompt against the trial's room.
+    expect(container.querySelector('[data-slot="prompt-meter"]')).toBeNull();
+    expect(container.querySelector('[data-slot="setup-prompt-count"]')?.textContent).toMatch(
+      /^1 of \d+ prompts? ticked$/,
+    );
     // The prompts are made for the plan's engines (Growth's), as the alignment leaves them.
-    await act(async () => button('Continue')!.click());
+    await act(async () => button(PROMPTS_NEXT)!.click());
     await act(async () => {});
     expect(vi.mocked(savePromptSet).mock.calls[0][0].prompts[0].platforms.length).toBeGreaterThan(
       2,
     );
-    expect(text()).toContain('Add your competitors');
-    expect(stepDots()).toHaveLength(5);
+    expect(text()).toContain('Who do you want to beat in AI answers?');
+    expect(text()).toContain(
+      "AI answers often name several brands. We'll track how often each rival shows up next to you or instead of you, so you see where you lead and where to catch up.",
+    );
+    expect(stepDots()).toHaveLength(4);
     expect(container.querySelector('[data-slot="tracking-starts"]')?.textContent).toBe(
-      'Your plan is active. Tracking starts as soon as you finish.',
+      'Your free trial plan is active. Tracking starts as soon as you finish, and the first answers arrive within minutes.',
     );
     expect(button('Continue with 1 competitor')).toBeUndefined();
 
@@ -1415,12 +1994,12 @@ describe('setup after purchase', () => {
     expect(text()).not.toContain('Choose how to start');
     // The page writes nothing to the profile: the server marks onboarding completed.
     expect(db.log).toEqual(['createBrand']);
-    // Today's events and step names, with the property.
+    // The events and step names as they were, with the property; the
+    // market is on step 1, so no step 2 event (its numbers kept, 23 Dec 2026).
     expect(flowEvents()).toEqual(
       expect.arrayContaining([
         ['onboarding_step_viewed', 1],
         ['onboarding_step_completed', 1],
-        ['onboarding_step_completed', 2],
         ['onboarding_step_completed', 3],
         ['onboarding_step_completed', 4],
         ['onboarding_step_viewed', 5],
@@ -1428,6 +2007,7 @@ describe('setup after purchase', () => {
         ['onboarding_finished', undefined],
       ]),
     );
+    expect(flowEvents()).not.toContainEqual(['onboarding_step_completed', 2]);
     expect(track).toHaveBeenCalledWith('onboarding_finished', {
       paid: true,
       setup_after_purchase: true,
@@ -1462,18 +2042,17 @@ describe('setup after purchase', () => {
     await render();
     expect(text()).toContain('Set up your brand');
     expect(text()).not.toContain('How do you want to start?');
-    expect(stepDots()).toHaveLength(6);
+    expect(stepDots()).toHaveLength(4);
 
     await type('brandName', 'Acme');
     await type('website', 'acme.com');
-    await act(async () => button('Continue')!.click());
     await act(async () => button('Continue')!.click());
     await act(async () => {});
     // The workspace takes the brand's name, once the brand is there.
     // Onboarding stays open as it was: nothing written to the profile before Finish.
     expect(db.log).toEqual(['createBrand', { organizations: { name: 'Acme' } }]);
-    await act(async () => button('Looks good')!.click());
-    await act(async () => button('Continue')!.click());
+    await act(async () => button(TOPICS_NEXT)!.click());
+    await act(async () => button(PROMPTS_NEXT)!.click());
     await act(async () => {});
     // The prompts on the plan bought (Growth's engines), not Starter's.
     expect(vi.mocked(savePromptSet).mock.calls[0][0].prompts[0].platforms.length).toBeGreaterThan(
@@ -1496,7 +2075,6 @@ describe('setup after purchase', () => {
     await type('brandName', 'Acme');
     await type('website', 'acme.com');
     await act(async () => button('Continue')!.click());
-    await act(async () => button('Continue')!.click());
     expect(db.log).toEqual([]);
   });
 
@@ -1509,8 +2087,8 @@ describe('setup after purchase', () => {
     const push = vi.spyOn(stable.router, 'push');
     await render();
     expect(push).not.toHaveBeenCalled();
-    expect(text()).toContain('Add your competitors');
-    expect(stepDots()).toHaveLength(5);
+    expect(text()).toContain('Who do you want to beat in AI answers?');
+    expect(stepDots()).toHaveLength(4);
     expect(track).toHaveBeenCalledWith('onboarding_step_viewed', {
       step: 5,
       step_name: 'competitors',
@@ -1530,7 +2108,7 @@ describe('setup after purchase', () => {
     db.orgBrandCount = 1;
     db.promptSets = [{ id: 's1' }];
     await render();
-    expect(text()).toContain('Add your competitors');
+    expect(text()).toContain('Who do you want to beat in AI answers?');
     vi.stubGlobal('location', { href: '' });
     await act(async () => button('Start tracking with 1 competitor')!.click());
     expect(finishSetup).toHaveBeenCalledWith('b1');
@@ -1542,8 +2120,8 @@ describe('setup after purchase', () => {
     db.ownBrand = true;
     db.promptSets = [{ id: 's1' }];
     await render();
-    expect(text()).toContain('Add your competitors');
-    expect(stepDots()).toHaveLength(5);
+    expect(text()).toContain('Who do you want to beat in AI answers?');
+    expect(stepDots()).toHaveLength(4);
   });
 
   it.each([
@@ -1573,7 +2151,7 @@ describe('setup after purchase', () => {
       const push = vi.spyOn(stable.router, 'push');
       await render();
       expect(push).toHaveBeenCalledWith('/dashboard');
-      expect(text()).not.toContain('Add your competitors');
+      expect(text()).not.toContain('Who do you want to beat in AI answers?');
     });
 
     it('writes nothing at Finish: Billing opens for its admin, saying why', async () => {
@@ -1581,7 +2159,7 @@ describe('setup after purchase', () => {
       db.orgBrandCount = 1;
       db.promptSets = [{ id: 's1' }];
       await render();
-      expect(text()).toContain('Add your competitors');
+      expect(text()).toContain('Who do you want to beat in AI answers?');
       lapse();
       vi.stubGlobal('location', { href: '' });
       await act(async () => button('Start tracking with 1 competitor')!.click());
@@ -1600,7 +2178,6 @@ describe('setup after purchase', () => {
       expect(text()).toContain('Set up your brand');
       await type('brandName', 'Acme');
       await type('website', 'acme.com');
-      await act(async () => button('Continue')!.click());
       lapse();
       vi.stubGlobal('location', { href: '' });
       await act(async () => button('Continue')!.click());
@@ -1612,10 +2189,10 @@ describe('setup after purchase', () => {
       db.ownBrand = true;
       db.orgBrandCount = 1;
       await render();
-      expect(text()).toContain('Choose topics to monitor');
+      expect(text()).toContain('Find the topics your customers ask AI about');
       lapse();
       vi.stubGlobal('location', { href: '' });
-      await act(async () => button('Looks good')!.click());
+      await act(async () => button(TOPICS_NEXT)!.click());
       const { createTopics } = await import('@/lib/actions/topic');
       expect(createTopics).not.toHaveBeenCalled();
       expect(window.location.href).toBe('/dashboard/settings/billing');
@@ -1652,7 +2229,7 @@ describe('setup after purchase', () => {
     await act(async () => button('Start tracking with 1 competitor')!.click());
     await act(async () => {});
     expect(text()).toContain('Choose Your Plan');
-    expect(stepDots()).toHaveLength(6);
+    expect(stepDots()).toHaveLength(5);
     expect(db.log).toEqual([{ profiles: { onboarding_completed: true } }]);
   });
 
@@ -1664,13 +2241,25 @@ describe('setup after purchase', () => {
     await render();
     await act(async () => button('Start tracking with 1 competitor')!.click());
     expect(toast.error).toHaveBeenCalledWith("We couldn't finish setup. Please try again.");
-    expect(text()).toContain('Add your competitors');
+    expect(text()).toContain('Who do you want to beat in AI answers?');
     expect(button('Start tracking with 1 competitor')!.disabled).toBe(false);
     expect(db.log).toEqual([]);
 
     finishSetup.mockRejectedValueOnce(new Error('An error occurred in the Server Components'));
     await act(async () => button('Start tracking with 1 competitor')!.click());
     expect(toast.error).toHaveBeenLastCalledWith("We couldn't finish setup. Please try again.");
+  });
+
+  it('says a paid plan is active, with no free trial in the words', async () => {
+    db.org = { subscription_status: 'active', plan: 'growth' };
+    db.onboarded = false;
+    db.ownBrand = true;
+    db.promptSets = [{ id: 's1' }];
+    await render();
+    expect(text()).toContain('Who do you want to beat in AI answers?');
+    expect(container.querySelector('[data-slot="tracking-starts"]')?.textContent).toBe(
+      'Your plan is active. Tracking starts as soon as you finish, and the first answers arrive within minutes.',
+    );
   });
 
   describe('"Manage your plan"', () => {
@@ -1682,6 +2271,18 @@ describe('setup after purchase', () => {
     it('offers its admin Billing first: setup put off for half an hour, then Billing opens', async () => {
       await render();
       expect(text()).toContain('Set up your brand');
+      // One way on in the card: no hint list under the description, and the
+      // link sits under the plan in the card's top right, not under the steps.
+      expect(text()).not.toContain('What industry are you in?');
+      expect(text()).not.toContain('Who is your target audience?');
+      const badge = container.querySelector('[data-slot="plan-badge"]')!;
+      expect(badge.textContent).toContain('7-day free trial');
+      // A trial with a card: the pill is a plain label, with no (i) and no
+      // limits to open; the only icon is the link's arrow.
+      expect(badge.querySelector('button')).toBeNull();
+      expect(badge.querySelectorAll('svg')).toHaveLength(1);
+      expect(link()!.querySelector('svg')).not.toBeNull();
+      expect(badge.contains(link())).toBe(true);
       expect(link()?.textContent).toBe('Manage your plan');
       expect(link()?.getAttribute('href')).toBe('/dashboard/settings/billing');
       expect(document.cookie).not.toContain('ansvisor_setup_deferred');
@@ -1701,8 +2302,48 @@ describe('setup after purchase', () => {
       db.ownBrand = true;
       db.promptSets = [{ id: 's1' }];
       await render();
-      expect(text()).toContain('Add your competitors');
+      expect(text()).toContain('Who do you want to beat in AI answers?');
       expect(link()?.textContent).toBe('Manage your plan');
+    });
+
+    // The pill itself opens a trial without a card's limits, with an (i) in
+    // it, and no "Limited usage" line under it (owner, 12 Dec 2026).
+    it("opens a trial without a card's limits from its pill, with the way to Billing among them", async () => {
+      db.org = {
+        subscription_status: 'trialing',
+        plan: 'growth',
+        trial_without_card: true,
+        no_card_trial_plan: 'growth',
+      };
+      await render();
+      const badge = container.querySelector('[data-slot="plan-badge"]')!;
+      expect(badge.textContent).toBe('7-day free trial');
+      expect(badge.textContent).not.toContain('Limited usage');
+      const pill = badge.querySelector<HTMLButtonElement>('[data-slot="trial-limits"]')!;
+      expect(pill.tagName).toBe('BUTTON');
+      expect(pill.textContent).toBe('7-day free trial');
+      expect(pill.getAttribute('aria-label')).toBe('7-day free trial: see what it includes');
+      expect(pill.querySelector('svg')).not.toBeNull();
+      expect(link()).toBeNull();
+      expect(document.body.textContent).not.toContain('Your free trial includes');
+      await act(async () => pill.click());
+      expect(document.body.textContent).toContain('Your free trial includes');
+      expect(document.body.textContent).toContain('25 prompts');
+      expect(document.body.textContent).toContain('1 brand');
+      expect(document.body.textContent).toContain('ChatGPT, Gemini, and Google AI Overviews');
+      expect(document.querySelector('[data-slot="manage-plan"]')?.textContent).toBe(
+        'Manage your plan',
+      );
+    });
+
+    it('names a paid plan, with no trial in the words', async () => {
+      db.org = { subscription_status: 'active', plan: 'growth' };
+      await render();
+      const badge = container.querySelector('[data-slot="plan-badge"]')!;
+      expect(badge.textContent).toContain('Growth plan');
+      expect(badge.textContent).not.toContain('trial');
+      expect(badge.querySelector('[data-slot="trial-limits"]')).toBeNull();
+      expect(badge.contains(link())).toBe(true);
     });
 
     it('is not offered to a manager, who cannot change the plan', async () => {
@@ -1713,209 +2354,68 @@ describe('setup after purchase', () => {
     });
   });
 
-  describe('"Connect your site", after Finish', () => {
-    const TAG = '<script src="https://api.ansvisor.com/t.js" data-t="abc123" defer></script>';
-    const snippetBox = () => container.querySelector('[data-slot="connect-site"] pre');
-    const clipboard = { writeText: vi.fn(async () => {}) };
-    /** Setup resumed on the competitors, with a tracking code, then Finish. */
-    async function finish() {
-      await render();
-      vi.stubGlobal('location', { href: '' });
-      await act(async () => button('Start tracking with 1 competitor')!.click());
-    }
-
+  // The AI Traffic snippet is no setup step (owner, 2026-12-10): nobody adds a
+  // site's code before they have seen the product. It waits in AI Traffic and
+  // the brand's Settings.
+  describe('no snippet step', () => {
     beforeEach(() => {
       db.onboarded = false;
       db.ownBrand = true;
       db.orgBrandCount = 1;
       db.promptSets = [{ id: 's1' }];
+      // The brand has a tracking code, as every brand does.
       db.trackingCode = 'abc123';
-      clipboard.writeText.mockClear();
-      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: clipboard });
     });
 
-    it("starts tracking, then shows the brand's snippet as the last of six steps", async () => {
+    it('lands on the dashboard with the run at Finish, the last of four steps', async () => {
       await render();
-      expect(text()).toContain('Add your competitors');
-      expect(stepDots()).toHaveLength(6);
+      expect(text()).toContain('Who do you want to beat in AI answers?');
+      expect(stepDots()).toHaveLength(4);
+      expect(stepDots().findIndex((li) => li.getAttribute('aria-current') === 'step')).toBe(3);
       vi.stubGlobal('location', { href: '' });
       await act(async () => button('Start tracking with 1 competitor')!.click());
-
-      // Finish ran first: tracking has started, and the page stays.
       expect(finishSetup).toHaveBeenCalledWith('b1');
-      expect(track).toHaveBeenCalledWith('onboarding_finished', {
-        paid: true,
-        setup_after_purchase: true,
-      });
-      expect(window.location.href).toBe('');
-      expect(toast.success).not.toHaveBeenCalled();
-      expect(text()).toContain('Your first tracking run has started.');
-      expect(text()).toContain('Connect your site');
-      expect(snippetBox()?.textContent).toBe(TAG);
-      expect(button('Done, go to my dashboard')).toBeDefined();
-      expect(button("I'll do it later")).toBeDefined();
-      // The sixth of six dots, the current one; no way back, and no "Manage your plan".
-      expect(stepDots()).toHaveLength(6);
-      expect(stepDots().findIndex((dot) => dot.classList.contains('w-6'))).toBe(5);
-      expect(button('Back')).toBeUndefined();
-      expect(container.querySelector('[data-slot="manage-plan"]')).toBeNull();
-      expect(track).toHaveBeenCalledWith('onboarding_step_viewed', {
-        step: 7,
-        step_name: 'connect_site',
-        setup_after_purchase: true,
-      });
-    });
-
-    it('copies the snippet, and counts the copy', async () => {
-      await finish();
-      const copy = container.querySelector<HTMLButtonElement>(
-        '[aria-label="Copy tracking script"]',
-      )!;
-      await act(async () => copy.click());
-      expect(clipboard.writeText).toHaveBeenCalledWith(TAG);
-      expect(track).toHaveBeenCalledWith('onboarding_snippet_copied', {
-        setup_after_purchase: true,
-      });
-    });
-
-    it('offers the message for the developer, by email or copied, and counts each', async () => {
-      await finish();
-      const email = [...container.querySelectorAll<HTMLAnchorElement>('a')].find(
-        (a) => a.textContent === 'Email this to my developer',
-      )!;
-      const mail = new URL(email.href);
-      expect(mail.pathname).toBe('');
-      expect(mail.searchParams.get('subject')).toBe(
-        'Please add the Ansvisor tracking code to acme.com',
-      );
-      expect(mail.searchParams.get('body')).toContain(`\r\n\r\n${TAG}\r\n\r\n`);
-      email.addEventListener('click', (e) => e.preventDefault());
-      await act(async () => email.click());
-      expect(track).toHaveBeenCalledWith('onboarding_snippet_emailed', {
-        setup_after_purchase: true,
-      });
-
-      await act(async () => button('Copy message')!.click());
-      expect(clipboard.writeText).toHaveBeenCalledWith(
-        mail.searchParams.get('body')!.replace(/\r\n/g, '\n'),
-      );
-      expect(track).toHaveBeenCalledWith('onboarding_snippet_message_copied', {
-        setup_after_purchase: true,
-      });
-      // The snippet's own copy is counted apart.
-      expect(track).not.toHaveBeenCalledWith('onboarding_snippet_copied', expect.anything());
-    });
-
-    it("checks the brand's home page, saying what it found", async () => {
-      await finish();
-      checkTrackingSnippet.mockResolvedValueOnce({
-        ok: true,
-        status: 'not_found',
-        domain: 'acme.com',
-        checkedAt: new Date().toISOString(),
-      });
-      await act(async () => button('Check again')!.click());
-      expect(checkTrackingSnippet).toHaveBeenCalledWith('b1');
-      expect(text()).toContain("Not found on acme.com's home page yet.");
-      expect(track).toHaveBeenCalledWith('onboarding_snippet_checked', {
-        outcome: 'not_found',
-        setup_after_purchase: true,
-      });
-
-      checkTrackingSnippet.mockResolvedValueOnce({
-        ok: true,
-        status: 'found',
-        domain: 'acme.com',
-        checkedAt: new Date().toISOString(),
-      });
-      await act(async () => button('Check again')!.click());
-      expect(container.querySelector('[data-slot="snippet-found"]')?.textContent).toBe(
-        'Found on acme.com. AI visits show in AI Traffic as they arrive.',
-      );
-      expect(track).toHaveBeenCalledWith('onboarding_snippet_checked', {
-        outcome: 'found',
-        setup_after_purchase: true,
-      });
-    });
-
-    it('lands on the dashboard with the run on Done', async () => {
-      await finish();
-      await act(async () =>
-        container.querySelector<HTMLButtonElement>('[aria-label="Copy tracking script"]')!.click(),
-      );
-      await act(async () => button('Done, go to my dashboard')!.click());
-      expect(window.location.href).toBe('/dashboard?jobId=job1');
-      expect(track).toHaveBeenCalledWith('onboarding_connect_site_done', {
-        copied: true,
-        setup_after_purchase: true,
-      });
-      expect(button("I'll do it later")!.disabled).toBe(true);
-    });
-
-    it('lands the same way on Later, without a job when no run could be started', async () => {
-      finishSetup.mockResolvedValueOnce({ ok: true, jobId: null });
-      await finish();
-      expect(text()).toContain('Connect your site');
-      await act(async () => button("I'll do it later")!.click());
-      expect(window.location.href).toBe('/dashboard');
-      expect(track).toHaveBeenCalledWith('onboarding_connect_site_skipped', {
-        copied: false,
-        setup_after_purchase: true,
-      });
-      expect(track).not.toHaveBeenCalledWith('onboarding_connect_site_done', expect.anything());
-    });
-
-    it('is skipped when the brand has no tracking code: Finish lands at once, as before', async () => {
-      db.trackingCode = null;
-      await render();
-      expect(stepDots()).toHaveLength(5);
-      vi.stubGlobal('location', { href: '' });
-      await act(async () => button('Start tracking with 1 competitor')!.click());
       expect(window.location.href).toBe('/dashboard?jobId=job1');
       expect(toast.success).toHaveBeenCalledWith(
         'Setup complete! Your first tracking is starting.',
       );
-      expect(text()).not.toContain('Connect your site');
-      expect(
-        vi.mocked(track).mock.calls.some(([, props]) => props?.step_name === 'connect_site'),
-      ).toBe(false);
-    });
-
-    it('is not shown when the plan is no longer active at the end: the plan step, as before', async () => {
-      finishSetup.mockResolvedValueOnce({ ok: false, reason: 'no_plan' });
-      await finish();
-      await act(async () => {});
-      expect(text()).toContain('Choose Your Plan');
-      expect(text()).not.toContain('Connect your site');
-      expect(stepDots()).toHaveLength(6);
-    });
-
-    it('is not part of the old order, where the plan step follows the competitors', async () => {
-      // No plan yet, a brand set up under the old order.
-      db.org = null;
-      vi.stubGlobal(
-        'fetch',
-        vi.fn(async () => Response.json({ trialAvailable: true, trialDays: 7 })),
+      expect(container.querySelector('pre')).toBeNull();
+      expect(vi.mocked(track).mock.calls.some(([, props]) => (props?.step as number) > 6)).toBe(
+        false,
       );
-      await render();
-      await act(async () => button('Continue with 1 competitor')!.click());
-      await act(async () => {});
-      expect(text()).toContain('Choose how to start');
-      expect(text()).not.toContain('Connect your site');
-      expect(finishSetup).not.toHaveBeenCalled();
     });
 
-    it('is not part of a self-hosted setup, which lands on the dashboard', async () => {
+    it('lands without a job when no run could be started', async () => {
+      finishSetup.mockResolvedValueOnce({ ok: true, jobId: null });
+      await render();
+      vi.stubGlobal('location', { href: '' });
+      await act(async () => button('Start tracking with 1 competitor')!.click());
+      expect(window.location.href).toBe('/dashboard');
+    });
+
+    it('sends someone who left on the old snippet screen to the dashboard', async () => {
+      // Finish ran before the snippet screen: onboarded, the competitors saved
+      // and the first run started. Opening setup again goes on to the dashboard.
+      db.onboarded = true;
+      db.competitors = [{ id: 'c1' }];
+      db.runs = [{ id: 'r1' }];
+      const push = vi.spyOn(stable.router, 'push');
+      await render();
+      expect(push).toHaveBeenCalledWith('/dashboard');
+      expect(text()).not.toContain('Who do you want to beat in AI answers?');
+      expect(container.querySelector('pre')).toBeNull();
+    });
+
+    it('is not part of a self-hosted setup either, which lands on the dashboard', async () => {
       vi.stubEnv('NEXT_PUBLIC_IS_CLOUD', 'false');
       vi.stubEnv('NEXT_PUBLIC_API_URL', 'https://aeo.example.test');
       db.org = null;
       await render();
-      expect(stepDots()).toHaveLength(5);
+      expect(stepDots()).toHaveLength(4);
       vi.stubGlobal('location', { href: '' });
       await act(async () => button('Start tracking with 1 competitor')!.click());
       expect(finishSetup).not.toHaveBeenCalled();
       expect(window.location.href).toBe('/dashboard');
-      expect(text()).not.toContain('Connect your site');
     });
   });
 

@@ -31,10 +31,11 @@ import {
   readBaseline,
 } from './from-chat.js';
 import { MANUAL_PRIORITY_LEVELS, manualPriority } from './priority.js';
+import { acceptedOnCreate } from './accepted.js';
 
-export const MANUAL_SOURCE = 'manual';
-export const MAX_MANUAL_TASKS = 8;
-export const MAX_MANUAL_TARGETS = 20;
+const MANUAL_SOURCE = 'manual';
+const MAX_MANUAL_TASKS = 8;
+const MAX_MANUAL_TARGETS = 20;
 
 const id = z.guid();
 
@@ -86,7 +87,7 @@ function manualPriorityColumns(level, payload, nowIso) {
 }
 
 /** One task row per title, in its order, done by hand. */
-export function manualTaskRows(actionId, titles) {
+function manualTaskRows(actionId, titles) {
   return titles.map((title, i) => ({
     action_id: actionId,
     position: i + 1,
@@ -168,6 +169,7 @@ export async function createManualAction(brandId, opts) {
   const { data: action, error } = await supabaseAdmin
     .from('actions')
     .insert({
+      ...acceptedOnCreate(userId),
       brand_id: brandId,
       category: opts.category,
       kind: CHAT_ACTION_KIND,

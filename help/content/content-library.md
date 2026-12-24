@@ -4,8 +4,8 @@ route: /dashboard/content/library
 keywords: [content library, drafts, draft status, archive, export drafts, made in, open chat, from chat, first ai crawl, ai bot visit after publish, scroll sideways, hidden columns]
 synonyms: [content list, my articles, saved pages, draft list]
 plan: all
-updated: 2026-12-09
-last_checked: 2026-12-09
+updated: 2026-12-22
+last_checked: 2026-12-10
 owner: Cihan
 app_version: 0.3.0
 approved: true
@@ -36,11 +36,11 @@ Red and yellow are for admins and managers. Point at a dot to read why.
 
 ## Columns
 
-The columns are Content, Type, Method (Create or Optimize), By (you, the Content Agent or a teammate), Status and Updated. Point at a date to see the day the draft was created too. A draft made outside the Content Editor says where under By: in Chat, Action Center, Agent or MCP. A draft made in your own chat has **Open chat**, and the editor shows **From chat** with its title. While the Content Agent writes a draft, its Status reads **Agent writing…**, and **Agent failed** if it couldn't finish; where your workspace has Chat, each comes with the same dot Chat shows for a run.
+The columns are Content, Type, Method (Create or Optimize), By (you, the Content Agent or a teammate), Status and Updated. Point at a date to see the day the draft was created too. A draft made outside the Content Editor says where under By: in Chat, Action Center, Agent or MCP. A draft made in your own chat has **Open chat**, and the editor shows **From chat** with its title. While the Content Agent writes a draft, its Status reads **Agent writing…**, and **Agent failed** if it couldn't finish; where your workspace has Chat, each comes with the same dot Chat shows for a run. A draft shared for client approval shows the client's latest answer, **Approved** or **Changes requested**, beside its status.
 
 ## Filters
 
-The **Created** filter narrows the list to the last 7, 30 or 90 days, and **Made in** to one place, once drafts come from more than one. Once a page has been sent to your CMS, the **Last send** filter lists the pages by how their last send went: never sent, sending, sent, failed or published.
+Under the status tabs, the one shown in a white chip, each filter shows its name and choice, such as **Created: Any time**. The **Created** filter narrows the list to the last 7, 30 or 90 days, and **Made in** to one place, once drafts come from more than one. Once a page has been sent to your CMS, the **Last send** filter lists the pages by how their last send went: never sent, sending, sent, failed or published.
 
 ## A table wider than your screen
 

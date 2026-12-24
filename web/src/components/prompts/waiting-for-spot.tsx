@@ -29,8 +29,10 @@ export type WaitingPath =
   | 'brand_page'
   | 'new_brand'
   | 'topic_card'
+  | 'discover_topic'
   | 'generate_topics'
-  | 'playbook';
+  | 'playbook'
+  | 'library';
 
 /** Counts prompts saved waiting (no-op on self-hosted, as every event is). */
 export function trackSavedWaiting(path: WaitingPath, count: number): void {

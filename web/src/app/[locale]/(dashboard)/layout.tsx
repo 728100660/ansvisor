@@ -4,12 +4,17 @@ import { createClient } from '@/lib/supabase/server';
 import { Sidebar } from '@/components/layout/sidebar';
 import { SidebarErrorBoundary } from '@/components/layout/sidebar-error-boundary';
 import { MobileNav } from '@/components/layout/mobile-nav';
+import { MobileTopBar } from '@/components/layout/mobile-top-bar';
 import { AuthProvider } from '@/components/providers/auth-provider';
+import { PlatformConfirmProvider } from '@/components/prompts/platform-confirm';
 import { PlanProvider } from '@/components/providers/plan-provider';
 import { planFromOrgRow, promptPlatformsAllowed } from '@/lib/guards/plan-row';
 import { AiUsageProvider } from '@/components/providers/ai-usage-provider';
 import { GetMoreProvider } from '@/components/ai-usage/get-more';
 import { RoleProvider, type TeamRole } from '@/components/providers/role-provider';
+import { StaffProvider } from '@/components/providers/staff-provider';
+import { contractPlanOf } from '@/lib/agency-plans';
+import { isChatStaff } from '@/lib/chat/staff';
 import { MenuAccessProvider } from '@/components/providers/menu-access-provider';
 import { ChatAgenticProvider } from '@/components/providers/chat-agentic-provider';
 import { chatAgenticEnabled } from '@/lib/chat/flag';
@@ -40,7 +45,7 @@ import { AppModeRecorder } from '@/components/layout/app-mode-recorder';
 import { ConnectAiAppsDialog } from '@/components/connect-ai-apps/connect-ai-apps-dialog';
 import { getBrands } from '@/lib/actions/brand';
 import { menuOfProfile, menuSectionsFor, readRoleHidden } from '@/lib/menu-access';
-import { getPlan, isCloud, toPlanId } from '@/config/plans';
+import { getPlan, hasFeature, isCloud, toPlanId } from '@/config/plans';
 import { evaluateSubscriptionAccess } from '@/lib/billing/subscription-access';
 import {
   isSetupDeferred,
@@ -56,12 +61,43 @@ import { ReadOnlyBanner } from '@/components/billing/read-only-banner';
 import { DemoBanner } from '@/components/billing/demo-banner';
 import { NoCardTrialBanner } from '@/components/billing/no-card-trial-banner';
 import { PlanEndsBanner } from '@/components/billing/plan-ends-banner';
+import { PausedBrandBanner } from '@/components/layout/paused-brand-banner';
+import { PitchBrandBanner } from '@/components/layout/pitch-brand-banner';
+import { TrackingStoppedGate } from '@/components/billing/tracking-stopped';
+import { BrandFreshnessProvider } from '@/components/providers/brand-freshness-provider';
+import { planEndOf } from '@/lib/billing/tracking-stopped';
 import { TrackingJobHandoff } from '@/components/layout/tracking-job-handoff';
 import { FirstRunReady } from '@/components/layout/first-run-ready';
+import { CatalogReadFinished } from '@/components/layout/catalog-read-finished';
 import { KeepCurrentTheme } from '@/components/theme/keep-current-theme';
 import { Ga4Events } from '@/components/analytics/ga4-events';
 import { ga4MeasurementId } from '@/lib/ga4/config';
 import { sendSignupEventOnce, signupAttributionFrom } from '@/lib/signup-event';
+import { mustUseSso } from '@/lib/sso-enforce';
+import { IdleSignOut } from '@/components/auth/idle-sign-out';
+import { isIdleTimeoutMinutes } from '@/lib/idle-sign-out';
+
+/**
+ * The workspace's sign-out after inactivity (00678), in minutes, or null for
+ * off, unread or unknown.
+ */
+async function readIdleTimeout(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  organizationId: string,
+): Promise<number | null> {
+  try {
+    const { data, error } = await supabase
+      .from('organizations')
+      .select('idle_timeout_minutes')
+      .eq('id', organizationId)
+      .maybeSingle();
+    if (error || !data) return null;
+    const minutes = (data as { idle_timeout_minutes: unknown }).idle_timeout_minutes;
+    return isIdleTimeoutMinutes(minutes) ? minutes : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Whether the organization's plan lapsed after a subscription (planLapsed),
@@ -118,6 +154,13 @@ export default async function DashboardLayout({ children }: { children: React.Re
   if (!profile?.organization_id) {
     redirect('/dashboard/onboarding');
   }
+  // "Only company sign-in" (00639): someone on their company's SSO domain
+  // who came in another way is signed out and sent to sign in through the
+  // company. Admins are never held to it, so the company can get back in.
+  if (await mustUseSso(user, profile.organization_id, profile.role)) {
+    await supabase.auth.signOut();
+    redirect('/sign-in?error=sso_required');
+  }
   // Onboarding not finished goes back to it, unless setup is put off, or,
   // on the cloud, the plan lapsed after a subscription (a trial canceled or a
   // payment failed before setup's Finish): then the dashboard opens
@@ -135,11 +178,17 @@ export default async function DashboardLayout({ children }: { children: React.Re
   const chatOn = chatAgenticEnabled(profile.organization_id);
   // Ads (ADS_ENABLED): in development, off in production; the same for every workspace.
   const adsOn = adsEnabled();
+  // Ansvisor staff (STAFF_EMAILS): only the yes or no reaches the browser.
+  const staff = isChatStaff(user);
   // Extensions (src/extensions, EXTENSIONS_ENABLED): none listed, none on. The
   // menus and the page get the ids of those on for this workspace, and their
   // strings only (ExtensionsProvider): nothing of an extension that is off.
   const extensionIds = activeExtensionIds(profile.organization_id);
   const extensionMessages = extensionMessagesFor(extensionIds);
+
+  // Sign-out after inactivity (00678, #3486): the workspace's limit, read on
+  // its own so a database without the column yet leaves the page as it was.
+  const idleTimeoutRead = readIdleTimeout(supabase, profile.organization_id);
 
   const [
     { data: org, error: orgError },
@@ -154,7 +203,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
     supabase
       .from('organizations')
       .select(
-        'name, plan, subscription_status, plan_overrides, add_on_prompts, add_on_brands, add_on_slots, stripe_subscription_id, subscription_ends_at, cancel_at_period_end, trial_without_card, no_card_trial_card_at, no_card_trial_plan, tobeseen_enabled',
+        'name, plan, subscription_status, plan_overrides, add_on_prompts, add_on_brands, add_on_slots, stripe_subscription_id, subscription_ends_at, cancel_at_period_end, trial_without_card, no_card_trial_started_at, no_card_trial_card_at, no_card_trial_plan, no_card_trial_extended_at, contract_plan, tobeseen_enabled',
       )
       .eq('id', profile.organization_id)
       .single(),
@@ -340,6 +389,14 @@ export default async function DashboardLayout({ children }: { children: React.Re
     pageOpen: pageOpenOf(chatPrefs?.page_open),
   };
   const tour = tourRead;
+  // Only where the plan has it (Enterprise, the agency plans, self-host); a
+  // plan that lost it leaves the stored limit unused.
+  const idleTimeoutStored = await idleTimeoutRead;
+  const idleTimeout =
+    idleTimeoutStored !== null && org && hasFeature(planFromOrgRow(org), 'idle_sign_out')
+      ? idleTimeoutStored
+      : null;
+  const signedInAt = user.last_sign_in_at ? Date.parse(user.last_sign_in_at) : NaN;
   const tourTopic = tour?.tour_topic;
 
   return (
@@ -359,6 +416,12 @@ export default async function DashboardLayout({ children }: { children: React.Re
       {ga4MeasurementId() && <Ga4Events />}
       {/* Cloud: a browser with no theme yet keeps light, the one shown (config/theme.ts). */}
       <KeepCurrentTheme />
+      {idleTimeout !== null && (
+        <IdleSignOut
+          minutes={idleTimeout}
+          signedInAt={Number.isFinite(signedInAt) ? signedInAt : null}
+        />
+      )}
       <PlanProvider
         planId={planId}
         allowedModelIds={allowedModelIds}
@@ -373,89 +436,136 @@ export default async function DashboardLayout({ children }: { children: React.Re
             : null
         }
         workspaceName={(org?.name as string | null) ?? null}
+        // An agency contract plan (00618): Billing and the account menu name it.
+        contractPlan={contractPlanOf(org)}
         noCardTrial={noCardTrial}
         trialCardSaved={Boolean(org?.no_card_trial_card_at)}
+        // Extended once with a card (00655), and the plan it is for.
+        trialExtended={Boolean(org?.no_card_trial_extended_at)}
+        trialPlan={
+          org?.no_card_trial_plan === 'growth' || org?.no_card_trial_plan === 'starter'
+            ? org.no_card_trial_plan
+            : null
+        }
+        // Once the plan isn't active: a trial that ended unpaid, or the plan, and when.
+        planEnd={subscriptionActive ? null : planEndOf(org)}
       >
         <RoleProvider role={role}>
-          <ChatAgenticProvider enabled={chatOn}>
-            <AdsProvider enabled={adsOn} earlyAccess={isCloud()}>
-              <DemoBrandProvider
-                demoBrand={
-                  demoBrand ? { id: demoBrand.id, hidden: Boolean(demoBrand.demoHiddenAt) } : null
-                }
-                everSubscribed={Boolean(org?.stripe_subscription_id)}
-              >
-                <UpgradeDialogProvider
-                  adminName={adminName}
-                  organizationId={profile.organization_id}
-                >
-                  {/* Inside the provider: it records nothing while the workspace is read-only. */}
-                  <GettingStartedPageOpened />
-                  {/* A menu dot's page opened: its dot clears. */}
-                  <NavSeen />
-                  {/* Chat or Workspace, kept for Open Ansvisor in › Last used. */}
-                  {openInRead && <AppModeRecorder lastMode={openInRead.lastMode} />}
-                  {/* Connect AI apps' window, opened from the menu item under Chat. */}
-                  <ConnectAiAppsDialog />
-                  <MenuAccessProvider hidden={menu.hidden} canManageMenus={menu.canManageMenus}>
-                    <AiUsageProvider>
-                      {/* The Get more window, for every limit on the page (CHAT-18 §B item 6). */}
-                      <GetMoreProvider>
-                        <ChatPanelProvider
-                          setup={chatPanel}
-                          tour={{
-                            chatId: tour?.tour_chat_id ?? null,
-                            topic: isTourTopic(tourTopic) ? tourTopic : null,
-                            finished: Boolean(tour?.tour_finished_at),
-                          }}
-                        >
-                          <div className="flex h-screen overflow-hidden">
-                            {/* Desktop sidebar */}
-                            <div className="relative hidden md:flex md:flex-shrink-0">
-                              <SidebarErrorBoundary>
-                                <ExtensionsProvider ids={extensionIds} messages={extensionMessages}>
-                                  <Sidebar />
-                                </ExtensionsProvider>
-                              </SidebarErrorBoundary>
-                            </div>
+          {/* Which platforms, before any new prompt is tracked (owner, 2026-12-23). */}
+          <PlatformConfirmProvider>
+            {/* Whether the brand on screen has current figures (lib/brand-freshness). */}
+            <BrandFreshnessProvider>
+              <ChatAgenticProvider enabled={chatOn}>
+                {/* Ads' early access is off the menu for now (owner, 2026-12-16): its
+                  page still opens at /dashboard/ads on the cloud. Pass isCloud()
+                  again to list it, marked Early access. */}
+                <AdsProvider enabled={adsOn} earlyAccess={false}>
+                  <DemoBrandProvider
+                    demoBrand={
+                      demoBrand
+                        ? { id: demoBrand.id, hidden: Boolean(demoBrand.demoHiddenAt) }
+                        : null
+                    }
+                    everSubscribed={Boolean(org?.stripe_subscription_id)}
+                  >
+                    <UpgradeDialogProvider
+                      adminName={adminName}
+                      organizationId={profile.organization_id}
+                    >
+                      {/* Inside the provider: it records nothing while the workspace is read-only. */}
+                      <GettingStartedPageOpened />
+                      {/* A menu dot's page opened: its dot clears. */}
+                      <NavSeen />
+                      {/* Chat or Workspace, kept for Open Ansvisor in › Last used. */}
+                      {openInRead && <AppModeRecorder lastMode={openInRead.lastMode} />}
+                      {/* Connect AI apps' window, opened from the menu item under Chat. */}
+                      <ConnectAiAppsDialog />
+                      <MenuAccessProvider hidden={menu.hidden} canManageMenus={menu.canManageMenus}>
+                        <AiUsageProvider>
+                          {/* The Get more window, for every limit on the page (CHAT-18 §B item 6). */}
+                          <GetMoreProvider>
+                            <ChatPanelProvider
+                              setup={chatPanel}
+                              tour={{
+                                chatId: tour?.tour_chat_id ?? null,
+                                topic: isTourTopic(tourTopic) ? tourTopic : null,
+                                finished: Boolean(tour?.tour_finished_at),
+                              }}
+                            >
+                              <div
+                                data-slot="dashboard-shell"
+                                className="flex h-screen overflow-hidden"
+                              >
+                                {/* Desktop sidebar */}
+                                <div className="relative hidden md:flex md:flex-shrink-0">
+                                  <SidebarErrorBoundary>
+                                    <ExtensionsProvider
+                                      ids={extensionIds}
+                                      messages={extensionMessages}
+                                    >
+                                      {/* Ansvisor staff: the account menu links the staff pages. */}
+                                      <StaffProvider staff={staff}>
+                                        <Sidebar />
+                                      </StaffProvider>
+                                    </ExtensionsProvider>
+                                  </SidebarErrorBoundary>
+                                </div>
 
-                            {/* Main area, beside Chat's side panel when it is open */}
-                            <ChatPanelPage className="flex flex-1 flex-col overflow-hidden">
-                              <div className="flex h-16 items-center border-b bg-card px-4 gap-3 md:hidden">
-                                <ExtensionsProvider ids={extensionIds} messages={extensionMessages}>
-                                  <MobileNav />
-                                </ExtensionsProvider>
-                              </div>
-                              <ReadOnlyBanner />
-                              <PlanEndsBanner />
-                              <NoCardTrialBanner />
-                              <DemoBanner />
-                              {/* The only scroll of a page. Relative: what a page places
+                                {/* Main area, beside Chat's side panel when it is open */}
+                                <ChatPanelPage className="flex flex-1 flex-col overflow-hidden">
+                                  {/* The phone's menu bar: it hides as the page scrolls down. */}
+                                  <MobileTopBar>
+                                    <ExtensionsProvider
+                                      ids={extensionIds}
+                                      messages={extensionMessages}
+                                    >
+                                      <StaffProvider staff={staff}>
+                                        <MobileNav />
+                                      </StaffProvider>
+                                    </ExtensionsProvider>
+                                  </MobileTopBar>
+                                  <ReadOnlyBanner />
+                                  <PlanEndsBanner />
+                                  <NoCardTrialBanner />
+                                  <DemoBanner />
+                                  <PausedBrandBanner />
+                                  <PitchBrandBanner />
+                                  {/* The only scroll of a page. Relative: what a page places
                                   absolutely with nothing positioned around it (a
                                   screen-reader label, sr-only) is placed and clipped here.
                                   Placed on the page instead, it made the window taller than
                                   the shell, and the window scrolled past it (2026-11-14). */}
-                              <main
-                                data-slot="dashboard-main"
-                                className="relative flex-1 overflow-y-auto bg-background p-6"
-                              >
-                                <ExtensionsProvider ids={extensionIds} messages={extensionMessages}>
-                                  <BrandGuard>{children}</BrandGuard>
-                                </ExtensionsProvider>
-                              </main>
-                              <TrackingJobHandoff />
-                              <FirstRunReady />
-                            </ChatPanelPage>
-                          </div>
-                          {chatPanel.enabled && <ChatSidePanelSlot />}
-                        </ChatPanelProvider>
-                      </GetMoreProvider>
-                    </AiUsageProvider>
-                  </MenuAccessProvider>
-                </UpgradeDialogProvider>
-              </DemoBrandProvider>
-            </AdsProvider>
-          </ChatAgenticProvider>
+                                  <main
+                                    data-slot="dashboard-main"
+                                    className="page-scroll relative flex-1 overflow-y-auto bg-background p-6"
+                                  >
+                                    <ExtensionsProvider
+                                      ids={extensionIds}
+                                      messages={extensionMessages}
+                                    >
+                                      <BrandGuard>
+                                        {/* The plan or trial ended: a data page is one card. */}
+                                        <TrackingStoppedGate>{children}</TrackingStoppedGate>
+                                      </BrandGuard>
+                                    </ExtensionsProvider>
+                                  </main>
+                                  <TrackingJobHandoff />
+                                  <FirstRunReady />
+                                  {/* A catalog read this browser started, said when it's done. */}
+                                  <CatalogReadFinished />
+                                </ChatPanelPage>
+                              </div>
+                              {chatPanel.enabled && <ChatSidePanelSlot />}
+                            </ChatPanelProvider>
+                          </GetMoreProvider>
+                        </AiUsageProvider>
+                      </MenuAccessProvider>
+                    </UpgradeDialogProvider>
+                  </DemoBrandProvider>
+                </AdsProvider>
+              </ChatAgenticProvider>
+            </BrandFreshnessProvider>
+          </PlatformConfirmProvider>
         </RoleProvider>
       </PlanProvider>
     </>

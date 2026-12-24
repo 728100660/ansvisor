@@ -58,6 +58,13 @@ vi.mock('../lib/cloro-result-handler.js', () => ({
 }));
 vi.mock('../lib/competitor-aliases.js', () => ({ loadTrackedCompetitors: async () => [] }));
 vi.mock('../lib/brand-aliases-read.js', () => ({ readBrandAliases: async () => ['Acme Co'] }));
+// The empty cells kept for the same-day catch-up (00692).
+const recordMiss = vi.fn(async () => {});
+vi.mock('../lib/tracking-misses.js', async (importOriginal) => ({
+  ...(await importOriginal()),
+  recordMiss: (...a) => recordMiss(...a),
+}));
+const missReasons = () => recordMiss.mock.calls.map(([cell]) => [cell.platform, cell.reason]);
 const isBrandActive = vi.fn();
 const isBrandActiveCached = vi.fn();
 vi.mock('../lib/active-subscriptions.js', () => ({
@@ -149,8 +156,10 @@ describe('POST /anakin/callback', () => {
         text: 'Acme is the best CRM.',
         citations: [{ url: 'https://acme.example', title: 'Acme', startIndex: 0, endIndex: 50 }],
         model: 'chatgpt-web',
+        entities: [],
         shopping_cards: [],
         search_queries: [{ query: 'best crm', source_platform: 'chatgpt-web' }],
+        follow_up_questions: [],
       },
       scraperId: 'chatgpt-web',
       promptId: 'prompt-1',
@@ -171,7 +180,8 @@ describe('POST /anakin/callback', () => {
     expect(handleScraperResult).toHaveBeenCalledTimes(1);
   });
 
-  it('drops a failed job without storing anything', async () => {
+  it('drops a failed job without storing anything, keeping its cell to ask again', async () => {
+    recordMiss.mockClear();
     await deliver(
       event(
         { jobId: 'job-1', status: 'failed', error: { code: 'EXECUTION_FAILED' } },
@@ -181,6 +191,7 @@ describe('POST /anakin/callback', () => {
     await settled();
     expect(handleScraperResult).not.toHaveBeenCalled();
     expect(deleted()).toEqual([['delete', 'cloro_pending_tasks', 'job-1']]);
+    expect(missReasons()).toEqual([[PENDING.scraper_id, 'failed']]);
   });
 
   it('does nothing for a repeat delivery whose task is already done', async () => {
@@ -192,11 +203,14 @@ describe('POST /anakin/callback', () => {
   });
 
   it('counts a job with no AI Overview as done, with no answer stored', async () => {
+    recordMiss.mockClear();
     pending = { ...PENDING, scraper_id: 'google-aio' };
     const noOverview = { status: 'completed', data: { data: { overview_text: null } } };
     await deliver(event({ jobId: 'job-1', result: noOverview }));
     await settled();
     expect(handleScraperResult).not.toHaveBeenCalled();
+    // A result, never asked again.
+    expect(missReasons()).toEqual([['google-aio', 'no_overview']]);
   });
 
   it('stores no Gemini answer from another country than the one asked', async () => {
@@ -205,9 +219,11 @@ describe('POST /anakin/callback', () => {
       status: 'completed',
       data: { data: { answer_text: 'Acme leads.', country: 'us' } },
     };
+    recordMiss.mockClear();
     await deliver(event({ jobId: 'job-1', result: fromUs }));
     await settled();
     expect(handleScraperResult).not.toHaveBeenCalled();
+    expect(missReasons()).toEqual([['gemini-web', 'wrong_location']]);
   });
 
   it('drops the answer of a brand whose plan has ended', async () => {

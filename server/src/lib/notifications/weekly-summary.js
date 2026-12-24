@@ -7,9 +7,11 @@ import { emailsOf, teamChoices } from '../pulse/audience.js';
 import { computePulseMetrics } from '../pulse/metrics.js';
 import { numbersIn } from '../pulse/email.js';
 import { readLostWeek } from '../pulse/lost.js';
+import { weekRivals } from '../pulse/rivals.js';
+import { recoverActionId } from '../pulse/rivals-read.js';
 import { digestContent, readDigestData } from '../traffic-digest/engine.js';
 import { digestWeek } from '../traffic-digest/summary.js';
-import { brandAudience, ofActiveWorkspaces } from './choices.js';
+import { brandAudience, ofPayingWorkspaces } from './choices.js';
 import { claimSend, dayKey, markSent, weekKey } from './sends.js';
 import { appOrigin, tagLinks } from './email-shell.js';
 import { brandBlock, noteLine, summaryHtml } from './summary-html.js';
@@ -26,6 +28,11 @@ import {
   weekParts,
 } from './actions-digest.js';
 import { KIND as DRAFTS_KIND, waitingByBrand } from './drafts-review.js';
+import { readProvenWeek } from './proven-week.js';
+import { SETUP_PATH, markSetupSent, setupLineFor } from './conversion-setup.js';
+import { LEDGER_PATH, readRevenueWeek, revenueLine } from './ai-revenue-week.js';
+import { changeLines } from './change-alerts-email.js';
+import { readChanges } from './change-alerts-summary.js';
 
 /**
  * The Monday summary (Mondays, UTC): one e-mail per person, with all their
@@ -33,11 +40,24 @@ import { KIND as DRAFTS_KIND, waitingByBrand } from './drafts-review.js';
  * a block with what they set to Weekly for it, about last week (Monday to
  * Sunday):
  *
- *   * the brand's week in the Action Center (weekly_actions): done and open;
+ *   * the brand's week in the Action Center (weekly_actions): done and open,
+ *     with the change the impact ledger first proved that week (proven-week.js);
  *   * their due or late actions (due_actions);
  *   * the drafts in review (drafts_review);
  *   * AI visits (traffic_digest) and the visibility score (daily_pulse), the
- *     Pulse's and the AI Traffic digest's Weekly choices, as before.
+ *     Pulse's and the AI Traffic digest's Weekly choices, as before;
+ *   * beside AI visits, for those who get them, what AI visitors brought that
+ *     week from the Revenue ledger: orders and their revenue against the
+ *     week before, forms and HubSpot deals, each on its own
+ *     (ai-revenue-week.js), after the week's proven change when there is one;
+ *   * beside the visibility score, the week's sharp changes of the brand and
+ *     its competitors (change alerts, 00691; change-alerts-summary.js), the
+ *     biggest three each on a line. They join a block and make none on
+ *     their own;
+ *   * for its admins and managers, while AI visits come in and nothing
+ *     measures customers from them, a line to set that up, at most twice per
+ *     brand (conversion-setup.js). It joins a block that has news, and makes
+ *     none on its own, and never goes beside the revenue line.
  *
  * A part shows only when the person chose Weekly for it and it has something
  * to say; a brand with nothing to say is left out, and with no brand left, no
@@ -63,7 +83,12 @@ const emailReady = () => !!process.env.RESEND_API_KEY && !!process.env.RESEND_FR
 
 const homeUrl = () => `${appOrigin()}/dashboard`;
 const lostUrl = () => `${appOrigin()}/dashboard/insights/lost`;
+const competitorUrl = (id) =>
+  `${appOrigin()}/dashboard/competitors?competitor=${encodeURIComponent(id)}`;
 const draftsUrl = () => `${appOrigin()}/dashboard/content/library?tab=in_review`;
+const impactUrl = () => `${appOrigin()}/dashboard/reports/impact`;
+const setupUrl = () => `${appOrigin()}${SETUP_PATH}`;
+const ledgerUrl = () => `${appOrigin()}${LEDGER_PATH}`;
 
 /** "2026-W48": the ISO week of `at` (UTC), a summary's key. */
 export function isoWeek(at = new Date()) {
@@ -85,7 +110,18 @@ const toneOf = (change) => {
 
 /** Whether a brand's sections for a person have anything to say. */
 export const hasNews = (s) =>
-  !!(s.visibility || s.traffic || s.due?.length || s.drafts?.length || s.week);
+  !!(
+    s.visibility ||
+    s.traffic ||
+    s.revenue ||
+    s.due?.length ||
+    s.drafts?.length ||
+    s.week ||
+    s.proven
+  );
+
+/** The conversion set-up line shows: never beside the revenue line, which says a source is measuring. */
+const showsSetup = (s) => !!s.setup && !s.revenue;
 
 /** What waits for the person in a brand: their due actions and the drafts. */
 const waitingOf = (s) => (s.due?.length ?? 0) + (s.drafts?.length ?? 0);
@@ -157,6 +193,9 @@ function blockOf(entry, t, locale) {
     : null;
 
   const lines = [];
+  // Who passed the brand and whom it passed, week over week (pulse/rivals.js).
+  const rivals = rivalsLine(entry.visibility?.rivals, t, format);
+  if (rivals) lines.push(rivals);
   // The week's lost spots, with the visibility it belongs to (pulse/lost.js).
   const lost = entry.visibility?.lost;
   if (lost?.losses) {
@@ -168,6 +207,54 @@ function blockOf(entry, t, locale) {
         .filter(Boolean)
         .join(' '),
       link: { label: t('notifications.summary.lostOpen'), url: lostUrl() },
+    });
+  }
+  // The week's sharp changes (change alerts, 00691), beside the visibility they belong to.
+  if (entry.visibility && entry.changes) {
+    const changes = changeLines(entry.changes, locale);
+    if (changes.length) lines.push(t('notifications.changeAlerts.summaryWeek'), ...changes);
+  }
+  // The change the impact ledger first proved last week (Proof Engine PR 5).
+  if (entry.proven) {
+    const { signedIn } = numbersIn(locale);
+    const p = entry.proven;
+    lines.push({
+      text: [
+        t(
+          `notifications.summary.${p.metric === 'citations' ? 'provenCitations' : 'provenVisibility'}`,
+          {
+            title: p.title,
+            effect: format(Math.round(p.effect * 10) / 10),
+          },
+        ),
+        p.low !== null && p.high !== null
+          ? t('notifications.summary.provenInterval', {
+              low: signedIn(p.low),
+              high: signedIn(p.high),
+            })
+          : null,
+        p.count > 1 ? t('notifications.summary.provenMore', { count: p.count - 1 }) : null,
+      ]
+        .filter(Boolean)
+        .join(' '),
+      link: {
+        label: t('notifications.summary.provenOpen'),
+        url: p.actionId ? actionUrl(p.actionId) : impactUrl(),
+      },
+    });
+  }
+  // What AI visitors brought, from the Revenue ledger (AI Revenue Ledger PR 5), after the proof.
+  if (entry.revenue) {
+    lines.push({
+      text: revenueLine(entry.revenue, t, locale),
+      link: { label: t('notifications.summary.revenueOpen'), url: ledgerUrl() },
+    });
+  }
+  // Conversion setup, part 5: what the week's AI visits led to isn't measured yet.
+  if (showsSetup(entry)) {
+    lines.push({
+      text: t('notifications.summary.setup', { count: entry.setup.visits }),
+      link: { label: t('notifications.summary.setupOpen'), url: setupUrl() },
     });
   }
   if (entry.week) {
@@ -185,6 +272,62 @@ function blockOf(entry, t, locale) {
     );
   }
   return brandBlock({ brand: entry.brand, tiles, next, lines });
+}
+
+/** "Acme and Cedar", "Acme, Cedar and 2 more": the rivals of one side, by name. */
+function namesOf(rivals, t) {
+  if (rivals.length === 1) return rivals[0].name;
+  if (rivals.length === 2) {
+    return t('notifications.summary.rivalsTwo', { first: rivals[0].name, second: rivals[1].name });
+  }
+  return t('notifications.summary.rivalsMore', {
+    first: rivals[0].name,
+    second: rivals[1].name,
+    more: rivals.length - 2,
+  });
+}
+
+/**
+ * The Rivals line: who passed the brand last week, then whom it passed, with
+ * the widest gap's figures; Recover opens the action to win it back (else the
+ * competitor), See the competitor it passed. Null when neither happened.
+ */
+export function rivalsLine(rivals, t, format) {
+  if (!rivals || (!rivals.passedYou.length && !rivals.youPassed.length)) return null;
+  const parts = [t('notifications.summary.rivals')];
+  const [lost] = rivals.passedYou;
+  if (lost) {
+    const figures = { name: lost.name, theirs: format(lost.theirs), yours: format(lost.yours) };
+    parts.push(
+      rivals.passedYou.length === 1
+        ? t('notifications.summary.rivalsPassedOne', figures)
+        : t('notifications.summary.rivalsPassedMany', {
+            ...figures,
+            names: namesOf(rivals.passedYou, t),
+          }),
+    );
+  }
+  const [won] = rivals.youPassed;
+  if (won) {
+    const figures = { name: won.name, theirs: format(won.theirs), yours: format(won.yours) };
+    parts.push(
+      rivals.youPassed.length === 1
+        ? t('notifications.summary.rivalsYouPassedOne', figures)
+        : t('notifications.summary.rivalsYouPassedMany', {
+            ...figures,
+            names: namesOf(rivals.youPassed, t),
+          }),
+    );
+  }
+  return {
+    text: parts.join(' '),
+    link: lost
+      ? {
+          label: t('notifications.summary.rivalsRecover'),
+          url: rivals.recoverActionId ? actionUrl(rivals.recoverActionId) : competitorUrl(lost.id),
+        }
+      : { label: t('notifications.summary.rivalsSee'), url: competitorUrl(won.id) },
+  };
 }
 
 /** The title: the week's best news, else what waits, else the week. */
@@ -213,11 +356,13 @@ function titleOf(entries, waiting, t, locale) {
 }
 
 /**
- * @param {{ range: { firstDay: string, lastDay: string }, brands: Array<{ brand: string, visibility?: object|null, traffic?: { visits: number, prevVisits: number, change: number|null }|null, due?: object[]|null, drafts?: object[]|null, week?: { completed: number, open: number, next: object[] }|null, watchesWaiting?: boolean }> }} what
+ * @param {{ range: { firstDay: string, lastDay: string }, brands: Array<{ brand: string, brandId?: string, visibility?: object|null, traffic?: { visits: number, prevVisits: number, change: number|null }|null, revenue?: object|null, due?: object[]|null, drafts?: object[]|null, week?: { completed: number, open: number, next: object[] }|null, proven?: object|null, watchesWaiting?: boolean, setup?: { visits: number }|null }> }} what
  *   each brand with the sections this person gets; a missing one is left out,
  *   and so is a brand with none
  * @param {string} locale
- * @returns {{ subject: string, html: string } | null} null with nothing to say
+ * @returns {{ subject: string, html: string, setupBrands: string[] } | null}
+ *   null with nothing to say; setupBrands are the brands shown with the
+ *   conversion set-up line
  */
 export function renderWeeklySummary({ range, brands }, locale) {
   const t = translator(locale);
@@ -280,6 +425,7 @@ export function renderWeeklySummary({ range, brands }, locale) {
       why: t('notifications.summary.why'),
       change: t('notifications.change'),
     }),
+    setupBrands: shown.filter((e) => showsSetup(e) && e.brandId).map((e) => e.brandId),
   };
 }
 
@@ -328,7 +474,20 @@ function brandsOf({ brands, due, drafts, week }) {
 async function readVisibility(brandId, weekEnd, lastDay) {
   const metrics = await computePulseMetrics(brandId, { windowDays: 7, now: weekEnd });
   if (!metrics.kpis.totalResults) return null;
-  return { ...metrics, lost: await readLostWeek(brandId, { to: lastDay }) };
+  const rivals = weekRivals(metrics);
+  // The action to win back from the widest pass; without it, Recover opens the competitor.
+  const recover = rivals.passedYou.length
+    ? await orNull(
+        () => recoverActionId(brandId, rivals.passedYou[0].id),
+        'recover action',
+        brandId,
+      )
+    : null;
+  return {
+    ...metrics,
+    lost: await readLostWeek(brandId, { to: lastDay }),
+    rivals: { ...rivals, recoverActionId: recover },
+  };
 }
 
 /** The brand's AI visits for the week; null for a week with none in it or the one before. */
@@ -389,7 +548,7 @@ export async function sendWeeklySummaries(now = new Date()) {
 
   // Person id → their brands' sections.
   const people = new Map();
-  for (const group of await ofActiveWorkspaces(groups)) {
+  for (const group of await ofPayingWorkspaces(groups)) {
     try {
       const { data: settings } = await supabaseAdmin
         .from('pulse_settings')
@@ -410,25 +569,91 @@ export async function sendWeeklySummaries(now = new Date()) {
             group.brandId,
           )
         : null;
-      const traffic = wants((c) => c.traffic)
+      const trafficRead = wants((c) => c.traffic);
+      const traffic = trafficRead
         ? await orNull(() => readTraffic(group.brandId, range), 'AI traffic', group.brandId)
         : null;
       const week = group.week.length ? weekOf(group.week, since) : null;
+      // The week's sharp changes, read once for the brand, beside its visibility.
+      const changes = visibility
+        ? await orNull(
+            () =>
+              readChanges({
+                brandId: group.brandId,
+                organizationId: group.organizationId,
+                from: range.firstDay,
+                to: range.lastDay,
+              }),
+            'sharp changes',
+            group.brandId,
+          )
+        : null;
+      // What AI visitors brought last week (the Revenue ledger), read once for the brand:
+      // for those who get AI Traffic, and to keep the set-up line from going beside it.
+      let revenueRead = null;
+      const revenueOfBrand = () =>
+        (revenueRead ??= orNull(
+          () =>
+            readRevenueWeek({
+              brandId: group.brandId,
+              organizationId: group.organizationId,
+              range,
+            }),
+          'AI revenue',
+          group.brandId,
+        ));
+      const revenue = trafficRead ? await revenueOfBrand() : null;
+      // Read once for the brand, and only when someone gets its week in the Action Center.
+      const proven = [...weekChoices.values()].includes('weekly')
+        ? await orNull(
+            () => readProvenWeek(group.brandId, since, new Date(now).toISOString()),
+            'proven changes',
+            group.brandId,
+          )
+        : null;
       // Brand access is the same for every kind: anyone in one map may see the brand.
+      const brandSections = new Map();
       for (const id of weekChoices.keys()) {
         const sections = {
           brand: group.brand,
+          brandId: group.brandId,
           visibility: team.get(id)?.pulse === 'weekly' ? visibility : null,
+          changes: team.get(id)?.pulse === 'weekly' ? changes : null,
           traffic: team.get(id)?.traffic === 'weekly' ? traffic : null,
+          revenue: team.get(id)?.traffic === 'weekly' ? revenue : null,
           due:
             dueChoices.get(id) === 'weekly'
               ? group.due.filter((action) => action.assignee_id === id)
               : null,
           drafts: draftChoices.get(id) === 'weekly' ? group.drafts : null,
           week: weekChoices.get(id) === 'weekly' ? week : null,
+          proven: weekChoices.get(id) === 'weekly' ? proven : null,
           watchesWaiting: dueChoices.get(id) === 'weekly' && draftChoices.get(id) === 'weekly',
+          setup: null,
         };
-        if (hasNews(sections)) people.set(id, [...(people.get(id) ?? []), sections]);
+        if (hasNews(sections)) brandSections.set(id, sections);
+      }
+      // The conversion set-up line, read only for a brand with a block to join.
+      let setup = brandSections.size
+        ? await orNull(
+            () =>
+              setupLineFor({
+                organizationId: group.organizationId,
+                brandId: group.brandId,
+                readers: [...brandSections.keys()],
+                monday: weekKey(now),
+                visitsOf: async () =>
+                  (trafficRead ? traffic : await readTraffic(group.brandId, range))?.visits ?? 0,
+              }),
+            'conversion setup',
+            group.brandId,
+          )
+        : null;
+      // Never beside the revenue line: a brand whose ledger has last week's figures measures customers.
+      if (setup && (await revenueOfBrand())) setup = null;
+      for (const [id, sections] of brandSections) {
+        if (setup?.managers.has(id)) sections.setup = { visits: setup.visits };
+        people.set(id, [...(people.get(id) ?? []), sections]);
       }
     } catch (err) {
       logger.error(
@@ -459,6 +684,14 @@ export async function sendWeeklySummaries(now = new Date()) {
       ) {
         await markSent({ kind: KIND, userId: id, subject });
         sent += 1;
+        for (const brandId of mail.setupBrands) {
+          await markSetupSent({ userId: id, brandId, monday: weekKey(now) }).catch((err) =>
+            logger.warn(
+              { err, brandId },
+              '[notifications] could not keep a conversion set-up line',
+            ),
+          );
+        }
       }
     } catch (err) {
       logger.error({ err, userId: id }, '[notifications] weekly summary failed for a person');

@@ -1,7 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowRight } from 'lucide-react';
+import { Fragment, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { ArrowRight, Check, Info, Star } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 import { useBrandStore } from '@/stores/use-brand-store';
@@ -21,16 +21,30 @@ import {
   type PlaybookView,
 } from '@/lib/actions/playbooks';
 import { listBrandMembers, type TeamMember } from '@/lib/actions/team';
-import { playbookFor } from '@/lib/playbooks/definitions';
+import { phaseMessages, playbookFor } from '@/lib/playbooks/definitions';
 import type { PlaybookPhaseStatus } from '@/lib/playbooks/state';
+import type { SiteType } from '@/lib/content/page-types';
+import { playbookPhaseTone } from '@/lib/playbooks/phase-tone';
+import { KPI_TREND_TINTS } from '@/app/[locale]/(dashboard)/dashboard/(brand-visibility)/insights/_kpi-cards';
 import { Button } from '@/components/ui/button';
 import { GoalCard, GoalEyebrow, goalMainButton } from '@/components/ui/goal-card';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { ActionCenterHeader } from '../action-center-header';
 import { ActionCenterTabs } from '../action-center-tabs';
 import { PlaybookChooser, RecommendationReason } from './playbook-chooser';
 import { PlaybookStepRow } from './playbook-step';
+import { PlaybookTarget } from './playbook-target';
+import { PlaybookBoardView } from './playbook-board';
+import { BoardViewToggle } from '@/components/board/view-toggle';
+import { readUrlChoice, writeUrlParams } from '@/lib/url-state';
+import {
+  DEFAULT_PLAYBOOK_VIEW,
+  PLAYBOOK_VIEWS,
+  type PlaybookView as PlaybookViewChoice,
+} from '@/lib/playbooks/board';
+import type { PlaybookStep } from '@/lib/playbooks/state';
 import { PlaybookActionsContext, type PlaybookActionsValue } from './playbook-step-actions';
 
 type Load =
@@ -59,6 +73,11 @@ function goTo(id: string) {
  * brand's data (lib/playbooks/state.ts) so none is ticked by hand. Every
  * step's buttons open the page that does the work; admins and managers
  * start, change the goal, and skip a step or bring it back.
+ *
+ * Once started, a List / Board choice sits at the right of the tabs (Plan
+ * v3, item 8; `?view=board`, as the Actions tab keeps it). List, the
+ * default, is the page above; Board shows the goal and the steps in To do,
+ * In progress and Done (playbook-board.tsx).
  */
 export function PlaybookPage() {
   const t = useTranslations('playbooks');
@@ -79,6 +98,17 @@ export function PlaybookPage() {
   const [browsingFor, setBrowsingFor] = useState<string | null>(null);
   const browsing = browsingFor !== null && browsingFor === brandId;
   const reload = useCallback(() => setVersion((v) => v + 1), []);
+  const tBoard = useTranslations('actionCenter.actionsPage.board');
+  // List, the default, or Board: ?view=board, as the Actions tab keeps it.
+  const [view, setView] = useState<PlaybookViewChoice>(DEFAULT_PLAYBOOK_VIEW);
+  const [viewRead, setViewRead] = useState(false);
+  useEffect(() => {
+    setView(readUrlChoice<PlaybookViewChoice>('view', PLAYBOOK_VIEWS, DEFAULT_PLAYBOOK_VIEW));
+    setViewRead(true);
+  }, []);
+  useEffect(() => {
+    if (viewRead) writeUrlParams({ view }, { view: DEFAULT_PLAYBOOK_VIEW });
+  }, [viewRead, view]);
 
   useEffect(() => {
     if (!brandId) return;
@@ -190,10 +220,32 @@ export function PlaybookPage() {
     );
   };
 
+  // A step's button was followed: only the day-14 report needs to know it was opened from its step.
+  const openStep = (step: PlaybookStep) => {
+    if (!brandId || !playbook?.started || !canManage) return;
+    if (step.done.kind !== 'day') return;
+    void markPlaybookStepOpened(brandId, step.key).catch(() => {});
+  };
+  // The Board is for a started playbook; the chooser and goals stay on the List.
+  const hasViews = playbook?.started === true && !browsing;
+  const board = hasViews && view === 'board';
+
   return (
     <div className="space-y-6">
       <ActionCenterHeader page={tTabs('playbook')} subtitle={t('page.subtitle')} />
-      <ActionCenterTabs />
+      <ActionCenterTabs
+        actions={
+          hasViews ? (
+            <BoardViewToggle
+              view={view}
+              onChange={setView}
+              label={tBoard('viewLabel')}
+              labels={{ list: tBoard('view.list'), board: tBoard('view.board') }}
+              actionPrefix="playbook.view"
+            />
+          ) : undefined
+        }
+      />
       {!brandId ? (
         <p className="text-sm text-muted-foreground">{t('page.noBrand')}</p>
       ) : load.status === 'failed' ? (
@@ -210,7 +262,9 @@ export function PlaybookPage() {
       ) : (
         <PlaybookActionsContext.Provider value={actions}>
           <div className="space-y-4" data-playbook={playbook.option.key}>
-            {playbook.started && browsing ? (
+            {board ? (
+              <PlaybookBoardView playbook={playbook} agentsOn={agentsOn} onOpen={openStep} />
+            ) : playbook.started && browsing ? (
               <PlaybookChooser
                 type={playbook.type}
                 brandName={brandName ?? null}
@@ -240,14 +294,16 @@ export function PlaybookPage() {
                 onStart={start}
               />
             )}
-            {!browsing && playbook.started && playbook.results && (
+            {!board && !browsing && playbook.started && playbook.results && (
               <ResultsCard results={playbook.results} day={playbook.day} />
             )}
-            {!browsing && <PhaseStrip phases={playbook.phases} />}
-            {!browsing &&
+            {!board && !browsing && <PhaseStrip type={playbook.type} phases={playbook.phases} />}
+            {!board &&
+              !browsing &&
               playbook.phases.map((phase, index) => (
                 <PhaseSection
                   key={phase.phase}
+                  type={playbook.type}
                   phase={phase}
                   n={index + 1}
                   canManage={canManage}
@@ -260,12 +316,7 @@ export function PlaybookPage() {
                       t('page.skipFailed'),
                     )
                   }
-                  onOpen={(step) => {
-                    // Only the day-14 report needs to know it was opened from its step.
-                    if (!playbook.started || !canManage) return;
-                    if (step.done.kind !== 'day') return;
-                    void markPlaybookStepOpened(brandId, step.key).catch(() => {});
-                  }}
+                  onOpen={openStep}
                 />
               ))}
           </div>
@@ -275,7 +326,14 @@ export function PlaybookPage() {
   );
 }
 
-/** The chosen goal, on the shared dark goal card (as on Competitors and Visibility). */
+/**
+ * The playbook's goal, on the shared dark goal card (as on Competitors and
+ * Visibility), kept short (owner, 11 Dec 2026): the site type's one goal
+ * (its outcome, owner 22 Dec 2026), one line on it, what measures it and the
+ * day, the chosen route's target (PlaybookTarget: the next brand above's
+ * share, or the team's own), then the routes as one segmented control whose
+ * details open on hover, so the next step stands out.
+ */
 function PlaybookGoalCard({
   playbook,
   brandName,
@@ -289,94 +347,159 @@ function PlaybookGoalCard({
   canChange: boolean;
   busy: boolean;
   onChange: (option: string) => void;
-  /** The three goals side by side again, to look or switch. */
+  /** The three routes side by side again, to look or switch. */
   onSeeAll: () => void;
 }) {
   const t = useTranslations('playbooks');
+  const actions = useContext(PlaybookActionsContext);
   const { option, next, complete, total } = playbook;
   const type = t(`types.${playbook.type}`);
+  const outcome = playbookFor(playbook.type).outcome;
   return (
     <GoalCard
       aria-labelledby="playbook-goal-title"
-      className="grid gap-5 p-5 sm:p-5 md:grid-cols-[minmax(0,1fr)_280px]"
+      className="grid gap-4 md:grid-cols-[minmax(0,1fr)_260px]"
     >
-      <div className="min-w-0 space-y-2">
+      <div className="min-w-0 space-y-1.5">
         <GoalEyebrow>
           {brandName
             ? t('page.eyebrowBrand', { type, brand: brandName })
             : t('page.eyebrow', { type })}
         </GoalEyebrow>
-        <h2 id="playbook-goal-title" className="text-xl font-bold tracking-tight">
-          {t(`options.${option.key}.name`)}
+        <h2 id="playbook-goal-title" className="text-lg font-bold tracking-tight">
+          {t(`outcomes.${outcome}.name`)}
         </h2>
-        <p className="max-w-2xl text-sm leading-relaxed text-foreground/75">
-          {t(`options.${option.key}.about`)}
+        <p className="max-w-2xl text-sm text-foreground/75">{t(`outcomes.${outcome}.about`)}</p>
+        <p className="text-xs text-muted-foreground">
+          <span className="font-medium text-foreground/90">{t(`outcomes.${outcome}.measure`)}</span>
+          {playbook.day !== null && (
+            <>
+              {' · '}
+              <span data-playbook-day>{t('page.day', { day: Math.min(playbook.day, 14) })}</span>
+            </>
+          )}
         </p>
-        <p className="text-sm font-medium">{t(`goals.${option.goal}`)}</p>
-        {playbook.day !== null && (
-          <p className="text-xs text-muted-foreground" data-playbook-day>
-            {t('page.day', { day: Math.min(playbook.day, 14) })}
-          </p>
+        {playbook.target && actions && (
+          <PlaybookTarget
+            brandId={actions.brandId}
+            fromData={playbook.target.fromData}
+            team={playbook.target.team}
+            members={actions.members}
+            canEdit={canChange}
+            onChanged={actions.onChanged}
+          />
         )}
-        <button
-          type="button"
-          onClick={onSeeAll}
-          data-see-all-goals
-          className="inline-flex items-center gap-1 text-sm font-medium text-foreground/80 underline-offset-2 hover:text-foreground hover:underline"
-        >
-          {t('page.seeAllGoals')}
-          <ArrowRight className="h-3.5 w-3.5" aria-hidden />
-        </button>
-        {canChange && (
-          <div className="space-y-1.5 pt-2">
-            <p className="text-xs text-muted-foreground">{t('page.changeGoal')}</p>
-            <div
-              role="group"
-              aria-label={t('page.changeGoal')}
-              className="flex flex-wrap gap-2"
-              data-goal-options
-            >
-              {playbookFor(playbook.type).options.map((o) => {
-                const current = o.key === option.key;
-                const recommended = o.key === playbook.recommendation.option;
-                return (
-                  <button
-                    key={o.key}
-                    type="button"
-                    aria-pressed={current}
-                    disabled={busy || current}
-                    onClick={() => onChange(o.key)}
-                    data-goal-option={o.key}
-                    title={recommended ? undefined : t('page.keptHint')}
-                    className={cn(
-                      'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm',
-                      current
-                        ? 'border-primary bg-primary/10 font-medium'
-                        : 'text-muted-foreground hover:bg-muted hover:text-foreground',
-                    )}
-                  >
-                    {t(`options.${o.key}.name`)}
-                    {recommended && (
-                      <span className="rounded-full bg-primary px-1.5 text-[11px] font-semibold text-primary-foreground">
-                        {t('page.recommended')}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pt-2">
+          {canChange && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span aria-hidden className="text-sm font-semibold whitespace-nowrap text-foreground">
+                {t('page.route')}
+              </span>
+              <div
+                role="group"
+                aria-label={t('page.route')}
+                className="inline-flex flex-wrap gap-0.5 rounded-full border bg-muted/50 p-[3px]"
+                data-goal-options
+              >
+                {playbookFor(playbook.type).options.map((o) => {
+                  const current = o.key === option.key;
+                  const recommended = o.key === playbook.recommendation.option;
+                  const about = `playbook-goal-${o.key}-about`;
+                  // The details: on hover, and as the button's description.
+                  const details = (
+                    <>
+                      <span className="block font-semibold">{t(`options.${o.key}.name`)}</span>
+                      <span className="block">{t(`options.${o.key}.about`)}</span>
+                      {recommended && (
+                        <span className="block" data-reason>
+                          {t('page.recommendedBecause', {
+                            goal: t(`options.${o.key}.name`),
+                          })}{' '}
+                          <RecommendationReason recommendation={playbook.recommendation} />
+                        </span>
+                      )}
+                      {!current && <span className="block">{t('page.keptHint')}</span>}
+                    </>
+                  );
+                  return (
+                    <Fragment key={o.key}>
+                      <Tooltip>
+                        <TooltipTrigger
+                          delay={150}
+                          closeDelay={0}
+                          render={
+                            <button
+                              type="button"
+                              aria-pressed={current}
+                              aria-describedby={about}
+                              aria-disabled={current || undefined}
+                              disabled={busy}
+                              onClick={() => {
+                                if (!current) onChange(o.key);
+                              }}
+                              data-goal-option={o.key}
+                              className={cn(
+                                'inline-flex h-[30px] items-center gap-1.5 rounded-full px-3.5 text-[13px] font-medium whitespace-nowrap transition-colors',
+                                current
+                                  ? 'bg-foreground font-semibold text-background shadow-sm'
+                                  : 'text-foreground hover:bg-foreground/10',
+                              )}
+                            />
+                          }
+                        >
+                          {current && <Check aria-hidden className="size-3.5" strokeWidth={2.5} />}
+                          {t(`options.${o.key}.short`)}
+                          {recommended && (
+                            <>
+                              <Star aria-hidden className="size-3 fill-current text-gold" />
+                              <span className="sr-only">{t('page.recommended')}</span>
+                            </>
+                          )}
+                        </TooltipTrigger>
+                        <TooltipContent side="bottom" className="max-w-72 space-y-1 text-start">
+                          {details}
+                        </TooltipContent>
+                      </Tooltip>
+                      <span id={about} hidden>
+                        {details}
                       </span>
-                    )}
-                  </button>
-                );
-              })}
+                    </Fragment>
+                  );
+                })}
+              </div>
+              <Tooltip>
+                <TooltipTrigger
+                  delay={150}
+                  closeDelay={0}
+                  render={
+                    <button
+                      type="button"
+                      aria-label={t('page.routeInfo')}
+                      data-route-info
+                      className="inline-flex size-5 items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
+                    />
+                  }
+                >
+                  <Info aria-hidden className="size-4" />
+                </TooltipTrigger>
+                <TooltipContent side="bottom" className="max-w-72 text-start">
+                  {t('page.routeInfo')}
+                </TooltipContent>
+              </Tooltip>
             </div>
-            {option.key !== playbook.recommendation.option && (
-              <p className="text-xs text-muted-foreground" data-reason>
-                {t('page.recommendedBecause', {
-                  goal: t(`options.${playbook.recommendation.option}.name`),
-                })}{' '}
-                <RecommendationReason recommendation={playbook.recommendation} />
-              </p>
-            )}
-          </div>
-        )}
+          )}
+          <button
+            type="button"
+            onClick={onSeeAll}
+            data-see-all-goals
+            className="inline-flex items-center gap-1 text-[13px] font-medium whitespace-nowrap text-foreground underline underline-offset-4 hover:no-underline"
+          >
+            {t('page.seeAllRoutes')}
+            <ArrowRight className="h-3 w-3" aria-hidden />
+          </button>
+        </div>
       </div>
-      <div className="space-y-3 md:border-s md:ps-5">
+      <div className="space-y-2.5 md:border-s md:ps-5">
         <p className="text-sm text-muted-foreground">{t('page.doneCount', { complete, total })}</p>
         <div
           className="h-1.5 overflow-hidden rounded-full bg-muted"
@@ -470,7 +593,7 @@ function phaseStatus(phase: PlaybookPhaseStatus, t: ReturnType<typeof useTransla
     : t('page.phaseCount', { complete: phase.complete, total: phase.steps.length });
 }
 
-function PhaseStrip({ phases }: { phases: PlaybookPhaseStatus[] }) {
+function PhaseStrip({ type, phases }: { type: SiteType; phases: PlaybookPhaseStatus[] }) {
   const t = useTranslations('playbooks');
   const current = phases.find((p) => p.complete < p.steps.length)?.phase;
   return (
@@ -479,29 +602,37 @@ function PhaseStrip({ phases }: { phases: PlaybookPhaseStatus[] }) {
       className="grid grid-cols-2 gap-2 md:grid-cols-4"
       data-playbook-phases
     >
-      {phases.map((phase, index) => (
-        <button
-          key={phase.phase}
-          type="button"
-          onClick={() => goTo(`playbook-phase-${phase.phase}`)}
-          aria-current={phase.phase === current ? 'step' : undefined}
-          className={cn(
-            'flex flex-col items-start gap-0.5 rounded-xl border bg-card px-4 py-3 text-start hover:bg-muted/60',
-            phase.phase === current && 'border-primary',
-          )}
-        >
-          <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-            {t('page.phaseShort', { n: index + 1 })}
-          </span>
-          <span className="text-[15px] font-semibold">{t(`phases.${phase.phase}.name`)}</span>
-          <span className="text-sm text-muted-foreground">{phaseStatus(phase, t)}</span>
-        </button>
-      ))}
+      {phases.map((phase, index) => {
+        const tone = playbookPhaseTone(phase, phase.phase === current);
+        return (
+          <button
+            key={phase.phase}
+            type="button"
+            onClick={() => goTo(`playbook-phase-${phase.phase}`)}
+            aria-current={phase.phase === current ? 'step' : undefined}
+            data-tone={tone}
+            className={cn(
+              'relative flex flex-col items-start gap-0.5 overflow-hidden rounded-xl border bg-card px-4 py-3 text-start hover:bg-muted/60',
+              KPI_TREND_TINTS[tone].card,
+              phase.phase === current && 'border-primary',
+            )}
+          >
+            <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+              {t('page.phaseShort', { n: index + 1 })}
+            </span>
+            <span className="text-[15px] font-semibold">
+              {t(phaseMessages(type, phase.phase).name)}
+            </span>
+            <span className="text-sm text-muted-foreground">{phaseStatus(phase, t)}</span>
+          </button>
+        );
+      })}
     </nav>
   );
 }
 
 function PhaseSection({
+  type,
   phase,
   n,
   canManage,
@@ -510,6 +641,7 @@ function PhaseSection({
   onSkip,
   onOpen,
 }: {
+  type: SiteType;
   phase: PlaybookPhaseStatus;
   n: number;
   canManage: boolean;
@@ -535,10 +667,10 @@ function PhaseSection({
       <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 border-b px-5 py-4">
         <div className="min-w-0 space-y-1">
           <h2 id={titleId} className="text-lg font-semibold tracking-tight">
-            {t('page.phase', { n, name: t(`phases.${phase.phase}.name`) })}
+            {t('page.phase', { n, name: t(phaseMessages(type, phase.phase).name) })}
           </h2>
           <p className="max-w-prose text-sm text-muted-foreground">
-            {t(`phases.${phase.phase}.about`)}
+            {t(phaseMessages(type, phase.phase).about)}
           </p>
         </div>
         <span className="inline-flex h-6 shrink-0 items-center rounded-full bg-muted px-2.5 text-xs font-medium tabular-nums">

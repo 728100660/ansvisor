@@ -18,8 +18,9 @@
  * again: a refused request created no job, so it is never billed twice.
  */
 import { googleLocationFor, parseLocation } from './locations.js';
-import { stripEntityMarkup } from './entity-markup.js';
+import { entityTags, stripEntityMarkup } from './entity-markup.js';
 import { logger } from './logger.js';
+import { noteProviderCredits } from './provider-usage.js';
 
 export const ANAKIN_API = 'https://api.anakin.io';
 
@@ -115,9 +116,16 @@ export const GEMINI_COUNTRIES = Object.freeze(
 const DEFAULT_MAX_WAIT_MS = 30 * 60 * 1000;
 const DEFAULT_POLL_INTERVAL_MS = 10_000;
 const MINUTE_MS = 60_000;
-/** Anakin's documented limits a minute per key; raised per account on request. */
-const DEFAULT_SUBMIT_PER_MIN = 20;
-const DEFAULT_POLL_PER_MIN = 60;
+/**
+ * Anakin starts an account at 200 submissions and 1,000 polls a minute, and
+ * raises them on request (Anakin, Nov 2026). It holds as many jobs in flight
+ * as the submission limit, and an answer takes 20 to 60 s, longer on the
+ * signed-in platforms, so submissions go at half of it by default: room
+ * for the slow ones, and five times the 20 a minute its public docs gave.
+ * Polls stay under their own limit with room for retries.
+ */
+const DEFAULT_SUBMIT_PER_MIN = 100;
+const DEFAULT_POLL_PER_MIN = 600;
 const RATE_LIMITED_RETRIES = 5;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -133,32 +141,84 @@ function perMinute(name, fallback) {
   return Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
+/** Submissions a minute: ANAKIN_SUBMIT_PER_MIN, else DEFAULT_SUBMIT_PER_MIN. */
+export function submitsPerMinute() {
+  return perMinute('ANAKIN_SUBMIT_PER_MIN', DEFAULT_SUBMIT_PER_MIN);
+}
+
+/** Polls a minute: ANAKIN_POLL_PER_MIN, else DEFAULT_POLL_PER_MIN. */
+export function pollsPerMinute() {
+  return perMinute('ANAKIN_POLL_PER_MIN', DEFAULT_POLL_PER_MIN);
+}
+
 /**
- * At most `limit()` calls a minute, in the order asked: each call waits for
- * its turn. Shared by every run in the process, since Anakin counts per key.
+ * At most `limit()` calls a minute, shared by every run in the process, since
+ * Anakin counts per key. Each call waits for its turn. A `priority` call (the
+ * first run after a sign-up or a payment, which the person is watching) goes
+ * before the rest. The others take turns by `key` (their tracking job), so a
+ * run that queued a thousand tasks doesn't hold back one that starts after
+ * it. Calls with the same key, or with none, go in the order asked.
  */
 export function rateLimiter(limit, { now = Date.now, wait = sleep } = {}) {
   const times = [];
-  let queue = Promise.resolve();
-  return () => {
-    const turn = queue.then(async () => {
-      for (;;) {
+  /** { priority, key, resolve }, in the order asked */
+  const waiting = [];
+  /** key → calls waiting */
+  const waitingFor = new Map();
+  /** key → its last turn (a count), for the keys still waiting */
+  const lastTurn = new Map();
+  let turns = 0;
+  let pumping = false;
+
+  // The first priority call, else the first call of the key whose last turn
+  // is the oldest (none yet comes first).
+  function nextIndex() {
+    const urgent = waiting.findIndex((call) => call.priority);
+    if (urgent >= 0) return urgent;
+    let next = 0;
+    for (let i = 1; i < waiting.length; i++) {
+      if ((lastTurn.get(waiting[i].key) ?? 0) < (lastTurn.get(waiting[next].key) ?? 0)) next = i;
+    }
+    return next;
+  }
+
+  async function pump() {
+    pumping = true;
+    try {
+      while (waiting.length > 0) {
         const at = now();
         while (times.length && at - times[0] >= MINUTE_MS) times.shift();
-        if (times.length < limit()) {
-          times.push(at);
-          return;
+        if (times.length >= limit()) {
+          await wait(MINUTE_MS - (at - times[0]));
+          continue;
         }
-        await wait(MINUTE_MS - (at - times[0]));
+        times.push(at);
+        const [call] = waiting.splice(nextIndex(), 1);
+        const left = waitingFor.get(call.key) - 1;
+        if (left > 0) {
+          waitingFor.set(call.key, left);
+          lastTurn.set(call.key, ++turns);
+        } else {
+          waitingFor.delete(call.key);
+          lastTurn.delete(call.key);
+        }
+        call.resolve();
       }
+    } finally {
+      pumping = false;
+    }
+  }
+
+  return ({ priority = false, key } = {}) =>
+    new Promise((resolve) => {
+      waiting.push({ priority, key, resolve });
+      waitingFor.set(key, (waitingFor.get(key) ?? 0) + 1);
+      if (!pumping) void pump();
     });
-    queue = turn.catch(() => {});
-    return turn;
-  };
 }
 
-const submitTurn = rateLimiter(() => perMinute('ANAKIN_SUBMIT_PER_MIN', DEFAULT_SUBMIT_PER_MIN));
-const pollTurn = rateLimiter(() => perMinute('ANAKIN_POLL_PER_MIN', DEFAULT_POLL_PER_MIN));
+const submitTurn = rateLimiter(submitsPerMinute);
+const pollTurn = rateLimiter(pollsPerMinute);
 
 /**
  * The Wire task for one prompt on one platform. `country` is the location's
@@ -199,7 +259,8 @@ function rateLimited(res) {
 
 /**
  * Submit one task. Waits its turn under ANAKIN_SUBMIT_PER_MIN, and again on
- * a 429.
+ * a 429; `opts.lane` ({ priority, key }) is its place in that queue
+ * (rateLimiter).
  *
  * @returns {Promise<{ taskId: string, scraperId: string, legacy: false }>}
  * @throws {Error} with the HTTP `status` when Anakin refused the task.
@@ -216,7 +277,7 @@ export async function submitScraperTask(promptText, scraperId, region, opts = {}
     'submitting anakin task',
   );
   for (let attempt = 0; ; attempt++) {
-    await submitTurn();
+    await submitTurn(opts.lane);
     const res = await fetch(`${ANAKIN_API}/v1/wire/task`, {
       method: 'POST',
       headers: { 'X-API-Key': getApiKey(), 'Content-Type': 'application/json' },
@@ -237,6 +298,8 @@ export async function submitScraperTask(promptText, scraperId, region, opts = {}
         {
           status: res.status,
           code,
+          // An out-of-credit refusal (402) says the balance left.
+          balance: data?.error?.balance ?? null,
         },
       );
     }
@@ -250,10 +313,10 @@ export async function submitScraperTask(promptText, scraperId, region, opts = {}
  * fan-out add-on to fall back from: its ChatGPT answers carry their searches
  * already, so `legacy` is ignored.
  *
- * @param {{ promptText: string, scraperId: string, region: string|null, legacy?: boolean, webhookUrl?: string, promptId?: string }} task
+ * @param {{ promptText: string, scraperId: string, region: string|null, legacy?: boolean, webhookUrl?: string, promptId?: string, lane?: { priority?: boolean, key?: string } }} task
  */
-export async function submitPromptTask({ promptText, scraperId, region, webhookUrl }) {
-  return submitScraperTask(promptText, scraperId, region, { webhookUrl });
+export async function submitPromptTask({ promptText, scraperId, region, webhookUrl, lane }) {
+  return submitScraperTask(promptText, scraperId, region, { webhookUrl, lane });
 }
 
 /** No Anakin task is sent to a legacy interface. */
@@ -315,6 +378,7 @@ export async function pollScraperResult(taskId, scraperId, opts = {}) {
         { taskId, scraperId, polls, credits: job.credits_used },
         'anakin task completed',
       );
+      noteProviderCredits('anakin', job.credits_used);
       return parseScraperResponse(job, scraperId, { region: opts.region });
     }
     if (job?.status === 'failed' || job?.status === 'EXECUTION_FAILED') {
@@ -414,6 +478,105 @@ function searchQueries(payload, scraperId) {
     .map((query) => ({ query, source_platform: scraperId }));
 }
 
+/** The most entities kept from one answer, and the longest text kept of each field. */
+export const MAX_ENTITIES = 50;
+const ENTITY_FIELD_CHARS = 300;
+
+/** A field as kept: a trimmed string up to ENTITY_FIELD_CHARS, else null. */
+function entityField(value) {
+  if (typeof value !== 'string') return null;
+  const text = value.replace(/\s+/g, ' ').trim();
+  return text ? text.slice(0, ENTITY_FIELD_CHARS) : null;
+}
+
+/**
+ * The entities an answer names (#3533), as the platform tagged them: the
+ * payload's `entities` (name, type, website and description, when given) and
+ * the `<Entity …/>` tags in its text (name, category and ChatGPT's
+ * disambiguation). One entry a name, the payload's first, its missing
+ * fields filled from the tag; at most MAX_ENTITIES. Read from the answer we
+ * already have: no request of its own.
+ *
+ * @returns {Array<{ name: string, type: string | null, website_url: string | null, description: string | null }>}
+ */
+export function answerEntities(payload, markdown) {
+  const byName = new Map();
+  const add = (entity) => {
+    const name = entityField(entity.name);
+    if (!name) return;
+    const key = name.toLowerCase();
+    const kept = byName.get(key);
+    if (!kept) {
+      if (byName.size >= MAX_ENTITIES) return;
+      byName.set(key, { ...entity, name });
+      return;
+    }
+    for (const field of ['type', 'website_url', 'description']) {
+      kept[field] = kept[field] ?? entity[field];
+    }
+  };
+  const listed = Array.isArray(payload?.entities) ? payload.entities : [];
+  for (const e of listed) {
+    if (!e || typeof e !== 'object') continue;
+    add({
+      name: e.name ?? e.title,
+      type: entityField(e.type ?? e.entity_type ?? e.category),
+      website_url: entityField(e.website_url ?? e.website ?? e.url),
+      description: entityField(e.description),
+    });
+  }
+  for (const tag of entityTags(typeof markdown === 'string' ? markdown : '')) {
+    add({
+      name: tag.name,
+      type: entityField(tag.category),
+      website_url: null,
+      description: entityField(tag.disambig),
+    });
+  }
+  return [...byName.values()];
+}
+
+/** The most follow-up questions kept from one answer, and their longest text. */
+export const MAX_FOLLOW_UPS = 10;
+const FOLLOW_UP_MAX_CHARS = 300;
+
+/** A follow-up's question text: a string, or an object's question, text, label or title. */
+function followUpText(entry) {
+  if (typeof entry === 'string') return entry;
+  if (!entry || typeof entry !== 'object') return null;
+  for (const key of ['question', 'text', 'label', 'title']) {
+    if (typeof entry[key] === 'string') return entry[key];
+  }
+  return null;
+}
+
+/**
+ * The follow-up questions ChatGPT suggested after its answer (#3530):
+ * `follow_up_questions`, then each question of `follow_up_forms` (a form's
+ * `questions`, or the form itself). Their text only, each once, at most
+ * MAX_FOLLOW_UPS. Other platforms: none.
+ */
+export function followUpQuestions(payload, scraperId) {
+  if (!scraperId.startsWith('chatgpt')) return [];
+  const forms = Array.isArray(payload?.follow_up_forms) ? payload.follow_up_forms : [];
+  const entries = [
+    ...(Array.isArray(payload?.follow_up_questions) ? payload.follow_up_questions : []),
+    ...forms.flatMap((form) => (Array.isArray(form?.questions) ? form.questions : [form])),
+  ];
+  const seen = new Set();
+  const out = [];
+  for (const entry of entries) {
+    const text = followUpText(entry)?.replace(/\s+/g, ' ').trim();
+    if (!text || text.length > FOLLOW_UP_MAX_CHARS) continue;
+    const key = text.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(text);
+    if (out.length === MAX_FOLLOW_UPS) break;
+  }
+  return out;
+}
+
 /** The model name each platform's answers are stored under, as on Cloro. */
 const FIXED_MODELS = {
   'google-aio': 'google-aio',
@@ -423,7 +586,7 @@ const FIXED_MODELS = {
 
 /**
  * A finished job as the answer we store: `{ text, citations, model,
- * shopping_cards, inline_products?, search_queries }`, the shape
+ * shopping_cards, inline_products?, search_queries, follow_up_questions }`, the shape
  * parseScraperResponse in cloro-scraper.js returns.
  *
  * @throws {Error} when the platform gave no answer (Google served no AI
@@ -449,13 +612,22 @@ export function parseScraperResponse(job, scraperId, { region } = {}) {
     // Not refused by Anakin: Gemini answered from elsewhere (Anakin, 25 Nov
     // 2026). Stored under the asked country it would be wrong data, so it is
     // a missing answer instead, like a search with no AI Overview.
-    throw new Error(`Gemini did not answer from ${wrong.asked}: it answered from ${wrong.got}`);
+    throw Object.assign(
+      new Error(`Gemini did not answer from ${wrong.asked}: it answered from ${wrong.got}`),
+      { wrongLocation: true },
+    );
   }
   if (scraperId === 'google-aio' && !payload.overview_text && !payload.overview_markdown) {
-    throw new Error('Google did not return an AI Overview for this query');
+    // `noAnswer`: the platform's result for the day, never asked again
+    // (tracking-misses.js), as Cloro's noAnswerError.
+    throw Object.assign(new Error('Google did not return an AI Overview for this query'), {
+      noAnswer: true,
+    });
   }
   if (scraperId === 'naver-web' && payload.aib_available === false) {
-    throw new Error('Naver did not return an AI Briefing for this query');
+    throw Object.assign(new Error('Naver did not return an AI Briefing for this query'), {
+      noAnswer: true,
+    });
   }
   const markdown =
     payload.answer_text_markdown ??
@@ -468,11 +640,14 @@ export function parseScraperResponse(job, scraperId, { region } = {}) {
     text: stripEntityMarkup(typeof markdown === 'string' ? markdown : ''),
     citations: toCitations(payload),
     model: FIXED_MODELS[scraperId] ?? (payload.model || scraperId),
+    // What the answer names, kept to tell when it means another entity (#3533).
+    entities: answerEntities(payload, markdown),
     // The product cards ChatGPT Shopping shows, kept raw on the row like
     // Cloro's; the other platforms' product lists aren't read yet.
     shopping_cards:
       scraperId === 'chatgpt-shopping' && Array.isArray(payload.shopping) ? payload.shopping : [],
     search_queries: searchQueries(payload, scraperId),
+    follow_up_questions: followUpQuestions(payload, scraperId),
   };
   return answer;
 }

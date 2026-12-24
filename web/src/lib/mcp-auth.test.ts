@@ -12,6 +12,8 @@ let plan: string;
 /** The key owner's profile, and the brands shared with them (member_brands) and the demo brand. */
 let profile: Record<string, unknown> | null;
 let profileError: { code: string; message: string } | null;
+/** The custom role the profile names (00670), as its workspace reads it. */
+let customRole: Record<string, unknown> | null;
 let lists: Record<string, Record<string, unknown>[]>;
 /** The key's request count this minute (mcp_rate_hit), and the credentials counted. */
 let hits: number;
@@ -28,10 +30,16 @@ vi.mock('@/lib/supabase/admin', () => ({
           ? { id: 'key-1', user_id: 'user-1', revoked_at: null }
           : table === 'profiles'
             ? profile
-            : { plan, subscription_status: status };
+            : table === 'custom_roles'
+              ? customRole
+              : { plan, subscription_status: status };
       const query = {
         select: () => query,
         eq: () => query,
+        // Paged reads (team_members, team_brands): one page here.
+        in: () => query,
+        order: () => query,
+        range: () => query,
         update: () => query,
         then: (resolve: (value: unknown) => void) =>
           resolve({ data: lists[table] ?? null, error: null }),
@@ -43,6 +51,16 @@ vi.mock('@/lib/supabase/admin', () => ({
       return query;
     },
     auth: { admin: { getUserById: async () => ({ data: { user: { email: 'a@example.com' } } }) } },
+  },
+}));
+
+/** The IP allowlist (#3491): whether the key's workspace lets this address in. */
+const ip = vi.hoisted(() => ({ allowed: true, refusals: [] as { via: string }[] }));
+vi.mock('@/lib/ip-allowlist/access', () => ({
+  ipAccessForOrganization: async () =>
+    ip.allowed ? { allowed: true } : { allowed: false, organizationId: 'org-1', ip: null },
+  logIpRefusal: async (_refusal: unknown, entry: { via: string }) => {
+    ip.refusals.push(entry);
   },
 }));
 
@@ -60,9 +78,12 @@ beforeEach(() => {
   plan = 'growth';
   profile = { organization_id: 'org-1', role: 'analyst', brand_scope: 'all' };
   profileError = null;
+  customRole = null;
   lists = {};
   hits = 1;
   counted = [];
+  ip.allowed = true;
+  ip.refusals = [];
 });
 
 afterEach(() => {
@@ -77,6 +98,21 @@ describe('authenticateMcpRequest on a read-only workspace', () => {
 
   it("carries the user's role, for the tools that check it", async () => {
     expect(await authenticateMcpRequest(request('GET'))).toMatchObject({ role: 'analyst' });
+  });
+
+  it("carries a custom role's permissions, and none without one (00670)", async () => {
+    expect(await authenticateMcpRequest(request('GET'))).toMatchObject({ permissions: null });
+    profile = {
+      organization_id: 'org-1',
+      role: 'manager',
+      brand_scope: 'all',
+      custom_role_id: 'r1',
+    };
+    customRole = { base_role: 'manager', permissions: ['view', 'drafts'] };
+    expect(await authenticateMcpRequest(request('GET'))).toMatchObject({
+      role: 'manager',
+      permissions: ['view', 'drafts'],
+    });
   });
 
   it('answers a write with 402 subscription_inactive', async () => {
@@ -199,5 +235,28 @@ describe('authenticateMcpRequest and the request limit', () => {
       id: 3,
       error: { message: expect.stringContaining('Try again in 30 seconds') },
     });
+  });
+});
+
+describe('authenticateMcpRequest and the IP allowlist (#3491)', () => {
+  it('answers 403 ip_not_allowed from a network the workspace does not allow', async () => {
+    status = 'active';
+    ip.allowed = false;
+    const res = await authenticateMcpRequest(
+      new Request('http://localhost/api/v1/brands', {
+        headers: { authorization: 'Bearer ans_test' },
+      }),
+    );
+    expect(res).toBeInstanceOf(Response);
+    expect((res as Response).status).toBe(403);
+    expect(await (res as Response).json()).toMatchObject({ code: 'ip_not_allowed' });
+    expect(ip.refusals).toEqual([expect.objectContaining({ via: 'api' })]);
+  });
+
+  it('names MCP as the way in for the MCP endpoint', async () => {
+    status = 'active';
+    ip.allowed = false;
+    await authenticateMcpRequest(request('POST'));
+    expect(ip.refusals).toEqual([expect.objectContaining({ via: 'mcp' })]);
   });
 });

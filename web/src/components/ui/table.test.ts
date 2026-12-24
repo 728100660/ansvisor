@@ -55,6 +55,13 @@ describe('stickyTableClasses', () => {
     expect(c.table).not.toContain('[&_tr>*:first-child]:sticky');
   });
 
+  test('a sticky table isolates its stacking, so pinned cells never cover a pinned page toolbar', () => {
+    for (const opts of [{ stickyHeader: true }, { stickyFirstColumn: true }]) {
+      expect(stickyTableClasses(opts).container.split(' ')).toContain('isolate');
+    }
+    expect(stickyTableClasses({}).container).not.toContain('isolate');
+  });
+
   test('stickyFirstColumn pins the first cell of every row to the left', () => {
     const c = stickyTableClasses({ stickyFirstColumn: true });
     expect(c.sticky).toBe(true);
@@ -62,6 +69,15 @@ describe('stickyTableClasses', () => {
     expect(c.table).toContain('[&_tr>*:first-child]:sticky');
     expect(c.table).toContain('[&_tr>*:first-child]:start-0');
     expect(c.table).not.toContain('[&_thead_th]:sticky');
+  });
+
+  test('the first column is pinned from md up only: on a phone it scrolls with the table', () => {
+    const c = stickyTableClasses({ stickyHeader: true, stickyFirstColumn: true });
+    const firstColumn = c.table.split(' ').filter((cls) => cls.includes('first-child'));
+    expect(firstColumn.length).toBeGreaterThan(0);
+    for (const cls of firstColumn) expect(cls.startsWith('md:')).toBe(true);
+    // The header still pins at every width.
+    expect(c.table.split(' ')).toContain('[&_thead_th]:sticky');
   });
 
   test("the pinned cell has the card's background and repaints the row's hover and selected tints", () => {

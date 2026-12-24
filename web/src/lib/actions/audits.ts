@@ -1,6 +1,7 @@
 'use server';
 
 import type { AutoRunCompare } from '@/lib/page-dots';
+import type { AuditCitationDrop } from '@/lib/audit/citation-drop';
 import { createClient } from '@/lib/supabase/server';
 import { assertWritable } from '@/lib/subscription-guard';
 import { isManager } from '@/lib/session-role';
@@ -101,12 +102,20 @@ export interface AuditResult {
   /** Nearest earlier completed audit of the same normalized page, for the report delta. */
   previousScore?: number | null;
   previousCreatedAt?: string | null;
+  previousSignals?: Pick<AuditSignal, 'key' | 'status' | 'score'>[] | null;
   /**
    * The page's completed scores up to this audit, oldest first, ending with
    * this one (as a Pages row's `trend`), for the score's range. Empty for
    * an audit that isn't compared.
    */
   pageTrend?: number[];
+  /**
+   * AI citations that dropped after the page's text changed since its
+   * previous audit (#3534): the text hash differs, and the citations in the
+   * days before the previous audit fell past the thresholds in as many days
+   * after this one. Null when not.
+   */
+  citationDrop?: AuditCitationDrop | null;
   categoryScores: Record<string, CategoryScore>;
   signalsEvaluated: number | null;
   signalsTotal: number;

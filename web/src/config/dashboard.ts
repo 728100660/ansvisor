@@ -5,6 +5,7 @@ import {
   FileText,
   Gauge,
   Globe,
+  LayoutDashboard,
   LineChart,
   Megaphone,
   MessageCircleMore,
@@ -12,7 +13,6 @@ import {
   ShoppingBag,
   Sparkles,
   Target,
-  TrendingDown,
   Users,
 } from 'lucide-react';
 import type { Feature } from '@/config/plans';
@@ -64,7 +64,7 @@ export interface NavChild {
   requiresChatAgentic?: boolean;
   /**
    * Pages of another address it is also the current entry on: History on
-   * KPIs, one of its views.
+   * KPIs, one of its views; Site Audit's Issues on ?tab=opportunities.
    */
   currentOn?: string[];
 }
@@ -73,10 +73,11 @@ export interface NavItem {
   title: string;
   href: string;
   /**
-   * The area's pages. The sidebar shows the item as one link (to its first
-   * page); the pages are the tabs on the area's own page (SectionTabs and
-   * the area tabs), and the mobile menu's submenu. Every one must be
-   * reachable from those tabs: lib/nav-pages-reachable.test.ts checks it.
+   * The area's pages: the tabs on the area's own page (SectionTabs and the
+   * area tabs), and the entries under the item in the sidebar and the mobile
+   * menu. Every one must be reachable from those tabs:
+   * lib/nav-pages-reachable.test.ts checks it. A page's tab at its own query
+   * (Site Audit's ?tab=pages) is an entry too, of the same page.
    */
   children?: NavChild[];
   icon: React.ComponentType<{ className?: string }>;
@@ -98,6 +99,13 @@ export interface NavItem {
   requiresAds?: boolean;
   /** An outlined "New" pill after the label (NewPill), for a new area: Ads. */
   newPill?: boolean;
+  /**
+   * Shown at the foot of the menu, above Connect AI apps (MCP), not in its
+   * group: Reports (owner, 2026-12-22), so EXECUTION is the three areas
+   * that do the work. It stays in its group everywhere else (menu access,
+   * the sections' lists).
+   */
+  foot?: boolean;
 }
 
 export interface NavGroup {
@@ -114,7 +122,8 @@ export interface NavGroup {
  * the Action Center first, as a group of its own tabs (Today, Actions,
  * Signals, Agents, at its own address so its menu section, links and Chat's
  * routes stay, only with the new Chat on and a plan with agents, and
- * History), then Content, Site Audit and Reports.
+ * History), then Content and Site Audit. Reports is EXECUTION's too, but
+ * shown at the foot of the menu, above Connect AI apps (owner, 2026-12-22).
  *
  * The brands page has no item here: the brand switcher above the menu opens
  * it ("Show My All Brands") and the selected brand's settings.
@@ -143,8 +152,9 @@ export const dashboardNav: NavGroup[] = [
       // group like Prompts and Content. Each tab keeps its page's address
       // (Mentions & Sentiment, Citations and Product Visibility were items
       // of their own), so every link to them still opens them and each
-      // stays a menu section of its own (menu access), as Lost this week is
-      // (owner, 2026-12-09), though its address is under Overview's. Products is Product
+      // stays a menu section of its own (menu access). Lost prompts left the
+      // menu and the tabs (owner, 2026-12-21): Overview's Lost/Won card opens
+      // it. Products is Product
       // Visibility (ECOM-spec), for brands that sell online on a plan with
       // it (owner, 2026-11-06), as its tab.
       {
@@ -154,7 +164,6 @@ export const dashboardNav: NavGroup[] = [
         requiredFeature: 'basic_insights',
         children: [
           { title: 'Overview', href: '/dashboard/insights' },
-          { title: 'Lost this week', href: '/dashboard/insights/lost', icon: TrendingDown },
           { title: 'Mentions', href: '/dashboard/mentions', icon: MessageCircleMore },
           { title: 'Citations', href: '/dashboard/citations', icon: Quote },
           {
@@ -180,10 +189,8 @@ export const dashboardNav: NavGroup[] = [
           // Was the Topics page (/dashboard/topics, which redirects here).
           { title: 'Topics', href: '/dashboard/prompts/topics' },
           { title: 'Query Fan-outs', href: '/dashboard/prompts/fan-outs' },
-          // Named Volumes on the menu and its tab (nav.promptsInsights, the
-          // owner's mockup of 2026-11-30); the title and the address stay, so
-          // its links keep working.
-          { title: 'Prompts Insights', href: '/dashboard/prompts/insights' },
+          // Volumes (/dashboard/prompts/insights) was removed on 2026-12-14:
+          // users see a Demand level on Tracked instead, and its address opens Tracked.
         ],
       },
       // The head-to-head with each competitor, after Visibility and Prompts;
@@ -212,6 +219,13 @@ export const dashboardNav: NavGroup[] = [
         requiresAds: true,
         newPill: true,
       },
+      // Dashboards (#3643): a brand's own views built from the cards above.
+      // Last of Analytics, every plan.
+      {
+        title: 'Dashboards',
+        href: '/dashboard/dashboards',
+        icon: LayoutDashboard,
+      },
     ],
   },
   {
@@ -225,7 +239,12 @@ export const dashboardNav: NavGroup[] = [
         children: [
           { title: 'Playbook', href: '/dashboard/action-center/playbook' },
           { title: 'Today', href: '/dashboard/action-center/today' },
-          { title: 'Actions', href: '/dashboard/action-center/actions' },
+          {
+            title: 'Actions',
+            href: '/dashboard/action-center/actions',
+            // KPIs opens from Actions › Summary (History moved into Actions, PR 6b).
+            currentOn: ['/dashboard/action-center/kpis'],
+          },
           { title: 'Signals', href: '/dashboard/action-center/signals' },
           {
             title: 'Agents',
@@ -235,11 +254,6 @@ export const dashboardNav: NavGroup[] = [
             sectionTitle: 'Agents · in Action Center',
             requiredFeature: 'ai_agent',
             requiresChatAgentic: true,
-          },
-          {
-            title: 'History',
-            href: '/dashboard/action-center/history',
-            currentOn: ['/dashboard/action-center/kpis'],
           },
         ],
       },
@@ -257,6 +271,8 @@ export const dashboardNav: NavGroup[] = [
         children: [
           { title: 'Opportunities', href: '/dashboard/content' },
           { title: 'Plan', href: '/dashboard/content/plan' },
+          // What is planned and published, week by week (#3478).
+          { title: 'Calendar', href: '/dashboard/content/calendar' },
           // A draft open in the editor (CE-004) is under it.
           { title: 'Editor', href: '/dashboard/content/editor', keepsPage: true },
           { title: 'Library', href: '/dashboard/content/library' },
@@ -267,6 +283,18 @@ export const dashboardNav: NavGroup[] = [
         href: '/dashboard/audit',
         icon: Gauge,
         requiredFeature: 'content_optimization',
+        // Its tabs, one page with each tab at its own address (?tab=), the
+        // menu's entries too (owner, 2026-12-16). Issues is the address
+        // Opportunities had (?tab=opportunities) too.
+        children: [
+          { title: 'Overview', href: '/dashboard/audit' },
+          { title: 'Pages', href: '/dashboard/audit?tab=pages' },
+          {
+            title: 'Issues',
+            href: '/dashboard/audit?tab=issues',
+            currentOn: ['/dashboard/audit?tab=opportunities'],
+          },
+        ],
       },
       // Reports draws on both Analytics and Site Audit; Brand Visibility's
       // header also opens it, on each of its tabs.
@@ -274,6 +302,7 @@ export const dashboardNav: NavGroup[] = [
         title: 'Reports',
         href: '/dashboard/reports',
         icon: FileBarChart,
+        foot: true,
       },
     ],
   },

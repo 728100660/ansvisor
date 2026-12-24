@@ -1,11 +1,11 @@
 ---
 title: Use Chat
 route: /dashboard/chat
-keywords: [chat, ask chat, date range, time range, which time range, default range, last 7d, last 30d, last 24h, custom range, range above the box, add date range, change range, welcome card, preparing your data, quick tour, product tour, task finisher, download answer, save to files, export chat, storage, output card, open in content editor, side panel, chat panel, ctrl j, ask about this, page context, page filters, page dates, as on the page, agent, new chat, open a chat, chat menu, governance, open governance, settings in the chat menu, more, more in the chat menu, where is files, where is scheduled, where are connections, general settings, agents at work, hide menu, inbox, chat home, for you now, weekly report, pin chat, rename chat, share chat, archive chat, delete chat, run mode, full auto, stop chat, steer, attach files, attach image, send image, read pdf, upload failed, reference data, data used, work in parts, working on parts, split into parts, at the same time, retry, error, reconnecting, question, chat asks, recommended option, skip question, next moves, what to do next, add prompts, pause prompts, add topic, rename topic, add competitors, remove competitor, undo, change draft, send to cms, make report, site audit, open page, read web page, fetch page, why did it change, why did visibility drop, explain change, what explains the change, cited before, cited now, since you left, send to action center, add to action, attach to task, ready for review, complete tasks, /tasks, task strip, tasks ready, close tasks, attach to task and mark done, attach only, mark task done, ai limit, part of a job, remaining ai usage, do the first now, shortcuts, slash menu, /start, /analyze, /new-report, /create, /optimize, /opportunities, /audit, /image, get started, create a report, optimize a page, find opportunities, improve with audit, brand facts, approved facts, /facts, /wrongclaim, fact check, api key in message, paste api key, remove key, where pages open, open here, page beside the chat, back to chat, keep working in chat, page version, what changed, placeholder, undo version, show all questions, mark ready, set ready, voice, microphone, speak, dictate, send to webhook, webhook, workflow webhook, audit card, audit in chat, audit score in chat, open report, agents for you, recommended agents, new member, new teammate, hide agents for you, rules pill, quality pill, rules met, check it against the rules, check rules, open rules, optimize, optimize here, optimize page, rewrite page, optimize in content editor, optimize in the editor here, page chip, suggestions from chat, accept suggestion, reject suggestion, action number, ac number, action code, what is ac, open action from answer, action link, most important actions, what should i do first, top actions, action title, signal code, what is s-07, look up a prompt, find a prompt, cited domain, cited page, find a draft, find a report, same numbers as the page, top 5 prompts, first ones on the page, ranks like the page, latest tracking run, these, items on screen, rows on screen, my sort, my search, open tab, this one, open competitor, every page, ask about today, today's focus, first focus card, my agents, agent runs, what did my agent do, action history, closed actions, signals summary, this topic, this product, this report, this prompt, topic page, product page, report page, add workspace page, workspace page, chat with a page, pick a page, chat about tracked prompts, chat about settings, open with chat, open page with chat, keep chatting here]
+keywords: [chat, chats by brand, other brand chats, all brands, ask chat, date range, time range, which time range, default range, last 7d, last 30d, last 24h, custom range, range above the box, add date range, change range, welcome card, preparing your data, quick tour, product tour, task finisher, download answer, save to files, export chat, storage, output card, open in content editor, side panel, chat panel, ctrl j, ask about this, page context, page filters, page dates, as on the page, agent, new chat, open a chat, chat menu, governance, open governance, settings in the chat menu, more, more in the chat menu, where is files, where is scheduled, where are connections, general settings, agents at work, hide menu, inbox, chat home, for you now, weekly report, pin chat, rename chat, share chat, archive chat, delete chat, run mode, full auto, stop chat, steer, attach files, attach image, send image, read pdf, upload failed, reference data, data used, work in parts, working on parts, split into parts, at the same time, retry, error, reconnecting, question, chat asks, recommended option, skip question, next moves, what to do next, add prompts, pause prompts, add topic, rename topic, add competitors, remove competitor, undo, change draft, send to cms, make report, site audit, open page, read web page, fetch page, why did it change, why did visibility drop, explain change, what explains the change, cited before, cited now, since you left, send to action center, add to action, attach to task, ready for review, complete tasks, /tasks, task strip, tasks ready, close tasks, attach to task and mark done, attach only, mark task done, ai limit, part of a job, remaining ai usage, do the first now, shortcuts, slash menu, /start, /analyze, /new-report, /create, /optimize, /opportunities, /audit, /image, get started, create a report, optimize a page, find opportunities, improve with audit, brand facts, approved facts, /facts, /wrongclaim, fact check, api key in message, paste api key, remove key, where pages open, open here, page beside the chat, back to chat, keep working in chat, page version, what changed, placeholder, undo version, show all questions, mark ready, set ready, voice, microphone, speak, dictate, send to webhook, webhook, workflow webhook, audit card, audit in chat, audit score in chat, open report, agents for you, recommended agents, new member, new teammate, hide agents for you, rules pill, quality pill, rules met, check it against the rules, check rules, open rules, optimize, optimize here, optimize page, rewrite page, optimize in content editor, optimize in the editor here, page chip, suggestions from chat, accept suggestion, reject suggestion, action number, ac number, action code, what is ac, open action from answer, action link, most important actions, what should i do first, top actions, action title, signal code, what is s-07, look up a prompt, find a prompt, cited domain, cited page, find a draft, find a report, same numbers as the page, top 5 prompts, first ones on the page, ranks like the page, latest tracking run, these, items on screen, rows on screen, my sort, my search, open tab, this one, open competitor, every page, ask about today, today's focus, first focus card, my agents, agent runs, what did my agent do, action history, closed actions, signals summary, this topic, this product, this report, this prompt, topic page, product page, report page, add workspace page, workspace page, chat with a page, pick a page, chat about tracked prompts, chat about settings, open with chat, open page with chat, keep chatting here]
 synonyms: [assistant, ai agent, agent chat, ask ansvisor]
 plan: all
-updated: 2026-12-07
-last_checked: 2026-12-02
+updated: 2026-12-23
+last_checked: 2026-12-18
 owner: Cihan
 app_version: 0.3.0
 approved: true
@@ -50,7 +50,7 @@ The demo brand has sample chats to open. There and in a read-only workspace, sen
 
 ## Chat beside any page
 
-On most pages **Ask Chat** sits at the top right, next to the AI usage meter. Click it, or press **Ctrl J** (**⌘J** on a Mac), to open Chat in a panel on the right without leaving the page. Press it again, or click **✕**, to close the panel: the page stays exactly as you left it.
+On most pages **Ask Ansvisor** sits at the top right, next to the AI usage meter. Click it, or press **Ctrl J** (**⌘J** on a Mac), to open Chat in a panel on the right without leaving the page. Press it again, or click **✕**, to close the panel: the page stays exactly as you left it.
 
 At the top of the panel, start a **New chat**, open a recent one from **Chat history**, or pick **Compact**, **Wide** or **Full screen**. The panel keeps the size you picked. On a wide screen the page moves aside so nothing is covered; on a smaller screen the panel opens over the page.
 
@@ -60,7 +60,7 @@ Above the box in the panel, chips show what you have on screen: the page, your b
 
 An empty panel offers a few questions about the page, some from what the page shows, such as the platform that moved most. Click one to put it in the box, then edit it or send it.
 
-The speech bubble icon next to a table's or chart's title, on a tracked prompt and on an Action Center action opens the panel with it attached, so you can ask about it directly. You find it on Visibility's Overview, Mentions and Citations tabs, AI Referral Traffic, Prompts and Action Center.
+The speech bubble icon next to a table's or chart's title, on a tracked prompt and on an Action Center action opens the panel with it attached, so you can ask about it directly. You find it on Visibility's Overview, Mentions and Citations tabs, AI Traffic & Revenue, Prompts and Action Center.
 
 ## Numbers that match the page
 
@@ -160,13 +160,13 @@ Chat names each action by its title, with its number after it as a link: **Recov
 
 Ask about an action by its code, such as "What is AC-12?", and Chat reads that action, whatever its status. A code the brand doesn't have gets a plain "not found" (codes are per brand), never a guess.
 
-## Ask about Today, your agents and their runs, and History over any range
+## Ask about Today, your agents and their runs, and past actions over any range
 
 Chat reads what these pages show you:
 
 - **Today**: your focus cards in their order, **Since yesterday**, **Waiting for you**, where you stand and, on Mondays, **Last week**. Asked on Today, "What should I do first?" means your first focus card. Chat reads your own Today, so it answers in your chats, not in an agent's run.
 - **Agents**: your agents by tab (**Mine**, **Workspace**, **Paused**, **Archived**), each with its schedule, mode and last run, and one agent's runs on this brand: when each ran, how it ended, and which wait for your OK. Only agents you can see.
-- **History**: the actions of any period, with the page's filters (status, type, priority, source, search) and its summary cards, newest first.
+- **Past actions**: the actions of any period, by status, type, priority, source or search, newest first, as **Actions › List** lists the closed ones.
 - **Signals**: the summary cards over a period.
 
 ## Work through your Action Center tasks
@@ -202,7 +202,7 @@ When Chat reads one of your Site Audits, a card under the answer shows it: the p
 
 ## More of your data Chat reads
 
-Chat also reads, on any page: the **History** scorecard of what each kind of action did; tasks waiting for review (Admins and Managers); Product Visibility's products, shelves, readiness and what AI says about a product, and your catalog's sources; the **Content** plan, one opportunity in full, and a draft's live page results and sources; a saved report's content; prompts across locations and your prompt usage; topic suggestions; and how many Site Audits are left this month. Ask about them as the page shows them, such as "Which kinds of actions worked?" or "What does the October report say?"
+Chat also reads, on any page: **Results by kind** (on **Actions › Summary**), what each kind of action did; tasks waiting for review (Admins and Managers); Product Visibility's products, shelves, readiness and what AI says about a product, and your catalog's sources; the **Content** plan, one opportunity in full, and a draft's live page results and sources; a saved report's content; prompts across locations and your prompt usage; topic suggestions; and how many Site Audits are left this month. Ask about them as the page shows them, such as "Which kinds of actions worked?" or "What does the October report say?"
 
 ## Where a page opens
 
@@ -387,6 +387,12 @@ In Chat, the main menu on the left becomes the chat menu and lists your chats. *
 **Agents at work** lists the chats that need your OK and the ones still working or paused, with the step each one is on. A finished chat isn't listed there: it stays under its day with a green dot until you open it, and the **Inbox** lists it too. It shows three at a time: **See all** lists the rest. A dot shows each chat's state; click **?** to see what the dots mean.
 
 **Chats** lists every other chat, newest first, under **Pinned**, **Today**, **Yesterday**, **Previous 7 days**, **Previous 30 days**, then by month. A chat a teammate shared shows their initials. **Search chats** at the top finds a chat by its words, and **All chats** and **Archived** at the end list every chat.
+
+## Chats by brand
+
+Chat's lists, in the chat menu and the panel's **Recent**, show the open brand's chats and the ones about no brand, such as a Help question. Switch brands and the lists switch with you. **All brands**, beside **Chats** or **Recent**, shows every brand's chats, each with its brand's name; **Only** and the brand's name go back. Chat remembers your choice in this browser.
+
+When a chat you open is about another brand, a note above it says which, with **New chat for** the open brand, so the two brands' answers don't mix.
 
 ## Dots on chats
 

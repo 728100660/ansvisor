@@ -116,6 +116,10 @@
   --gold-foreground: #8a6420;
   --gold-glow: rgb(232 201 141 / 38%);
   --gold-pulse: rgb(28 26 23 / 35%);
+  /* The light across your own brand (brand-shine): white in the middle,
+     the gold of what is yours at its edges, so it shows on a white card. */
+  --brand-shine-core: rgb(255 255 255 / 95%);
+  --brand-shine-edge: rgb(232 201 141 / 45%);
   /* The Content Editor's column, white off the stone ground, and its agent
      card, a neutral grey on it, so the writing and the agent read apart
      (owner's call, 2026-12-08). Only the editor reads these, and they are
@@ -171,6 +175,8 @@
   --gold-foreground: #e8c98d;
   --gold-glow: rgb(242 214 168 / 22%);
   --gold-pulse: rgb(232 201 141 / 45%);
+  --brand-shine-core: rgb(255 255 255 / 24%);
+  --brand-shine-edge: rgb(232 201 141 / 18%);
   /* The Content Editor's, as the dark page and muted were before. */
   --editor-page: #1c1a17;
   --editor-agent-card: #262420;
@@ -213,6 +219,39 @@
   }
   &::-webkit-scrollbar-thumb:hover {
     background: color-mix(in oklab, var(--foreground) 30%, transparent);
+  }
+}
+
+/* The dashboard's main scroll (every page): a scrollbar that stays in view,
+   so a long page shows it goes on (the owner, 21 Dec 2026) — macOS hides its
+   own until you scroll. 8px, a quiet rounded thumb on a clear track, darker
+   on hover. Chrome, Edge and Safari draw a styled ::-webkit-scrollbar always,
+   but only while the standard properties are auto; other browsers get their
+   thin one. The gutter is kept on short pages too, so nothing shifts. */
+@utility page-scroll {
+  scrollbar-gutter: stable;
+
+  &::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  &::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  &::-webkit-scrollbar-thumb {
+    border-radius: 9999px;
+    background: color-mix(in oklab, var(--muted-foreground) 40%, transparent);
+  }
+  &::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in oklab, var(--muted-foreground) 60%, transparent);
+  }
+
+  @supports not selector(::-webkit-scrollbar) {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklab, var(--muted-foreground) 40%, transparent) transparent;
   }
 }
 
@@ -764,6 +803,42 @@
   }
 }
 
+/*
+ * The light that crosses the person's own brand (owner's mockup, 14 Dec
+ * 2026): the menu's brand switcher, your row on the Leaderboard, your card on
+ * Competitors and your brand in setup. It crosses once when the brand first
+ * shows in a session and each time the pointer comes onto it (useBrandShine
+ * sets `data-brand-shine`), behind the words; `brand-shine-over` lays it over
+ * a logo instead. In the components layer, so an element's own position wins.
+ */
+@layer components {
+  .brand-shine {
+    position: relative;
+    isolation: isolate;
+  }
+  .brand-shine[data-brand-shine='play']::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    background: linear-gradient(
+        100deg,
+        transparent 38%,
+        var(--brand-shine-edge) 45%,
+        var(--brand-shine-core) 50%,
+        var(--brand-shine-edge) 55%,
+        transparent 62%
+      )
+      no-repeat 100% 0 / 300% 100%;
+    animation: brand-shine 0.9s cubic-bezier(0.45, 0, 0.2, 1) both;
+    pointer-events: none;
+  }
+  .brand-shine-over[data-brand-shine='play']::after {
+    z-index: 1;
+  }
+}
+
 /* A ring that pulses out of the screen's one main button. */
 @utility glow-pulse {
   animation: glow-pulse 2.6s ease-out infinite;
@@ -776,6 +851,16 @@
   }
   100% {
     left: 120%;
+  }
+}
+
+/* From off the left edge to off the right one (the band is 300% wide). */
+@keyframes brand-shine {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
   }
 }
 
@@ -823,5 +908,44 @@
   .glow-shine-hover:hover::after {
     transition: none !important;
     background-position: 100% 0;
+  }
+  .brand-shine[data-brand-shine]::after {
+    display: none;
+  }
+}
+
+/* A Site Audit report printed or saved as a PDF (#3628), with the browser's
+   own print: the report alone, as on a client's desk. The dashboard's shell
+   (menu, banners, Chat, toasts) is left off, the main column grows to the
+   report's length instead of scrolling, the buttons go (each check's row
+   stays: its details print open), and the pass/warn/fail colours keep their
+   ink. The light theme comes from the page (usePrintSetup). */
+@media print {
+  @page {
+    margin: 14mm 12mm;
+  }
+  body:has([data-audit-print]) {
+    background: #fff;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  body:has([data-audit-print]) [data-slot='dashboard-shell'] > :not([data-slot='dashboard-page']),
+  body:has([data-audit-print]) [data-slot='dashboard-page'] > :not([data-slot='dashboard-main']),
+  body:has([data-audit-print]) #chat-side-panel,
+  body:has([data-audit-print]) [data-sonner-toaster],
+  [data-audit-print] button:not([data-print-keep]),
+  [data-audit-print] [data-slot='robots-builder'] {
+    display: none !important;
+  }
+  body:has([data-audit-print]) [data-slot='dashboard-shell'],
+  body:has([data-audit-print]) [data-slot='dashboard-page'],
+  body:has([data-audit-print]) [data-slot='dashboard-main'] {
+    display: block !important;
+    height: auto !important;
+    overflow: visible !important;
+    padding: 0 !important;
+  }
+  [data-audit-print] pre {
+    overflow-wrap: anywhere;
   }
 }

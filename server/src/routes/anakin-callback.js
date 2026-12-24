@@ -29,6 +29,8 @@ import { fetchJob, parseScraperResponse } from '../lib/anakin-scraper.js';
 import { handleScraperResult } from '../lib/cloro-result-handler.js';
 import { verifyAnakinWebhook } from '../lib/anakin-webhook-verify.js';
 import { isBrandActive, isBrandActiveCached } from '../lib/active-subscriptions.js';
+import { noteProviderCredits } from '../lib/provider-usage.js';
+import { missReasonOf, recordMiss } from '../lib/tracking-misses.js';
 
 const router = Router();
 
@@ -48,6 +50,19 @@ async function droppedForPlan(brandId, log) {
 }
 
 const forget = (taskId) => supabaseAdmin.from('cloro_pending_tasks').delete().eq('task_id', taskId);
+
+/** Keep the task's cell as empty today, with why (tracking-misses.js). */
+const missed = (pending, reason, log) =>
+  recordMiss(
+    {
+      brandId: pending.brand_id,
+      promptId: pending.prompt_id,
+      platform: pending.scraper_id,
+      region: pending.region,
+      reason,
+    },
+    { log },
+  );
 
 router.post('/', async (req, res) => {
   const webhookSecret = process.env.ANAKIN_WEBHOOK_SECRET;
@@ -114,6 +129,8 @@ router.post('/', async (req, res) => {
         { taskId, scraperId: pending.scraper_id, error: event.error ?? null },
         'anakin callback: job failed',
       );
+      // Asked again about 20 minutes later, at most twice (tracking-catch-up.js).
+      await missed(pending, 'failed', req.log);
       await forget(taskId);
       return;
     }
@@ -133,6 +150,7 @@ router.post('/', async (req, res) => {
         job = await fetchJob(taskId);
       } catch (err) {
         req.log.error({ err, taskId }, 'anakin callback: could not read the finished job');
+        await missed(pending, 'failed', req.log);
         await forget(taskId);
         return;
       }
@@ -163,6 +181,8 @@ router.post('/', async (req, res) => {
         { taskId, scraperId: pending.scraper_id, reason: err.message },
         'anakin callback: job finished with no answer to store',
       );
+      // No AI Overview is the platform's result, never asked again.
+      await missed(pending, missReasonOf(err), req.log);
       await forget(taskId);
       return;
     }
@@ -185,6 +205,7 @@ router.post('/', async (req, res) => {
       await forget(taskId);
     }
 
+    noteProviderCredits('anakin', job?.credits_used);
     req.log.info(
       { taskId, scraperId: pending.scraper_id, credits: job?.credits_used ?? null },
       'anakin callback: job processed and inserted',

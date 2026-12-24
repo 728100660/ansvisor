@@ -7,8 +7,18 @@ import { apiFailure, type ApiFailure } from '@/lib/api-failure';
 import type { ContentUsage } from '@/lib/content-usage';
 import { assertWritable } from '@/lib/subscription-guard';
 import type { NoPlanMark } from '@/lib/billing/no-plan';
-import type { QuestionVolume } from '@/lib/content/question-volume';
 import { workflowDestination, type WorkflowDestination } from '@/lib/content/workflow-destination';
+import type { OpportunityMaturity } from '@/lib/content/maturity';
+import type { OpportunityStageCounts } from '@/lib/content/opportunity-stage';
+import type { FunnelStage } from '@/lib/funnel-stages';
+import {
+  WEBHOOK_DELIVERY_LIST_LIMIT,
+  deliveriesSince,
+  toDeliveryDetail,
+  toDeliverySummary,
+  type WebhookDeliveryDetail,
+  type WebhookDeliverySummary,
+} from '@/lib/content/webhook-deliveries';
 
 const AEO_SERVER_URL = API_BASE_URL;
 
@@ -42,6 +52,8 @@ export interface OnDemandRequest {
   idea?: string | null;
   /** One page of AI Traffic's Pages section (AT-006 part B3), as a path: one opportunity. */
   pagePath?: string | null;
+  /** One funnel stage's needs (owner, 2026-12-13); none for every stage. */
+  stage?: FunnelStage | null;
   /** One per submit, so a double click or a retried request starts one job. */
   idempotencyKey: string;
 }
@@ -170,6 +182,10 @@ export async function getOpportunities(
     createdTo?: string;
     /** '1' leaves out new pages whose topic the site already has pages like (item 10). */
     hideOnSite?: string;
+    /** A funnel stage of its question's intent, or `none` (opportunity-stage.ts). */
+    stage?: string;
+    /** '1' also counts them by stage, the stage filter aside: the page's stage row. */
+    withStages?: string;
     limit?: number;
     offset?: number;
     sort?: string;
@@ -188,6 +204,16 @@ export async function getOpportunities(
     sentCount: number;
     signalCount: number;
   };
+  /**
+   * Whether the brand's opportunities are a Preview or were firmed up lately
+   * (maturity.ts), read with the list; null says nothing. Older APIs send none.
+   */
+  maturity?: OpportunityMaturity | null;
+  /**
+   * With `withStages`, how many each stage holds under the other filters;
+   * null when they couldn't be counted. Older APIs send none.
+   */
+  stages?: OpportunityStageCounts | null;
 }> {
   const session = await getSession();
 
@@ -202,6 +228,8 @@ export async function getOpportunities(
   if (filters?.createdFrom) params.set('created_from', filters.createdFrom);
   if (filters?.createdTo) params.set('created_to', filters.createdTo);
   if (filters?.hideOnSite) params.set('hide_on_site', filters.hideOnSite);
+  if (filters?.stage) params.set('stage', filters.stage);
+  if (filters?.withStages) params.set('with_stages', filters.withStages);
   if (filters?.limit) params.set('limit', String(filters.limit));
   if (filters?.offset) params.set('offset', String(filters.offset));
   if (filters?.sort) params.set('sort', filters.sort);
@@ -376,11 +404,17 @@ export interface NeedCounts {
   angles: number;
 }
 
+/** A scope's needs, and the same split by the funnel stage of their question. */
+export interface StagedNeedCounts extends NeedCounts {
+  /** A stage with no needs is left out; a need at no stage counts in none. */
+  stages?: Partial<Record<FunnelStage, NeedCounts>>;
+}
+
 /** What "+ New" can still write for, read when its dialog opens. */
-export interface OpportunityAvailability extends NeedCounts {
+export interface OpportunityAvailability extends StagedNeedCounts {
   needs: number;
   /** Per topic id, and `none` for prompts without a topic. */
-  topics: Record<string, NeedCounts>;
+  topics: Record<string, StagedNeedCounts>;
   /** Prompt id → the open opportunity its need already has. */
   promptOpportunity: Record<string, string>;
 }
@@ -401,6 +435,28 @@ export async function getOpportunityAvailability(
   }
 
   return res.json();
+}
+
+/**
+ * Whether the brand's opportunities are a Preview, ranked on demand in its
+ * first week, or were firmed up lately and what moved (maturity.ts). Null
+ * when there is nothing to say, and when it can't be read: the notice is an
+ * aside, never a reason for the page to fail.
+ */
+export async function getOpportunityMaturity(brandId: string): Promise<OpportunityMaturity | null> {
+  const session = await sessionOrNull();
+  if (!session) return null;
+  try {
+    const res = await fetch(`${AEO_SERVER_URL}/api/content/brand/${brandId}/maturity`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${session.access_token}` },
+    });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { notice?: OpportunityMaturity | null };
+    return body.notice ?? null;
+  } catch {
+    return null;
+  }
 }
 
 export async function getOpportunity(id: string): Promise<ContentOpportunity> {
@@ -433,21 +489,6 @@ export async function getOpportunityBasket(id: string): Promise<OpportunityBaske
   }
 
   return res.json();
-}
-
-/**
- * An opportunity's volume: its question's, the prompt it is shown with
- * (question-volume.ts). Null when the prompt isn't the brand's or has none.
- */
-export async function getQuestionVolume(
-  brandId: string,
-  promptId: string,
-): Promise<QuestionVolume | null> {
-  const supabase = await createClient();
-  // Imported here: the admin client is created at module load and needs the
-  // service-role env, which only this read uses (as tracking.ts does).
-  const { readQuestionVolume } = await import('@/lib/content/question-volume-read');
-  return readQuestionVolume(supabase, brandId, promptId);
 }
 
 export interface BriefQuota extends NoPlanMark {
@@ -620,6 +661,102 @@ export async function testWebhook(
   return res.json();
 }
 
+/**
+ * The brand's latest webhook sends (#3468), newest first, from the last 30
+ * days. Read as the person (RLS): another workspace's brand reads as none.
+ */
+export async function getWebhookDeliveries(brandId: string): Promise<WebhookDeliverySummary[]> {
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from('webhook_deliveries')
+    .select('id, event, status_code, error, duration_ms, created_at, redelivery_of')
+    .eq('brand_id', brandId)
+    .gte('created_at', deliveriesSince())
+    .order('created_at', { ascending: false })
+    .limit(WEBHOOK_DELIVERY_LIST_LIMIT);
+  if (error) throw new Error(error.message);
+  return (data ?? []).map(toDeliverySummary);
+}
+
+/** One send with its body and answer, as the person may read it (RLS); null when not theirs. */
+export async function getWebhookDelivery(
+  brandId: string,
+  deliveryId: string,
+): Promise<WebhookDeliveryDetail | null> {
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from('webhook_deliveries')
+    .select(
+      'id, event, status_code, error, duration_ms, created_at, redelivery_of, url_host, payload, response_excerpt',
+    )
+    .eq('brand_id', brandId)
+    .eq('id', deliveryId)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return data ? toDeliveryDetail(data) : null;
+}
+
+/** Why the API didn't resend: not an admin or manager, the webhook is off, the body wasn't kept… */
+export type WebhookResendFailure =
+  | 'forbidden'
+  | 'webhook_inactive'
+  | 'payload_not_kept'
+  | 'not_found'
+  | ApiFailure;
+
+export interface WebhookResendResult {
+  success: boolean;
+  /** The webhook's HTTP status; 0 when it wasn't reached or nothing was sent. */
+  status: number;
+  /** The new send's id, when one was made. */
+  deliveryId?: string;
+  error?: string;
+  location?: string;
+  failure?: WebhookResendFailure;
+}
+
+/**
+ * Resend a kept webhook delivery (#3468). The API checks the delivery is the
+ * caller's workspace's and brand's, and that the caller can edit its webhook.
+ */
+export async function resendWebhookDelivery(
+  brandId: string,
+  deliveryId: string,
+): Promise<WebhookResendResult> {
+  await assertWritable({ brandId });
+  const session = await sessionOrNull();
+  if (!session) return { success: false, status: 0, failure: 'session' };
+
+  const res = await fetch(
+    `${AEO_SERVER_URL}/api/content/webhook-deliveries/${encodeURIComponent(deliveryId)}/resend`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${session.access_token}`,
+      },
+      body: JSON.stringify({}),
+    },
+  );
+
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    const known: Record<string, WebhookResendFailure> = {
+      forbidden: 'forbidden',
+      webhook_inactive: 'webhook_inactive',
+      payload_not_kept: 'payload_not_kept',
+      delivery_not_found: 'not_found',
+    };
+    return {
+      success: false,
+      status: 0,
+      failure: known[body.code] ?? apiFailure(res.status, body),
+    };
+  }
+
+  return res.json();
+}
+
 export async function bulkUpdateStatus(
   ids: string[],
   status: string,
@@ -774,6 +911,8 @@ export async function saveWebhookConfig(
     'daily_pulse.created',
     'action_task.sent',
     'content_draft.sent',
+    'tracking_run.completed',
+    'change_alert.detected',
   ];
   const events = Array.from(new Set(config.events)).filter((event) =>
     allowedEvents.includes(event),

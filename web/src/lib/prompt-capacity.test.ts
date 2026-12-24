@@ -90,6 +90,22 @@ describe('waitOverCapacity', () => {
     expect(row('theirs').is_active).toBe(true);
   });
 
+  it('counts a weekly prompt a fifth only where the plan has weekly tracking (00659)', async () => {
+    vi.stubEnv('NEXT_PUBLIC_IS_CLOUD', 'true');
+    try {
+      for (const id of ['mid', 'new']) Object.assign(row(id), { tracking_frequency: 'weekly' });
+      // Growth: old 2 + mid 0.2 + new 0.2 fit in 3.
+      db.tables.organizations = [{ id: ORG, plan: 'growth', weekly_tracking: null }];
+      await expect(waitOverCapacity(ORG, 3, NOW)).resolves.toBe(0);
+      // Staff turned it off: they count as daily again, 4 past 3.
+      db.tables.organizations = [{ id: ORG, plan: 'growth', weekly_tracking: 'off' }];
+      await expect(waitOverCapacity(ORG, 3, NOW)).resolves.toBe(1);
+      expect(row('new').is_active).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('changes nothing within the limit, or on an unlimited plan', async () => {
     await expect(waitOverCapacity(ORG, 4, NOW)).resolves.toBe(0);
     await expect(waitOverCapacity(ORG, -1, NOW)).resolves.toBe(0);
@@ -160,5 +176,21 @@ describe('waitOverSlots', () => {
     await expect(waitOverSlots(ORG, undefined, NOW)).resolves.toBe(0);
     db.tables.prompts = db.tables.prompts.filter((r) => r.id !== 'grok');
     await expect(waitOverSlots(ORG, { 'chatgpt-web': 250, 'claude-web': 2 }, NOW)).resolves.toBe(0);
+  });
+});
+
+describe('runs per day when the plan shrinks (00638)', () => {
+  it('counts each run of a prompt on more than one', () => {
+    // 3 runs × 2 locations = 6, plus 1: past 6, the newest waits.
+    expect(
+      promptsToWait(
+        [
+          { id: 'new', regions: ['TR'] },
+          { id: 'old', regions: ['TR', 'DE'], daily_runs: 3 },
+        ],
+        6,
+      ),
+    ).toEqual(['new']);
+    expect(promptsToWait([{ id: 'only', regions: ['TR'], daily_runs: 4 }], 3)).toEqual(['only']);
   });
 });

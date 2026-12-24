@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { useTranslations } from 'next-intl';
+import { useFormatter, useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 import { Link, usePathname, useRouter } from '@/i18n/navigation';
 import { BRANDS_SETTINGS_PATH, brandPagePath, brandSettingsPath } from '@/lib/brand-path';
@@ -9,11 +9,14 @@ import { PORTFOLIO_PATH, accountBrands, hasPortfolio } from '@/lib/portfolio';
 import type { Brand } from '@/types';
 import { useBrandStore } from '@/stores/use-brand-store';
 import { useUserRole } from '@/hooks/use-user-role';
+import { useBrandShine } from '@/hooks/use-brand-shine';
 import { useUpgradeGate } from '@/components/providers/upgrade-gate';
 import { useDemoBrand } from '@/components/providers/demo-brand-provider';
 import { usePlanContext } from '@/components/providers/plan-provider';
 import { getBrandById, getBrandRoom } from '@/lib/actions/brand';
 import type { BrandRoom } from '@/lib/brand-room';
+import { getPitchRoom, type PitchRoom } from '@/lib/actions/pitch-projects';
+import { pitchState } from '@/lib/pitch-projects';
 import { AddBrandLimitDialog } from './add-brand-limit-dialog';
 import { setDemoHidden } from '@/lib/demo/demo-client';
 import { useExploreDemo } from '@/hooks/use-explore-demo';
@@ -30,7 +33,17 @@ import {
 import { BrandAvatar } from '@/components/brand-avatar';
 import { cn } from '@/lib/utils';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { Check, ChevronsUpDown, Eye, EyeOff, LayoutGrid, Plus, Settings } from 'lucide-react';
+import {
+  Briefcase,
+  Check,
+  ChevronsUpDown,
+  Eye,
+  EyeOff,
+  LayoutGrid,
+  Plus,
+  Presentation,
+  Settings,
+} from 'lucide-react';
 
 interface BrandSwitcherProps {
   collapsed?: boolean;
@@ -69,6 +82,8 @@ export function BrandSwitcher({ collapsed = false, onOpenChange, onNavigate }: B
   const activeBrand = brands.find((b) => b.id === activeBrandId) ?? null;
   const portfolio = hasPortfolio(brands);
   const onPortfolio = portfolio && pathname === PORTFOLIO_PATH;
+  // Your brand, not Portfolio's "All brands", gets the light.
+  const shine = useBrandShine('sidebar', Boolean(activeBrand) && !onPortfolio);
 
   const go = (href: string) => {
     onNavigate?.();
@@ -96,6 +111,35 @@ export function BrandSwitcher({ collapsed = false, onOpenChange, onNavigate }: B
     if (room.full) setFullRoom(room);
     else go('/dashboard/brands/new');
   };
+  // Pitch projects (00677): offered on a plan that has them, to whoever adds
+  // brands, with what is left, read each time the menu opens.
+  const tPitch = useTranslations('pitchProjects.switcher');
+  const [pitchRoom, setPitchRoom] = useState<PitchRoom | null>(null);
+  const openChange = (open: boolean) => {
+    onOpenChange?.(open);
+    if (open && canManage && !isLocked) {
+      getPitchRoom()
+        .then(setPitchRoom)
+        .catch(() => setPitchRoom(null));
+    }
+  };
+  const pitchOffered = pitchRoom !== null && pitchRoom.refusal !== 'not_offered';
+  const pitchLine = pitchRoom
+    ? tPitch(
+        pitchRoom.refusal === 'running_full'
+          ? 'runningFull'
+          : pitchRoom.refusal === 'month_full'
+            ? 'monthFull'
+            : 'room',
+        {
+          running: pitchRoom.usage.running,
+          atOnce: pitchRoom.limits.atOnce,
+          started: pitchRoom.usage.startedThisMonth,
+          perMonth: pitchRoom.limits.perMonth,
+        },
+      )
+    : '';
+  const activePitch = pitchState(activeBrand?.pitchExpiresAt);
   const limitDialog = (
     <AddBrandLimitDialog
       room={fullRoom}
@@ -168,17 +212,18 @@ export function BrandSwitcher({ collapsed = false, onOpenChange, onNavigate }: B
 
   return (
     <div className="flex items-center gap-1">
-      <DropdownMenu onOpenChange={onOpenChange}>
+      <DropdownMenu onOpenChange={openChange}>
         <DropdownMenuTrigger
           className={cn(
-            'flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-2 text-sm transition-colors hover:bg-sidebar-accent focus-visible:outline-none',
+            'brand-shine flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-2 text-sm transition-colors hover:bg-sidebar-accent focus-visible:outline-none',
             collapsed && 'justify-center px-0',
           )}
           aria-label={t('switchBrand')}
+          {...shine}
         >
           {onPortfolio ? (
             <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border bg-background">
-              <LayoutGrid className="h-3.5 w-3.5" />
+              <Briefcase className="h-3.5 w-3.5" />
             </span>
           ) : activeBrand ? (
             <BrandAvatar
@@ -195,8 +240,26 @@ export function BrandSwitcher({ collapsed = false, onOpenChange, onNavigate }: B
 
           {!collapsed && (
             <>
-              <span className="flex-1 truncate text-start text-sm font-medium">
-                {onPortfolio ? t('portfolio.allBrands') : (activeBrand?.name ?? t('selectBrand'))}
+              <span className="flex min-w-0 flex-1 flex-col text-start">
+                <span className="truncate text-sm font-medium">
+                  {onPortfolio ? t('portfolio.allBrands') : (activeBrand?.name ?? t('selectBrand'))}
+                </span>
+                {/* A pitch project says so under its name, never cutting it short. */}
+                {!onPortfolio && activePitch.kind !== 'brand' && (
+                  <span
+                    data-slot="pitch-active-badge"
+                    className={cn(
+                      'truncate text-[11px] font-medium',
+                      activePitch.kind === 'running'
+                        ? 'text-sky-700 dark:text-sky-400'
+                        : 'text-amber-700 dark:text-amber-400',
+                    )}
+                  >
+                    {activePitch.kind === 'running'
+                      ? tPitch('activeRunning', { count: activePitch.daysLeft })
+                      : tPitch('ended')}
+                  </span>
+                )}
               </span>
               <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
             </>
@@ -218,7 +281,7 @@ export function BrandSwitcher({ collapsed = false, onOpenChange, onNavigate }: B
               className="flex items-center gap-2"
             >
               <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md border">
-                <LayoutGrid className="h-3 w-3" />
+                <Briefcase className="h-3 w-3" />
               </div>
               <div className="flex-1 overflow-hidden">
                 <p className="truncate text-sm font-medium">{t('portfolio.allBrands')}</p>
@@ -256,6 +319,22 @@ export function BrandSwitcher({ collapsed = false, onOpenChange, onNavigate }: B
                 <Plus className="h-3 w-3" />
               </div>
               <span className="text-sm">{t('addBrand')}</span>
+            </DropdownMenuItem>
+          )}
+          {canManage && pitchOffered && (
+            <DropdownMenuItem
+              data-action="pitch.new"
+              onClick={() => go('/dashboard/brands/new?pitch=1')}
+              disabled={pitchRoom?.refusal !== null}
+              className="flex items-center gap-2 text-muted-foreground"
+            >
+              <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md border">
+                <Presentation className="h-3 w-3" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm">{tPitch('new')}</p>
+                <p className="truncate text-[11px]">{pitchLine}</p>
+              </div>
             </DropdownMenuItem>
           )}
           {canManage && demoBrand && (
@@ -324,16 +403,27 @@ export function BrandSwitchItems({
 }) {
   const t = useTranslations('brands');
   const tDemo = useTranslations('demo.switcher');
+  const tPitch = useTranslations('pitchProjects.switcher');
+  const format = useFormatter();
   const { neverSubscribed } = useDemoBrand();
   const { subscriptionActive } = usePlanContext();
   const untracked = neverSubscribed && !subscriptionActive;
   return brands.map((brand) => {
     const isActive = brand.id === currentId;
+    const domain = brand.domains.find((d) => d.isPrimary)?.domain;
+    // A pitch project (00677): its days left, or the day it is deleted.
+    const pitch = pitchState(brand.pitchExpiresAt);
     const subline = brand.isDemo
       ? tDemo('sampleData')
       : untracked
         ? tDemo('notTracked')
-        : brand.domains.find((d) => d.isPrimary)?.domain;
+        : pitch.kind === 'running'
+          ? tPitch('runningSub', { count: pitch.daysLeft, domain: domain ?? '' })
+          : pitch.kind === 'ended'
+            ? tPitch('endedSub', {
+                date: format.dateTime(pitch.deletesAt, { month: 'short', day: 'numeric' }),
+              })
+            : domain;
 
     return (
       <DropdownMenuItem
@@ -351,7 +441,17 @@ export function BrandSwitchItems({
         <div className="flex-1 overflow-hidden">
           <p className="flex items-center gap-1.5 truncate text-sm font-medium">
             <span className="truncate">{brand.name}</span>
-            {!brand.isActive && (
+            {pitch.kind === 'running' && (
+              <span className="shrink-0 rounded bg-sky-500/15 px-1 py-px text-[9px] font-medium uppercase tracking-wide text-sky-700 dark:text-sky-400">
+                {tPitch('badge')}
+              </span>
+            )}
+            {pitch.kind === 'ended' && (
+              <span className="shrink-0 rounded bg-amber-500/15 px-1 py-px text-[9px] font-medium uppercase tracking-wide text-amber-700 dark:text-amber-400">
+                {tPitch('ended')}
+              </span>
+            )}
+            {!brand.isActive && pitch.kind === 'brand' && (
               <span className="shrink-0 rounded bg-amber-500/15 px-1 py-px text-[9px] font-medium uppercase tracking-wide text-amber-700 dark:text-amber-400">
                 {t('paused')}
               </span>

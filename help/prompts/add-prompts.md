@@ -1,17 +1,17 @@
 ---
 title: Add prompts to track
 route: /dashboard/prompts/tracked
-keywords: [add prompt, bulk import, paste prompts, track prompts, new prompt, generate by topic, track now]
+keywords: [prompt library, from the library, industry prompts, ready-made prompts, pick platforms, which platforms, every add asks, platform window, track on, bulk import platforms, drop a platform, add prompt, bulk import, csv import, paste prompts, prompt tags, track prompts, new prompt, generate by topic, track now]
 synonyms: [add a question, add queries, track a search]
 plan: all
-updated: 2026-12-01
-last_checked: 2026-12-01
+updated: 2026-12-23
+last_checked: 2026-12-22
 owner: Cihan
-app_version: 0.3.0
+app_version: 0.4.0
 approved: true
 sources: [docs/guides/prompts.mdx]
 ---
-A prompt is a question Ansvisor asks the AI engines for your brand every day, such as "best project management tool for agencies". Its answers show where your brand is named and cited. You can add prompts one at a time, many at once, or from suggestions. Admins and managers can add prompts.
+A prompt is a question Ansvisor asks the AI engines for your brand every day, such as "best project management tool for agencies". Its answers show where your brand is named and cited. You can add prompts one at a time, many at once, from the prompt library, or from suggestions. Admins and managers can add prompts.
 
 ## Add a topic first
 
@@ -19,17 +19,33 @@ Prompts are grouped under topics, so a brand needs at least one topic before it 
 
 ## Add one prompt
 
-On **Prompts › Tracked Prompts**, click **Add prompt**. On the **Single** tab, type the question and pick its topic, platforms and AI models. **Add to list** queues several, and **Save & close** or **Save & add more** saves them. After **Save & add more**, the cursor is back in the question box and the topic stays as picked, ready for the next one. It is tracked in the brand's location; add more later with **Track in more locations**.
+On **Prompts › Tracked Prompts**, click **Add prompt**. On the **Single** tab, type the question and pick its topic, platforms and AI models. If it looks similar to a tracked or queued prompt, Ansvisor warns you with **Skip** or **Add anyway**. **Add to list** queues several, and **Save & close** or **Save & add more** saves them. After **Save & add more**, the cursor is back in the question box and the topic stays as picked, ready for the next one. It is tracked in the brand's location; add more later with **Track in more locations**.
 
 ## Add many at once
 
-In the same dialog, open the **Bulk import** tab. Upload a one-column Excel or CSV file of prompts, or paste them in the **Paste prompts** box, one per line; either takes up to 1,000. A preview marks each row **Valid**, **Duplicate** or **Error**, and the valid rows are imported; past your plan's limit, the rest are saved as **Waiting · plan full**. They get the platforms and models picked in the dialog, the **Topic** picked for the batch (**No topic** unless you pick one) and the brand's location. Change a prompt's topic later from its **Edit**, and add locations with **Track in more locations**.
+In the same dialog, open **Bulk import**. Upload an Excel or CSV file with a **Prompt** column, or paste prompts one per line; either takes up to 10,000. Optional **Topic** and **Tags** columns go with each row (separate tags with commas); **Download template** includes all three. A preview marks each row **Valid**, **Duplicate** or **Error**, skipping exact repeats. Likely near-duplicates show **Looks like** with **Skip** or **Add anyway** without blocking import; **Skip all similar** skips them all, also those past the preview's first 500 rows. Valid rows import 500 at a time, then a summary counts what was added, waits or was skipped. If an import stops partway, earlier prompts stay saved: import the file again for the rest. Past your plan's limit, prompts save as **Waiting · plan full**. Rows use your brand location; rows without a topic take the batch's **Topic**.
+
+## Add from the library
+
+In the same dialog, open **From the library** for ready-made prompts by industry, such as SaaS, travel or fintech. Pick an **Industry** to preview its prompts, each marked Learn, Compare or Choose; the stage buttons show one stage at a time. Your brand's name is filled in. Type a **Category**, what you sell in a few words, to fill the prompts that name one: until then they say **Needs a category**. Prompts you already track say **Already tracked** and can't be picked.
+
+Tick the prompts that fit, or the box at the top for every prompt shown. **Topic** keeps the library's topics, adding any your brand lacks, or puts every prompt under one of yours. Drop platforms under **Track on**, then click **Add**. Nothing is added before that. Past your plan's limit, prompts save as **Waiting · plan full**. The library is open: anyone can add an industry on GitHub.
+
+## Pick the platforms before importing
+
+Above **Import**, **Track on** shows every platform your plan includes, each picked, as a chip. Click a chip's **×** to drop it, or its **+** to bring it back. The prompts are tracked only on the platforms left, and nothing is imported until you click **Import**.
 
 ## Add from suggestions
 
-Switch the list to **Suggestions**, beside the date range. Add one suggestion with its **+** button, or every listed one with **Add All**. Click the pencil beside a suggestion to edit its words first.
+Switch the list to **Suggestions**, beside the date range. Add one suggestion with its **+** button, or every listed one with **Track All**. Click the pencil beside a suggestion to edit its words first.
 
 To get prompts for chosen topics, click **By topic**, pick topics, and Ansvisor writes 5 prompts for each. Review and edit them at the top of the list, then click **Add selected**.
+
+## You pick the platforms every time
+
+Before any new prompt is tracked, Ansvisor asks which platforms. This covers a suggestion's **+**, **Track All**, **Track** on Opportunities, a Playbook step, Today's cards, a topic's prompt ideas, People Also Ask, a fan-out query, a site audit and a page's prompts on Traffic. A window lists every platform your plan includes, all picked, each a chip. Click a chip's **×** to drop it, or its **+** to bring it back. Nothing is tracked until you click **Track**; **Cancel** adds nothing.
+
+In Chat, the assistant says which platforms it will use, every one your plan includes unless you drop some, before you approve the add.
 
 ## When the first results come
 

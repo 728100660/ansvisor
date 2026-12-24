@@ -1,4 +1,12 @@
 {
+  "invite": {
+    "subject": "Você foi convidado para entrar em {workspace} no Ansvisor",
+    "title": "Entre em {workspace} no Ansvisor",
+    "bodyBy": "{inviter} convidou você para entrar em {workspace} no Ansvisor. Entre com este endereço de e-mail para aceitar.",
+    "body": "Você foi convidado para entrar em {workspace} no Ansvisor. Entre com este endereço de e-mail para aceitar.",
+    "button": "Aceitar o convite",
+    "footer": "O convite é válido por 7 dias. Se você não o esperava, pode ignorar este e-mail."
+  },
   "firstResults": {
     "subject": "Seus primeiros resultados estão prontos: {brand}",
     "title": "Seus primeiros resultados estão prontos",
@@ -84,6 +92,14 @@
       "more": "e mais {count}",
       "button": "{count, plural, one {Abrir a auditoria} many {Abrir Auditoria do site} other {Abrir Auditoria do site}}"
     },
+    "threshold": {
+      "subject": "{brand}: pontuação de Visibilidade {score}, abaixo do seu limite de {threshold}",
+      "title": "A pontuação de Visibilidade de {brand} caiu abaixo de {threshold}",
+      "line": "A pontuação de Visibilidade de {brand} nos últimos 7 dias é {score}, abaixo do limite de alerta de {threshold} definido para esta marca.",
+      "once": "Você não receberá isto de novo enquanto a pontuação ficar abaixo de {threshold}. Quando ela voltar a {threshold} ou mais, a próxima queda será avisada novamente.",
+      "button": "Abrir Visibilidade da marca",
+      "why": "Você recebe este e-mail porque o alerta de pontuação de Visibilidade está ativado para {brand}."
+    },
     "runs": {
       "subjectOne": "{brand}: {agent} {status}",
       "subjectMany": "{brand}: {count, plural, one {# execução de agente terminou} many {# execuções de agentes terminaram} other {# execuções de agentes terminaram}}",
@@ -116,6 +132,49 @@
       "button": "Abrir Biblioteca › Em revisão",
       "why": "Você recebe este e-mail porque escolheu receber avisos sobre rascunhos aguardando sua revisão."
     },
+    "monthly": {
+      "eyebrow": "Seu mês na IA · {month}",
+      "titleUpPassed": "{brand} subiu {change} pontos e passou {count, plural, one {# concorrente} many {# concorrentes} other {# concorrentes}} em {month}",
+      "titleUp": "{brand} subiu {change} pontos nas respostas da IA em {month}",
+      "titleDown": "A visibilidade de {brand} caiu {change} pontos em {month}",
+      "titleSame": "{brand} manteve seu lugar nas respostas da IA em {month}",
+      "titleFirst": "{brand} marcou {score} nas respostas da IA em {month}",
+      "lead": "Como as respostas da IA citaram {brand} no mês passado, em relação a {month}.",
+      "leadFirst": "Primeiro mês de {brand}: ainda não há um mês anterior para comparar.",
+      "visibility": "Pontuação de visibilidade",
+      "pointsUp": "▲ +{change} pts",
+      "pointsDown": "▼ −{change} pts",
+      "same": "Igual a {month}",
+      "rankLabel": "Entre concorrentes",
+      "rank": "#{rank} de {of}",
+      "rankUp": "▲ de #{rank}",
+      "rankDown": "▼ de #{rank}",
+      "rankSame": "Mesma posição",
+      "connect": "Conectar",
+      "revenue": "Receita da IA",
+      "pctUp": "▲ {pct}",
+      "pctDown": "▼ {pct}",
+      "moved": "O que fez a diferença",
+      "provenOne": "1 mudança com efeito comprovado: {title}, {effect} pts em relação a prompts semelhantes.",
+      "provenMany": "{count, plural, one {# mudança} many {# mudanças} other {# mudanças}} com efeito comprovado, {average} pts em média em relação a prompts semelhantes: {items}.",
+      "provenItem": "{title} {effect} pts",
+      "provenOpen": "Ver o que funcionou",
+      "shippedBoth": "{count, plural, one {# mudança publicada} many {# mudanças publicadas} other {# mudanças publicadas}}: {automatic} automaticamente, {team} pela sua equipe.",
+      "shippedTeam": "{count, plural, one {# mudança publicada} many {# mudanças publicadas} other {# mudanças publicadas}} pela sua equipe.",
+      "shippedAuto": "{count, plural, one {# mudança publicada} many {# mudanças publicadas} other {# mudanças publicadas}} automaticamente.",
+      "measuring": "{count, plural, one {# ainda está} many {# ainda estão} other {# ainda estão}} em medição.",
+      "rivals": "Concorrentes",
+      "youPassed": "Você passou {names}.",
+      "passedYou": "{names} passou você.",
+      "nextTitle": "Próxima meta",
+      "next": "Passe {name} (#{rank}): faltam {gap} pts.",
+      "nextOpen": "Ver onde eles vencem",
+      "keepLead": "Você é o #1. O mais próximo é {name}, {gap} pts atrás.",
+      "keepLeadOpen": "Ver",
+      "button": "Abrir o relatório de uma página",
+      "why": "No dia 1º de cada mês, o mês passado de {brand}.",
+      "whyOutside": "A equipe de {brand} envia isto para você no dia 1º de cada mês."
+    },
     "summary": {
       "subject": "Sua semana no Ansvisor",
       "subjectWith": "Sua semana no Ansvisor: {title}",
@@ -145,6 +204,35 @@
       "lost": "{losses, plural, one {# espaço perdido} many {# espaços perdidos} other {# espaços perdidos}} nas respostas de IA, em {prompts, plural, one {# prompt} many {# prompts} other {# prompts}}, em relação à semana anterior.",
       "lostRival": "{rival} ficou com a maior parte.",
       "lostOpen": "Ver quais",
+      "rivals": "Concorrentes:",
+      "rivalsPassedOne": "{name} passou você ({theirs} vs. seus {yours}).",
+      "rivalsPassedMany": "{names} passaram você ({name} {theirs} vs. seus {yours}).",
+      "rivalsYouPassedOne": "Você passou {name} ({yours} vs. {theirs}).",
+      "rivalsYouPassedMany": "Você passou {names} (seus {yours} vs. {name} {theirs}).",
+      "rivalsTwo": "{first} e {second}",
+      "rivalsMore": "{first}, {second} e mais {more}",
+      "rivalsRecover": "Recuperar",
+      "rivalsSee": "Ver",
+      "provenVisibility": "Comprovado esta semana: “{title}” aumentou a visibilidade em {effect} pontos frente a prompts inalterados.",
+      "provenCitations": "Comprovado esta semana: “{title}” aumentou as citações em {effect} pontos frente a prompts inalterados.",
+      "provenInterval": "(faixa de 90%: {low} a {high})",
+      "provenMore": "{count, plural, one {Mais # mudança também foi comprovada.} many {Mais # mudanças também foram comprovadas.} other {Mais # mudanças também foram comprovadas.}}",
+      "provenOpen": "Ver a prova",
+      "setup": "{count, plural, one {Nesta semana, # visita veio da IA.} many {Nesta semana, # visitas vieram da IA.} other {Nesta semana, # visitas vieram da IA.}} Ative as conversões para ver quantas preencheram um formulário ou fizeram um pedido",
+      "setupOpen": "Configurar (sem código, 3 minutos)",
+      "revenue": "Nesta semana a IA trouxe {facts}.",
+      "revenueOrders": "{count, plural, one {# pedido} many {# pedidos} other {# pedidos}}",
+      "revenueOrdersMoney": "{count, plural, one {# pedido} many {# pedidos} other {# pedidos}}, {amount}",
+      "revenueOrdersMore": "{count, plural, one {# pedido} many {# pedidos} other {# pedidos}}, {amount} e mais {more, plural, one {# moeda} many {# moedas} other {# moedas}}",
+      "revenuePurchases": "{count, plural, one {# compra} many {# compras} other {# compras}} no Google Analytics",
+      "revenuePurchasesMoney": "{count, plural, one {# compra} many {# compras} other {# compras}} no Google Analytics, {amount} em receita",
+      "revenueForms": "{count, plural, one {# formulário} many {# formulários} other {# formulários}}",
+      "revenueKeyEvents": "{count, plural, one {# evento principal} many {# eventos principais} other {# eventos principais}} no Google Analytics",
+      "revenueWon": "{count, plural, one {# negócio ganho} many {# negócios ganhos} other {# negócios ganhos}}",
+      "revenueWonMoney": "{count, plural, one {# negócio ganho} many {# negócios ganhos} other {# negócios ganhos}} ({amount})",
+      "revenueOpened": "{count, plural, one {# novo negócio} many {# novos negócios} other {# novos negócios}}",
+      "revenueBefore": "(semana anterior: {value})",
+      "revenueOpen": "Ver o livro",
       "actions": "Ações",
       "dueOrLate": "com vencimento ou atrasadas",
       "drafts": "Rascunhos",
@@ -278,6 +366,17 @@
       "competitorCrossed": "{competitor} ultrapassou sua pontuação de visibilidade nos últimos 7 dias ({competitorRate} vs {brandRate})",
       "lostCitations": "O prompt de alto volume “{prompt}” deixou de citar você por 3 execuções seguidas"
     },
+    "rivals": {
+      "title": "⇄ Concorrentes nesta semana",
+      "rank": "Você está em #{rank} de {of} no ranking (#{prevRank} na semana anterior).",
+      "rankSame": "Você está em #{rank} de {of} no ranking, como na semana anterior.",
+      "passedYou": "Passou você: {competitor}, {theirs} vs. seus {yours}",
+      "youPassed": "Você passou: {competitor}, seus {yours} vs. {theirs} deles",
+      "next": "Próximo a passar: {competitor} (#{rank}), {gap} pts à frente",
+      "lead": "Você lidera o ranking. {competitor} está {gap} pts atrás.",
+      "recover": "Recupere o terreno perdido para {competitor}",
+      "see": "Ver a comparação"
+    },
     "lost": {
       "title": "↘ Perdidos nesta semana",
       "summary": "Você perdeu {losses, plural, one {# espaço} many {# espaços} other {# espaços}} nas respostas de IA, em {prompts, plural, one {# prompt} many {# prompts} other {# prompts}}. Um espaço é um prompt em um mecanismo de IA que mencionava você nos 7 dias anteriores e que, nos últimos 7 dias, não menciona mais ou menciona você 2 ou mais posições abaixo.",
@@ -371,8 +470,7 @@
       "eyebrow": "{count} ideias para {brand}",
       "title": "Perguntas que seus clientes fazem à IA. {brand} está na resposta?",
       "intro": "Escolhemos {count} perguntas que as pessoas fazem ao ChatGPT, ao Gemini e ao Google AI sobre empresas como a sua. Aqui estão {shown}:",
-      "tableHead": "Top {shown} de {count} · buscas mensais em IA estimadas",
-      "perMonth": "/mês",
+      "tableHead": "Top {shown} de {count} · maior demanda primeiro",
       "more": "+ {more} outras esperando na sua lista",
       "button": "Ver todas as {count} ideias →",
       "note": "Adicione as que quiser com um clique. Atualize a lista quando quiser para encontrar novas oportunidades de crescimento."
@@ -495,5 +593,72 @@
       "button": "Escolha seu plano →",
       "offerNote": "Oferta limitada: {percent}% de desconto no primeiro mês dos planos mensais. Não precisa de código."
     }
+  },
+  "answerExport": {
+    "subject": "Sua exportação de respostas de {brand} está pronta",
+    "title": "Sua exportação de respostas de {brand} está pronta",
+    "details": "De {from} a {to} · {rows} respostas · {size} · {format}, compactado (.gz)",
+    "keep": "Baixe em Visibilidade › Exportar › Minhas exportações. O arquivo fica disponível por {days} dias.",
+    "open": "Abrir minhas exportações",
+    "footer": "Você recebeu este e-mail porque iniciou esta exportação no Ansvisor."
+  },
+  "accountExport": {
+    "subject": "Sua exportação de dados de {workspace} está pronta",
+    "title": "Sua exportação de dados de {workspace} está pronta",
+    "details": "{brands} marcas · {rows} linhas · {size}, em .zip",
+    "keep": "Baixe em Configurações › Organização › Exportar seus dados. O arquivo fica disponível por {days} dias.",
+    "open": "Abrir configurações",
+    "footer": "Você recebeu este e-mail porque iniciou esta exportação de dados no Ansvisor."
+  },
+  "trialBilling": {
+    "manage": "Gerenciar",
+    "billing": "Cobrança",
+    "extended": {
+      "subject": "Seu teste agora vai até {date}",
+      "preheader": "US$ 0 hoje. Avisamos 3 dias antes de o seu plano começar.",
+      "eyebrow": "Teste estendido",
+      "title": "Mais {days} dias, por nossa conta",
+      "limits": "Seu teste gratuito agora vai até {date}. O Ansvisor acompanha até {prompts} prompts em {platforms, plural, one {# plataforma} many {# plataformas} other {# plataformas}}.",
+      "charge": "Você não pagou nada hoje. O {plan} começa em {date} e {amount} será cobrado no seu cartão.",
+      "chargeNoAmount": "Você não pagou nada hoje. O {plan} começa em {date} no seu cartão.",
+      "cancel": "Enviamos um e-mail 3 dias antes. Não é para você? Cancele antes de {date} em Configurações › Cobrança e nada é cobrado.",
+      "why": "Você recebe este e-mail porque um cartão foi adicionado ao seu teste gratuito do Ansvisor."
+    },
+    "planStarts": {
+      "subject": "Seu plano {plan} começa em {date}",
+      "preheader": "Nada a fazer para continuar acompanhando. Cancele antes de {date} se não for para você.",
+      "eyebrow": "O plano começa em 3 dias",
+      "title": "Seu plano começa em {date}",
+      "ends": "Seu teste de {total} dias termina em {days, plural, one {# dia} many {# dias} other {# dias}}.",
+      "chargeCard": "Então o {plan} começa e {amount} será cobrado no cartão final {last4}.",
+      "chargeAmount": "Então o {plan} começa e {amount} será cobrado no seu cartão.",
+      "chargePlain": "Então o {plan} começa no seu cartão.",
+      "result": "Nesta semana a IA citou {brand} em {mentions, plural, one {# resposta} many {# respostas} other {# respostas}}.",
+      "resultMore": "Nesta semana a IA citou {brand} em {mentions, plural, one {# resposta} many {# respostas} other {# respostas}}, {more} a mais que na sua primeira semana.",
+      "see": "Ver resultados",
+      "cancel": "Não é para você? Cancele antes de {date} em Configurações › Cobrança.",
+      "why": "Você recebe este e-mail porque seu teste do Ansvisor termina em breve e seu plano começa no seu cartão."
+    }
+  },
+  "pitchProjects": {
+    "ending": {
+      "subject": "Seu projeto de pitch para {brand} termina em {date}",
+      "title": "Seu projeto de pitch para {brand} termina em {date}",
+      "body": "O monitoramento para nessa data. As respostas, relatórios e link de compartilhamento ficam por 14 dias e depois o projeto é excluído."
+    },
+    "ended": {
+      "subject": "Seu projeto de pitch para {brand} terminou",
+      "title": "Seu projeto de pitch para {brand} terminou",
+      "body": "O monitoramento parou. As respostas, relatórios e link de compartilhamento ficam até {date} e depois o projeto é excluído."
+    },
+    "deleting": {
+      "subject": "Seu projeto de pitch para {brand} será excluído em {date}",
+      "title": "Seu projeto de pitch para {brand} será excluído em {date}",
+      "body": "Nessa data, as respostas, relatórios e link de compartilhamento são removidos e não podem ser recuperados."
+    },
+    "convert": "Ganhou o cliente? Converta em marca para manter tudo e continuar monitorando. Ele usa uma das marcas do seu plano.",
+    "button": "Abrir o Ansvisor",
+    "open": "Abrir o Ansvisor",
+    "why": "Você recebe isto porque você ou sua equipe iniciaram este projeto de pitch."
   }
 }

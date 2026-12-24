@@ -37,14 +37,18 @@ vi.mock('next/navigation', async (importOriginal) => ({
 }));
 const saveReportPdf = vi.hoisted(() => vi.fn());
 vi.mock('./_save-pdf', () => ({ saveReportPdf }));
-const brand = { id: 'b1', name: 'Acme', shoppingModeEnabled: false };
+const brand: { id: string; name: string; shoppingModeEnabled: boolean; pitchExpiresAt?: string } = {
+  id: 'b1',
+  name: 'Acme',
+  shoppingModeEnabled: false,
+};
 vi.mock('@/stores/use-brand-store', () => ({
   useBrandStore: (select: (state: unknown) => unknown) =>
     select({ activeBrandId: 'b1', brands: [brand] }),
 }));
 const push = vi.hoisted(() => vi.fn());
 vi.mock('@/i18n/navigation', () => ({
-  useRouter: () => ({ push }),
+  useRouter: () => ({ push, replace: push }),
   Link: ({ href, children, ...rest }: { href: string; children: ReactNode }) => (
     <a href={href} {...rest}>
       {children}
@@ -265,11 +269,11 @@ describe('Reports', () => {
     expect(openUpgrade).not.toHaveBeenCalled();
   });
 
-  it('links What Ansvisor did for you only with the new Chat on (CHAT-22 §2 item 5)', async () => {
+  it('links What Ansvisor did for you, the new Chat on or not (CHAT-22 §2 item 5)', async () => {
     brandHasShipped.mockResolvedValue(true);
     await render(false);
-    expect(container.querySelector('[data-action="reports.openImpact"]')).toBeNull();
-    expect(brandHasShipped).not.toHaveBeenCalled();
+    expect(brandHasShipped).toHaveBeenCalledWith('b1');
+    expect(container.querySelector('[data-action="reports.openImpact"]')).not.toBeNull();
     await render(false, true);
     expect(brandHasShipped).toHaveBeenCalledWith('b1');
     const link = container.querySelector<HTMLElement>('[data-action="reports.openImpact"]')!;
@@ -456,7 +460,7 @@ describe('Generated and Scheduled tabs (the owner’s mockup, 2026-11-30)', () =
     await render(false);
     expect(tabs()).toEqual([]);
     expect(getScheduledReports).not.toHaveBeenCalled();
-    expect(cards()).toHaveLength(3);
+    expect(cards()).toHaveLength(4);
     expect(container.textContent).toContain('October review');
     expect(generate()).toBeDefined();
   });
@@ -478,7 +482,7 @@ describe('Generated and Scheduled tabs (the owner’s mockup, 2026-11-30)', () =
       ['Scheduled1', '/dashboard/reports?tab=scheduled', null],
     ]);
     expect(container.querySelector('nav')?.getAttribute('aria-label')).toBe('Reports pages');
-    expect(cards()).toHaveLength(3);
+    expect(cards()).toHaveLength(4);
     expect(container.querySelector('[data-slot="scheduled-report"]')).toBeNull();
   });
 
@@ -500,7 +504,7 @@ describe('template cards (the owner’s mockup, 2026-11-30)', () => {
       `[data-template="${id}"] [data-action="reports.generateTemplate"]`,
     )!;
 
-  it('offers the mockup’s three templates, each with its period', async () => {
+  it('offers the mockup’s three templates and the board report, each with its period', async () => {
     await render(false);
     expect(
       [...container.querySelectorAll('[data-slot="report-template-card"]')].map((el) => [
@@ -511,6 +515,7 @@ describe('template cards (the owner’s mockup, 2026-11-30)', () => {
       ['weekly_visibility', 'Weekly Visibility SummaryLast 7 daysGenerate'],
       ['executive_summary', 'Monthly Executive ReportLast 30 daysGenerate'],
       ['citation_sources', 'Citation & Sources ReportLast 30 daysGenerate'],
+      ['board_report', 'Board ReportLast 30 daysGenerate'],
     ]);
     expect(card('weekly_visibility').getAttribute('aria-label')).toBe(
       'Generate Weekly Visibility Summary',
@@ -692,5 +697,64 @@ describe('Scheduled (the owner’s mockup, 2026-11-30)', () => {
     );
     expect(getScheduledReports).toHaveBeenCalledTimes(2);
     expect(rows()).toHaveLength(1);
+  });
+});
+
+describe('Share with prospect (00677, mockup D)', () => {
+  const BRAND = '11111111-1111-4111-8111-111111111111';
+  beforeEach(() => {
+    brand.id = BRAND;
+    brand.pitchExpiresAt = '2026-12-28T10:00:00Z';
+    search.value = `make=pitch&brand=${BRAND}`;
+  });
+  afterEach(() => {
+    brand.id = 'b1';
+    delete brand.pitchExpiresAt;
+  });
+
+  it('makes the pitch’s Executive Summary over its days, then opens it to share', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-23T10:00:00Z'));
+    try {
+      reports.getReports.mockResolvedValue([]);
+      reports.createReport.mockResolvedValue({ id: 'r20' });
+      await render(false);
+      await act(async () => {});
+      expect(reports.createReport).toHaveBeenCalledTimes(1);
+      const [brandId, opts] = reports.createReport.mock.calls[0];
+      expect(brandId).toBe(BRAND);
+      expect(opts).toMatchObject({
+        template: 'executive_summary',
+        dateFrom: '2026-12-17T00:00:00.000Z',
+        dateTo: '2026-12-23T23:59:59.999Z',
+      });
+      expect(push).toHaveBeenCalledWith('/dashboard/reports/r20?share=1');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('opens the one made before instead', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-23T10:00:00Z'));
+    try {
+      reports.getReports.mockResolvedValue([
+        {
+          id: 'r21',
+          brandId: BRAND,
+          title: 'Pitch',
+          template: 'executive_summary',
+          dateFrom: '2026-12-17T00:00:00.000Z',
+          dateTo: '2026-12-23T23:59:59.999Z',
+          createdAt: '2026-12-23T09:00:00Z',
+        },
+      ]);
+      await render(false);
+      await act(async () => {});
+      expect(reports.createReport).not.toHaveBeenCalled();
+      expect(push).toHaveBeenCalledWith('/dashboard/reports/r21?share=1');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

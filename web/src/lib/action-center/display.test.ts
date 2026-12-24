@@ -56,8 +56,8 @@ describe('actionTexts', () => {
     expect(() => actionGoal(kind, t)).not.toThrow();
   });
 
-  it("holds copy for all sixty-two definitions, the AC plan's and Ads', the eleven person-sent kinds, the catalog check's and Business Hub's two", () => {
-    expect(ACTION_KINDS).toHaveLength(80);
+  it("holds copy for the library's definitions less the three retired (F08, G11, G13), the AC plan's and Ads', the eleven person-sent kinds, the catalog check's and Business Hub's two", () => {
+    expect(ACTION_KINDS).toHaveLength(77);
   });
 
   it('names the weekly Business Hub reminder after the last entry’s days, with no signals tag', () => {
@@ -219,7 +219,7 @@ describe('actionTexts', () => {
     expect(texts.title).toBe('Turn AI answers citing /guides/espresso into visits');
     // Plurals read as their `other` branch here (see `t` above).
     expect(texts.description).toBe(
-      'Sent from AI Traffic Analytics: AI answers cited these pages 80 times in the range, and none sent a visit.',
+      'Sent from AI Traffic & Revenue: AI answers cited these pages 80 times in the range, and none sent a visit.',
     );
     const skipped = {
       reason: 'no_ai_traffic',
@@ -232,7 +232,7 @@ describe('actionTexts', () => {
     const many = actionTexts(action({ kind: 'traffic_pages', payload: skipped }), t);
     expect(many.title).toBe('Capture AI traffic for 10 pages');
     expect(many.description).toBe(
-      'Sent from AI Traffic Analytics: 10 pages with visitors or in your sitemap that got no AI visit in the range.',
+      'Sent from AI Traffic & Revenue: 10 pages with visitors or in your sitemap that got no AI visit in the range.',
     );
     // An action without the list it came from still reads, from its targets.
     expect(
@@ -287,10 +287,10 @@ describe('actionTexts', () => {
     );
   });
 
-  it('names a topic opportunity after its topic and demand (VIS-011)', () => {
+  it('names a topic opportunity after its topic, without its guessed AI searches (VIS-011)', () => {
     const payload = { topicName: 'GEO tools for agencies', demand: 92_000 };
     expect(actionTexts(action({ kind: 'topic_opportunity', payload }), t).title).toBe(
-      'Capture 46,000–190,000/mo of estimated AI demand in GEO tools for agencies',
+      'Capture the AI demand in GEO tools for agencies',
     );
     const tags = actionContextTags(
       action({ kind: 'topic_opportunity', payload, signalCount: 0 }),

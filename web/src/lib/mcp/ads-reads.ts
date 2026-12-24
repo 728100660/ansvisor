@@ -201,6 +201,18 @@ export function getAdsPaidOverlapFor(
   });
 }
 
+/**
+ * A row as Chat hands it on: its Google searches a month (`volume`, measured)
+ * stay, the AI prompts a month estimated from them don't (owner, 2026-12-14:
+ * no AI search volume reaches a user or an agent). The server stopped sending
+ * `estAiVolume` the same day; this drops it from one that still does.
+ */
+function withoutAiEstimate<T extends object>(row: T): T {
+  const rest: T & { estAiVolume?: unknown } = { ...row };
+  delete rest.estAiVolume;
+  return rest;
+}
+
 async function readAds(
   auth: McpAuthContext,
   params: { brandId: string; promptId?: string; period?: AdsPeriod },
@@ -213,7 +225,7 @@ async function readAds(
   const locked = list.locked
     ? { lockedNote: `${list.locked} more prompts are past what this plan shows: never guess them.` }
     : {};
-  if (!params.promptId) return { ...list, ...locked };
+  if (!params.promptId) return { ...list, rows: list.rows.map(withoutAiEstimate), ...locked };
   const row = list.rows.find((r) => r.promptId === params.promptId);
   if (!row) return { period, prompt: null, note: 'No Ads row this plan shows has that prompt.' };
   const [detail, facts] = await Promise.all([
@@ -232,5 +244,5 @@ async function readAds(
   const approvedFacts = factsForPage(facts.data ?? [], [row.text]).map(
     ({ id, kind, value, quote, scope }) => ({ id, kind, value, quote, scope }),
   );
-  return { period, ...row, ...detail, approvedFacts };
+  return { period, ...withoutAiEstimate(row), ...detail, approvedFacts };
 }

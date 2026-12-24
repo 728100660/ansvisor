@@ -27,7 +27,9 @@ vi.mock('@/components/ai-usage/ai-usage-meter', () => ({
   HeaderWithAiUsage: ({ children }: { children: ReactNode }) => <header>{children}</header>,
 }));
 vi.mock('@/components/action-center/action-center-tabs', () => ({
-  ActionCenterTabs: () => <nav data-testid="tabs" />,
+  ActionCenterTabs: ({ actions }: { actions?: ReactNode }) => (
+    <nav data-testid="tabs">{actions}</nav>
+  ),
 }));
 let brandId: string | null = 'b1';
 vi.mock('@/stores/use-brand-store', () => ({
@@ -61,6 +63,7 @@ const actions = vi.hoisted(() => ({
   markPlaybookStepOpened: vi.fn(async () => ({ ok: true })),
   assignPlaybookStep: vi.fn(async () => ({ ok: true })),
   recordPlaybookProgress: vi.fn(async () => 0),
+  setPlaybookTarget: vi.fn(async () => ({ ok: true })),
 }));
 vi.mock('@/lib/actions/playbooks', () => actions);
 const MEMBERS = [
@@ -262,7 +265,8 @@ describe('PlaybookPage', () => {
     expect(cards[0].className).not.toContain('border-2');
     expect(cards[1].className).not.toContain('border-gold');
     expect(cards[0].querySelector('[data-reason]')?.textContent).toBe(
-      '42% of the AI searches behind your prompts compare brands.',
+      // The share picks the goal; no share of searches is shown (owner, 2026-12-14).
+      'The biggest share of the searches behind your prompts compares brands.',
     );
     expect(cards[1].textContent).toContain('Alternative');
     expect(cards[1].querySelector('[data-reason]')).toBeNull();
@@ -301,7 +305,9 @@ describe('PlaybookPage', () => {
   it('shows the phases and each step as the data has it', async () => {
     actions.getPlaybook.mockResolvedValue(playbook(record('shelf')));
     await render();
-    expect(q('#playbook-goal-title')?.textContent).toBe('Get onto AI shopping shelves');
+    // The site type's one goal leads (owner, 22 Dec 2026); the route is pressed under it.
+    expect(q('#playbook-goal-title')?.textContent).toBe('More sales from AI');
+    expect(q('[data-goal-option="shelf"]')?.getAttribute('aria-pressed')).toBe('true');
     expect(container.textContent).toContain('2 of 16 steps done');
     expect(q('[data-playbook-next]')?.textContent).toBe(
       'Connect Search Console and Google Analytics',
@@ -403,7 +409,8 @@ describe('PlaybookPage', () => {
     expect(toast.success).toHaveBeenCalledWith('Playbook started');
     expect(actions.getPlaybook).toHaveBeenCalledTimes(2);
     expect(q('[data-playbook-day]')?.textContent).toBe('Day 7 of 14');
-    expect(q('#playbook-goal-title')?.textContent).toBe('Win the category questions');
+    expect(q('#playbook-goal-title')?.textContent).toBe('More sales from AI');
+    expect(q('[data-goal-option="category"]')?.getAttribute('aria-pressed')).toBe('true');
   });
 
   it('changes the goal of a started playbook, keeping the steps done', async () => {
@@ -411,14 +418,27 @@ describe('PlaybookPage', () => {
     await render();
     const options = [...container.querySelectorAll('[data-goal-option]')];
     expect(options.map((o) => o.getAttribute('aria-pressed'))).toEqual(['true', 'false', 'false']);
-    expect(q('[data-goal-option="rival"]')?.textContent).toContain('Recommended');
-    // Not on the recommended goal: why it's recommended.
-    expect(q('[data-goal-options] ~ [data-reason]')?.textContent).toBe(
-      'We recommend "Beat your rival": 42% of the AI searches behind your prompts compare brands.',
+    // One or two words each (owner, 11 Dec 2026); the recommended one has a star.
+    expect(options.map((o) => o.textContent)).toEqual([
+      'AI shopping',
+      'Category',
+      'Beat rivalRecommended',
+    ]);
+    // The details open on hover, and are each button's description: why the
+    // recommended goal is recommended, and that the steps done are kept.
+    const about = (key: string) =>
+      q(`#${q(`[data-goal-option="${key}"]`)!.getAttribute('aria-describedby')}`)!;
+    expect(about('rival').querySelector('[data-reason]')?.textContent).toBe(
+      'We recommend "Beat your rival": The biggest share of the searches behind your prompts compares brands.',
     );
+    expect(about('rival').textContent).toContain("The steps you've done are kept.");
+    expect(about('shelf').textContent).toContain('Get onto AI shopping shelves');
+    expect(about('shelf').textContent).not.toContain('kept');
+    await click(q('[data-goal-option="shelf"]'));
+    expect(actions.startPlaybook).not.toHaveBeenCalled();
     await click(q('[data-goal-option="rival"]'));
     expect(actions.startPlaybook).toHaveBeenCalledWith('b1', 'rival');
-    expect(toast.success).toHaveBeenCalledWith("Goal changed. The steps you've done are kept.");
+    expect(toast.success).toHaveBeenCalledWith("Route changed. The steps you've done are kept.");
   });
 
   it('lists any goal’s steps, phase by phase, without starting it (owner, 6 Dec 2026)', async () => {
@@ -426,7 +446,7 @@ describe('PlaybookPage', () => {
     await render();
     expect(q('[data-option-steps]')).toBeNull();
     const see = q('[data-see-steps="shelf"]')!;
-    expect(see.textContent).toBe('See this goal’s steps');
+    expect(see.textContent).toBe('See this route’s steps');
     await click(see);
     const list = q('[data-option-steps="shelf"]')!;
     expect(list.textContent).toContain('3 · First wins');
@@ -447,7 +467,7 @@ describe('PlaybookPage', () => {
     // The goal in progress says so and leads back; the others switch, the steps done kept.
     expect(q('[data-option="shelf"] [data-in-progress]')?.textContent).toBe('In progress');
     expect(q('[data-start="shelf"]')).toBeNull();
-    expect(q('[data-start="rival"]')?.textContent).toBe('Switch to this goal');
+    expect(q('[data-start="rival"]')?.textContent).toBe('Switch to this route');
     expect(container.textContent).toContain("The steps you've done are kept.");
     await click(q('[data-back="shelf"]'));
     expect(q('#playbook-goal-title')).not.toBeNull();
@@ -458,7 +478,7 @@ describe('PlaybookPage', () => {
     await click(q('[data-see-all-goals]'));
     await click(q('[data-start="rival"]'));
     expect(actions.startPlaybook).toHaveBeenCalledWith('b1', 'rival');
-    expect(toast.success).toHaveBeenCalledWith("Goal changed. The steps you've done are kept.");
+    expect(toast.success).toHaveBeenCalledWith("Route changed. The steps you've done are kept.");
   });
 
   it('lets other members look at the goals again, with no switch', async () => {
@@ -468,7 +488,7 @@ describe('PlaybookPage', () => {
     await click(q('[data-see-all-goals]'));
     expect(q('[data-start]')).toBeNull();
     expect(q('[data-back="shelf"]')).not.toBeNull();
-    expect(container.textContent).toContain('An admin or manager can switch the goal.');
+    expect(container.textContent).toContain('An admin or manager can switch the route.');
   });
 
   it('lets other members follow the steps, with no start, goal change or skip', async () => {
@@ -531,10 +551,23 @@ describe('PlaybookPage', () => {
     actions.getPlaybook.mockResolvedValue(playbook(record('shelf')));
     await render();
     const add = step('prompts')!.querySelector('[data-action="add_prompts"]')!;
-    expect(add.textContent).toBe('Add 30 suggested prompts');
+    // The button says what it does; the count is in the step's text.
+    expect(add.textContent).toBe('Add suggested prompts');
+    expect(add.getAttribute('title')).toBe('Add 30 suggested prompts');
+    expect(step('prompts')!.querySelector('[data-suggestions]')?.textContent).toBe(
+      '30 prompt suggestions ready',
+    );
     await click(add);
-    expect(suggestions.trackSuggestions).toHaveBeenNthCalledWith(1, ids.slice(0, 25));
-    expect(suggestions.trackSuggestions).toHaveBeenNthCalledWith(2, ids.slice(25));
+    expect(suggestions.trackSuggestions).toHaveBeenNthCalledWith(
+      1,
+      ids.slice(0, 25),
+      expect.objectContaining({ platforms: expect.any(Array) }),
+    );
+    expect(suggestions.trackSuggestions).toHaveBeenNthCalledWith(
+      2,
+      ids.slice(25),
+      expect.objectContaining({ platforms: expect.any(Array) }),
+    );
     expect(toast.success).toHaveBeenCalledWith('30 prompts added');
     expect(actions.getPlaybook).toHaveBeenCalledTimes(2);
     // None left: back to the link.
@@ -658,5 +691,180 @@ describe('PlaybookPage', () => {
     actions.getPlaybook.mockResolvedValue(playbook(record('shelf')));
     await render();
     expect(actions.recordPlaybookProgress).not.toHaveBeenCalled();
+  });
+
+  it('offers List and Board once started, List first, and keeps the choice in the URL', async () => {
+    actions.getPlaybook.mockResolvedValue(playbook());
+    await render();
+    expect(q('[data-action="playbook.view.board"]')).toBeNull();
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    actions.getPlaybook.mockResolvedValue(playbook(record('shelf')));
+    await render();
+    expect(q('[data-action="playbook.view.list"]')?.getAttribute('aria-pressed')).toBe('true');
+    expect(q('[data-playbook-view="board"]')).toBeNull();
+    await click(q('[data-action="playbook.view.board"]'));
+    expect(window.location.search).toContain('view=board');
+    expect(q('[data-playbook-view="board"]')).not.toBeNull();
+    // The List's parts give way to the Board; switching back brings them.
+    expect(q('[data-playbook-phases]')).toBeNull();
+    await click(q('[data-action="playbook.view.list"]'));
+    expect(q('[data-playbook-phases]')).not.toBeNull();
+    window.history.replaceState(null, '', window.location.pathname);
+  });
+
+  it('puts every step on the Board by what the data says, numbered, with one button each', async () => {
+    window.history.replaceState(null, '', '?view=board');
+    actions.getPlaybook.mockResolvedValue(playbook(record('shelf')));
+    await render();
+    const board = q('[data-playbook-view="board"]')!;
+    const cards = [...board.querySelectorAll('[data-slot="playbook-board-card"]')];
+    const total = Number(/of (\d+) steps done/.exec(board.textContent ?? '')?.[1]);
+    expect(cards).toHaveLength(total);
+    expect(board.querySelectorAll('[data-step-bar]')).toHaveLength(total);
+    expect(cards[0].textContent).toMatch(/^Step \d+ · /);
+    for (const card of cards) {
+      expect(card.querySelectorAll('a, button').length).toBeLessThanOrEqual(1);
+    }
+    const done = board.querySelector('[data-column="done"]')!;
+    for (const card of done.querySelectorAll('[data-slot="playbook-board-card"]')) {
+      expect(card.querySelector('[data-step-done]')).not.toBeNull();
+    }
+    window.history.replaceState(null, '', window.location.pathname);
+  });
+
+  it('says only the verb on a Board card, its full label as the tooltip and the count in the text', async () => {
+    window.history.replaceState(null, '', '?view=board');
+    suggestions.getPromptSuggestions.mockResolvedValue({
+      ok: true,
+      suggestions: Array.from({ length: 98 }, (_, i) => ({ id: `s${i}` })),
+    });
+    actions.getPlaybook.mockResolvedValue(playbook(record('shelf')));
+    await render();
+    const card = q('[data-slot="playbook-board-card"][data-step="prompts"]')!;
+    const add = card.querySelector('[data-action="add_prompts"]')!;
+    expect(add.textContent).toBe('Add');
+    expect(add.getAttribute('title')).toBe('Add 98 suggested prompts');
+    expect(card.querySelector('[data-suggestions]')?.textContent).toBe(
+      '98 prompt suggestions ready',
+    );
+    for (const button of q('[data-playbook-view="board"]')!.querySelectorAll(
+      '[data-slot="playbook-board-card"] [data-action]',
+    )) {
+      expect((button.textContent ?? '').trim().split(/\s+/).length).toBeLessThanOrEqual(2);
+    }
+    window.history.replaceState(null, '', window.location.pathname);
+  });
+
+  it('gives each List step one main button at most', async () => {
+    actions.getPlaybook.mockResolvedValue(playbook(record('shelf')));
+    await render();
+    for (const row of container.querySelectorAll('[data-step]')) {
+      const mains = [...row.querySelectorAll('a, button')].filter((el) =>
+        el.className.includes('bg-primary '),
+      );
+      expect(mains.length).toBeLessThanOrEqual(1);
+    }
+  });
+
+  describe('the goal target', () => {
+    const withTarget = (target: unknown) => ({ ...playbook(record('rival')), target });
+    const PASS = {
+      kind: 'pass',
+      you: 18,
+      rival: { name: 'Northwind', share: 26 },
+      gap: 8,
+    };
+    const row = () => q('[data-playbook-target]');
+    const typeInto = async (input: HTMLInputElement, value: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+          input,
+          value,
+        );
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    };
+
+    it('aims at the next brand above, says how it is set, and saves an edit', async () => {
+      actions.getPlaybook.mockResolvedValue(withTarget({ fromData: PASS, team: null }));
+      await render();
+      expect(row()?.getAttribute('data-playbook-target')).toBe('pass');
+      expect(row()?.textContent).toContain('Now · last 7 days18%');
+      expect(row()?.textContent).toMatch(/Target.*26%/);
+      expect(row()?.textContent).toContain("Northwind's level · 8 pts to go");
+      const tip = row()!.querySelector('[data-slot="info-tip-text"]')!.textContent!;
+      expect(tip).toContain("Northwind's level, the next brand above you");
+      expect(tip).toContain('A target to aim for, not a forecast.');
+
+      await click(row()!.querySelector('[data-action="playbook.targetEdit"]'));
+      const input = q('#playbook-target-input') as HTMLInputElement;
+      expect(input.value).toBe('26');
+      await typeInto(input, '30');
+      await click(q('[data-playbook-target="edit"] button[type="submit"]'));
+      expect(actions.setPlaybookTarget).toHaveBeenCalledWith('b1', 30);
+      expect(toast.success).toHaveBeenCalledWith('Target saved');
+      expect(actions.getPlaybook).toHaveBeenCalledTimes(2);
+    });
+
+    it('refuses a value out of range without saving', async () => {
+      actions.getPlaybook.mockResolvedValue(withTarget({ fromData: PASS, team: null }));
+      await render();
+      await click(row()!.querySelector('[data-action="playbook.targetEdit"]'));
+      await typeInto(q('#playbook-target-input') as HTMLInputElement, '140');
+      await click(q('[data-playbook-target="edit"] button[type="submit"]'));
+      expect(actions.setPlaybookTarget).not.toHaveBeenCalled();
+      expect(toast.error).toHaveBeenCalledWith('Enter a number above 0 and up to 100.');
+    });
+
+    it("shows the team's target, who set it, and resets it to the data's", async () => {
+      actions.getPlaybook.mockResolvedValue(
+        withTarget({ fromData: PASS, team: { value: 30, setBy: 'u2' } }),
+      );
+      await render();
+      expect(row()?.getAttribute('data-playbook-target')).toBe('team');
+      expect(row()?.textContent).toContain('Set by Ada Park');
+      expect(row()?.textContent).toContain('30%');
+      expect(row()?.textContent).toContain("12 pts to go · Northwind's level is 26%");
+      await click(row()!.querySelector('[data-action="playbook.targetReset"]'));
+      expect(actions.setPlaybookTarget).toHaveBeenCalledWith('b1', null);
+    });
+
+    it('says to stay first, and leaves editing to admins and managers', async () => {
+      canManage = false;
+      actions.getPlaybook.mockResolvedValue(
+        withTarget({
+          fromData: {
+            kind: 'first',
+            you: 31,
+            follower: { name: 'Northwind', share: 26 },
+            lead: 5,
+          },
+          team: null,
+        }),
+      );
+      await render();
+      expect(row()?.textContent).toContain('Stay first');
+      expect(row()?.textContent).toContain('5 pts ahead of Northwind');
+      expect(row()!.querySelector('[data-action^="playbook.target"]')).toBeNull();
+    });
+
+    it('waits for a week of answers, with Set for the team', async () => {
+      actions.getPlaybook.mockResolvedValue(
+        withTarget({ fromData: { kind: 'waiting', days: 2 }, team: null }),
+      );
+      await render();
+      expect(row()?.getAttribute('data-playbook-target')).toBe('none');
+      expect(row()?.textContent).toContain(
+        'Your target appears after 7 days of answers (2 of 7 so far).',
+      );
+      expect(row()!.querySelector('[data-action="playbook.targetEdit"]')?.textContent).toBe('Set');
+    });
+
+    it('shows nothing when neither target can be read', async () => {
+      actions.getPlaybook.mockResolvedValue(withTarget({ fromData: null, team: null }));
+      await render();
+      expect(row()).toBeNull();
+    });
   });
 });

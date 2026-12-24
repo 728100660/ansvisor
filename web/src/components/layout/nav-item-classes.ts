@@ -19,6 +19,13 @@ export const NAV_ACTIVE_FILL = `${MENU_LIFT} font-semibold text-foreground [&_sv
 export const NAV_ACTIVE = NAV_ACTIVE_FILL;
 
 /**
+ * An area whose page shown is open under it (Prompts over Topics): its words
+ * as the current page's, without the card, which is its page's.
+ */
+export const NAV_ACTIVE_PARENT =
+  'font-semibold text-foreground [&_svg]:text-gold-foreground dark:font-medium dark:text-primary dark:[&_svg]:text-current';
+
+/**
  * A hover is a flat cream (the menu's --sidebar-hover, `menu-surface`), never
  * the lifted white card of the page you're on, so the two never mix.
  */
@@ -31,3 +38,18 @@ export const NAV_HOVER = 'hover:bg-sidebar-accent hover:text-sidebar-accent-fore
  */
 export const NAV_GROUP_TITLE =
   'text-xs font-semibold uppercase tracking-wider text-foreground dark:font-medium dark:text-muted-foreground';
+
+/** The quieter line under a menu group's title: what the group helps a team do. */
+export const NAV_GROUP_HINT = 'text-[11px] leading-4 text-muted-foreground';
+
+/**
+ * A menu item's row: its icon and label and the room around them. The
+ * sidebar's links and setup's blurred preview of the menu both draw from
+ * here, so the preview never drifts from the menu (owner, 12 Dec 2026).
+ */
+export const NAV_ITEM =
+  'flex items-center gap-3 rounded-md px-2 py-1.5 text-[13px] font-medium transition-colors';
+
+/** The menu's bottom row of buttons (collapse, theme, pin): the items' gray, not the button's black. */
+export const MENU_BOTTOM_BUTTON =
+  'h-8 w-8 text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground';

@@ -1,4 +1,4 @@
-import { TRIAL_DAYS, isCloud } from '../../config/plans.js';
+import { NO_CARD_TRIAL_LIMITS, TRIAL_DAYS, isCloud } from '../../config/plans.js';
 import { sendEmail } from '../email.js';
 import { uiLanguagesOf } from '../i18n.js';
 import { logger } from '../logger.js';
@@ -7,8 +7,7 @@ import { brandAudience, choosing } from '../notifications/choices.js';
 import { settingsUrl, tagLinks } from '../notifications/email-shell.js';
 import { claimSend, markSent } from '../notifications/sends.js';
 import { emailsOf } from '../pulse/audience.js';
-import { DAY_2_IDEAS } from './day-2-ideas.js';
-import { DAY_3_COMPETITOR } from './day-3-competitor.js';
+import { DAY_3_FIRST_LOOK } from './day-3-first-look.js';
 import { DAY_5_ASK_CHAT } from './day-5-ask-chat.js';
 import { DAY_8_OFFER } from './day-8-offer.js';
 import { endedOrgs, orgAdmins, primaryBrand, sendsOf, timeZonesOf, trialingOrgs } from './reads.js';
@@ -19,10 +18,12 @@ import { endedOrgs, orgAdmins, primaryBrand, sendsOf, timeZonesOf, trialingOrgs 
  * Trial tips (Settings › Notifications, kind trial_tips, on by default).
  *
  * A mail (LIFECYCLE_MAILS) is
- *   { key, firstDay, lastDay, audience?,
+ *   { key, firstDay, lastDay, audience?, replaces?,
  *     prepare({ org, brand, day, now, start }) → its data, or null while it isn't
  *       ready (`start`: the trial's, trialStartOf),
  *     render(data, locale) → { subject, html } }.
+ * `replaces`: keys of mails it took the place of; someone who had one of
+ * them doesn't get it (the day-3 mail took day3_competitor's, 2026-12-17).
  * `audience` (AUDIENCES) says which workspaces it is for: 'trialing' (the
  * default), those in their trial; 'ended_unpaid', those whose trial ended
  * without a plan ever being paid for (endedUnpaid), whose mails go to the
@@ -45,12 +46,7 @@ import { endedOrgs, orgAdmins, primaryBrand, sendsOf, timeZonesOf, trialingOrgs 
 export const TRIAL_TIPS_KIND = 'trial_tips';
 
 /** The mails, in day order. */
-export const LIFECYCLE_MAILS = Object.freeze([
-  DAY_2_IDEAS,
-  DAY_3_COMPETITOR,
-  DAY_5_ASK_CHAT,
-  DAY_8_OFFER,
-]);
+export const LIFECYCLE_MAILS = Object.freeze([DAY_3_FIRST_LOOK, DAY_5_ASK_CHAT, DAY_8_OFFER]);
 
 /** Which workspaces a mail is for (its `audience`). */
 export const AUDIENCES = Object.freeze({ trialing: 'trialing', endedUnpaid: 'ended_unpaid' });
@@ -107,7 +103,8 @@ export function trialStartOf(org) {
  *   - its subscription ended (ENDED_STATUSES): trialing, active and a
  *     payment being retried never count;
  *   - its last period ended by the trial's end (trialStartOf + TRIAL_DAYS,
- *     a day's leeway): a trial without a card starts on its own date
+ *     a day's leeway, and the days an extension added, extraTrialDays): a
+ *     trial without a card starts on its own date
  *     (no_card_trial_started_at), so a paid month, which ends 28 days or more
  *     after it, shows;
  *   - a trial with a card is dated by that same period end, so a paid month
@@ -122,12 +119,30 @@ export function endedUnpaid(org) {
   const ends = Date.parse(org?.subscription_ends_at ?? '');
   const start = trialStartOf(org);
   if (!Number.isFinite(ends) || !start) return false;
-  if (ends > start.getTime() + (TRIAL_DAYS + 1) * DAY_MS) return false;
+  if (ends > start.getTime() + (TRIAL_DAYS + extraTrialDays(org) + 1) * DAY_MS) return false;
   if (Number.isFinite(Date.parse(org?.no_card_trial_started_at ?? ''))) return true;
   const created = Date.parse(org?.created_at ?? '');
   return (
     Number.isFinite(created) && start.getTime() - created <= CARD_TRIAL_START_SLACK_DAYS * DAY_MS
   );
+}
+
+/**
+ * The days a card added to a trial without one ran it longer (00655, the
+ * one-time extension): NO_CARD_TRIAL_LIMITS.extension.days once extended,
+ * else 0.
+ */
+export function extraTrialDays(org) {
+  return org?.no_card_trial_extended_at ? NO_CARD_TRIAL_LIMITS.extension.days : 0;
+}
+
+/**
+ * The day an ended trial's mails count by: its trial day, less the days an
+ * extension added, so the day-8 offer comes the day after any trial's end.
+ */
+export function endedDay(org, now = new Date()) {
+  const day = trialDay(org, now);
+  return day === null ? null : day - extraTrialDays(org);
 }
 
 /** The trial's day at `now`: 0 for its first 24 hours. Null without a start. */
@@ -166,7 +181,11 @@ export function dueMails({
   return mails.filter((candidate) => {
     if (day < candidate.firstDay || day > candidate.lastDay) return false;
     const subject = subjectOf(candidate, orgId);
-    const had = new Set(sends.filter((row) => row.subject === subject).map((row) => row.user_id));
+    const hadOne = new Set([
+      subject,
+      ...(candidate.replaces ?? []).map((key) => subjectOf({ key }, orgId)),
+    ]);
+    const had = new Set(sends.filter((row) => hadOne.has(row.subject)).map((row) => row.user_id));
     if (!recipients.some((id) => !had.has(id))) return false;
     // Another trial mail went to the workspace less than ONE_A_DAY_MS ago.
     return !sends.some(
@@ -183,7 +202,8 @@ export const dueMail = (input) => dueMails(input)[0] ?? null;
  * `adminsOnly`: to its admins alone (an ended trial's).
  */
 async function sendForOrg(org, now, mails, { adminsOnly = false } = {}) {
-  const day = trialDay(org, now);
+  // An ended trial's mails count from its end, an extended one's too.
+  const day = adminsOnly ? endedDay(org, now) : trialDay(org, now);
   if (day === null || !mails.some((mail) => day >= mail.firstDay && day <= mail.lastDay)) return 0;
   const brand = await primaryBrand(org.id);
   if (!brand) return 0;
@@ -195,7 +215,11 @@ async function sendForOrg(org, now, mails, { adminsOnly = false } = {}) {
   const sends = await sendsOf(TRIAL_TIPS_KIND, recipients);
   for (const mail of dueMails({ orgId: org.id, day, recipients, sends, now, mails })) {
     const subject = subjectOf(mail, org.id);
-    const had = new Set(sends.filter((row) => row.subject === subject).map((row) => row.user_id));
+    const hadOne = new Set([
+      subject,
+      ...(mail.replaces ?? []).map((key) => subjectOf({ key }, org.id)),
+    ]);
+    const had = new Set(sends.filter((row) => hadOne.has(row.subject)).map((row) => row.user_id));
     const zones = await timeZonesOf(recipients.filter((id) => !had.has(id)));
     const due = [...zones.keys()].filter((id) => inSendingHours(now, zones.get(id)));
     if (due.length === 0) continue;

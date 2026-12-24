@@ -1,4 +1,12 @@
 {
+  "invite": {
+    "subject": "تمت دعوتك للانضمام إلى {workspace} على Ansvisor",
+    "title": "انضم إلى {workspace} على Ansvisor",
+    "bodyBy": "دعاك {inviter} للانضمام إلى {workspace} على Ansvisor. سجّل الدخول بعنوان البريد الإلكتروني هذا لقبول الدعوة.",
+    "body": "تمت دعوتك للانضمام إلى {workspace} على Ansvisor. سجّل الدخول بعنوان البريد الإلكتروني هذا لقبول الدعوة.",
+    "button": "قبول الدعوة",
+    "footer": "الدعوة صالحة لمدة 7 أيام. إذا لم تكن تتوقعها، يمكنك تجاهل هذه الرسالة."
+  },
   "firstResults": {
     "subject": "نتائجك الأولى جاهزة: {brand}",
     "title": "نتائجك الأولى جاهزة",
@@ -84,6 +92,14 @@
       "more": "و{count} أخرى",
       "button": "{count, plural, zero {فتح Site Audit} one {فتح التدقيق} two {فتح Site Audit} few {فتح Site Audit} many {فتح Site Audit} other {فتح Site Audit}}"
     },
+    "threshold": {
+      "subject": "{brand}: درجة الظهور {score}، أقل من حدّك البالغ {threshold}",
+      "title": "انخفضت درجة ظهور {brand} إلى أقل من {threshold}",
+      "line": "درجة ظهور {brand} خلال آخر 7 أيام هي {score}، أي أقل من حدّ التنبيه البالغ {threshold} المحدد لهذه العلامة التجارية.",
+      "once": "لن تصلك هذه الرسالة مجددًا ما دامت الدرجة أقل من {threshold}. وعندما تعود إلى {threshold} أو أكثر، سيُبلَّغ عن الانخفاض التالي من جديد.",
+      "button": "فتح ظهور العلامة التجارية",
+      "why": "تصلك هذه الرسالة لأن تنبيه درجة الظهور مفعّل لـ {brand}."
+    },
     "runs": {
       "subjectOne": "{brand}: {agent} {status}",
       "subjectMany": "{brand}: {count, plural, zero {لم تنتهِ أي عملية تشغيل للوكلاء} one {انتهت عملية تشغيل وكيل} two {انتهت عمليتا تشغيل للوكلاء} few {انتهت # عمليات تشغيل للوكلاء} many {انتهت # عملية تشغيل للوكلاء} other {انتهت # عملية تشغيل للوكلاء}}",
@@ -116,6 +132,49 @@
       "button": "فتح المكتبة › قيد المراجعة",
       "why": "تصلك هذه الرسالة لأنك اخترت تلقي إشعارات بالمسودات التي بانتظار مراجعتك."
     },
+    "monthly": {
+      "eyebrow": "شهرك في الذكاء الاصطناعي · {month}",
+      "titleUpPassed": "ارتفعت {brand} بمقدار {change} نقطة وتجاوزت {count, plural, zero {#} one {#} two {#} few {#} many {#} other {#}} من المنافسين في {month}",
+      "titleUp": "ارتفعت {brand} بمقدار {change} نقطة في إجابات الذكاء الاصطناعي في {month}",
+      "titleDown": "انخفضت ظهورية {brand} بمقدار {change} نقطة في {month}",
+      "titleSame": "حافظت {brand} على مكانها في إجابات الذكاء الاصطناعي في {month}",
+      "titleFirst": "سجّلت {brand} {score} في إجابات الذكاء الاصطناعي في {month}",
+      "lead": "كيف ذكرت إجابات الذكاء الاصطناعي {brand} الشهر الماضي، مقارنةً بـ {month}.",
+      "leadFirst": "الشهر الأول لـ {brand}: لا يوجد شهر سابق للمقارنة بعد.",
+      "visibility": "درجة الظهور",
+      "pointsUp": "▲ +{change} نقطة",
+      "pointsDown": "▼ −{change} نقطة",
+      "same": "كما في {month}",
+      "rankLabel": "بين المنافسين",
+      "rank": "#{rank} من {of}",
+      "rankUp": "▲ من #{rank}",
+      "rankDown": "▼ من #{rank}",
+      "rankSame": "المركز نفسه",
+      "connect": "ربط",
+      "revenue": "إيرادات الذكاء الاصطناعي",
+      "pctUp": "▲ {pct}",
+      "pctDown": "▼ {pct}",
+      "moved": "ما الذي أحدث الفرق",
+      "provenOne": "تغيير واحد ثبت نجاحه: {title}، {effect} نقطة مقارنةً بموجّهات مشابهة.",
+      "provenMany": "{count, plural, zero {#} one {#} two {#} few {#} many {#} other {#}} من التغييرات ثبت نجاحها، بمتوسط {average} نقطة مقارنةً بموجّهات مشابهة: {items}.",
+      "provenItem": "{title} {effect} نقطة",
+      "provenOpen": "اطّلع على ما نجح",
+      "shippedBoth": "نُشر {count, plural, zero {#} one {#} two {#} few {#} many {#} other {#}} من التغييرات: {automatic} تلقائيًا، و{team} بواسطة فريقك.",
+      "shippedTeam": "نشر فريقك {count, plural, zero {#} one {#} two {#} few {#} many {#} other {#}} من التغييرات.",
+      "shippedAuto": "نُشر {count, plural, zero {#} one {#} two {#} few {#} many {#} other {#}} من التغييرات تلقائيًا.",
+      "measuring": "لا يزال {count, plural, zero {#} one {#} two {#} few {#} many {#} other {#}} قيد القياس.",
+      "rivals": "المنافسون",
+      "youPassed": "تجاوزت {names}.",
+      "passedYou": "تجاوزك {names}.",
+      "nextTitle": "الهدف التالي",
+      "next": "تجاوز {name} (#{rank}): يتبقى {gap} نقطة.",
+      "nextOpen": "اطّلع على أين يتفوقون",
+      "keepLead": "أنت في المركز #1. الأقرب {name}، متأخر بـ {gap} نقطة.",
+      "keepLeadOpen": "اطّلع عليهم",
+      "button": "افتح تقرير الصفحة الواحدة",
+      "why": "في اليوم الأول من كل شهر، الشهر الماضي لـ {brand}.",
+      "whyOutside": "يرسل إليك فريق {brand} هذا في اليوم الأول من كل شهر."
+    },
     "summary": {
       "subject": "أسبوعك في Ansvisor",
       "subjectWith": "أسبوعك في Ansvisor: {title}",
@@ -145,6 +204,35 @@
       "lost": "{losses, plural, zero {لم تفقد أي موضع} one {فقدت موضعًا واحدًا} two {فقدت موضعين} few {فقدت # مواضع} many {فقدت # موضعًا} other {فقدت # موضع}} في إجابات الذكاء الاصطناعي، على {prompts, plural, zero {# Prompt} one {Prompt واحد} two {Promptين} few {# Prompts} many {# Prompt} other {# Prompt}}، مقارنةً بالأسبوع السابق.",
       "lostRival": "استحوذ {rival} على أكثرها.",
       "lostOpen": "عرضها",
+      "rivals": "المنافسون:",
+      "rivalsPassedOne": "تجاوزك {name} ({theirs} مقابل {yours} لك).",
+      "rivalsPassedMany": "تجاوزك {names} ({name} {theirs} مقابل {yours} لك).",
+      "rivalsYouPassedOne": "تجاوزتَ {name} ({yours} مقابل {theirs}).",
+      "rivalsYouPassedMany": "تجاوزتَ {names} ({yours} لك مقابل {name} {theirs}).",
+      "rivalsTwo": "{first} و{second}",
+      "rivalsMore": "{first} و{second} و{more} آخرون",
+      "rivalsRecover": "استعادة",
+      "rivalsSee": "عرض",
+      "provenVisibility": "ثبت هذا الأسبوع: رفع «{title}» الظهور بمقدار {effect} نقطة مقارنةً بـ Prompts لم تتغير.",
+      "provenCitations": "ثبت هذا الأسبوع: رفع «{title}» الاستشهادات بمقدار {effect} نقطة مقارنةً بـ Prompts لم تتغير.",
+      "provenInterval": "(نطاق 90%: من {low} إلى {high})",
+      "provenMore": "{count, plural, zero {لم يثبت تغيير آخر.} one {ثبت تغيير آخر أيضًا.} two {ثبت تغييران آخران أيضًا.} few {ثبتت # تغييرات أخرى أيضًا.} many {ثبت # تغييرًا آخر أيضًا.} other {ثبت # تغيير آخر أيضًا.}}",
+      "provenOpen": "عرض الدليل",
+      "setup": "{count, plural, zero {لم تصل هذا الأسبوع أي زيارة من الذكاء الاصطناعي.} one {وصلت هذا الأسبوع زيارة واحدة من الذكاء الاصطناعي.} two {وصلت هذا الأسبوع زيارتان من الذكاء الاصطناعي.} few {وصلت هذا الأسبوع # زيارات من الذكاء الاصطناعي.} many {وصلت هذا الأسبوع # زيارة من الذكاء الاصطناعي.} other {وصلت هذا الأسبوع # زيارة من الذكاء الاصطناعي.}} فعّل التحويلات لترى كم منهم ملأ نموذجًا أو طلب",
+      "setupOpen": "الإعداد (بلا كود، 3 دقائق)",
+      "revenue": "هذا الأسبوع جلب الذكاء الاصطناعي {facts}.",
+      "revenueOrders": "{count, plural, zero {لا طلبات} one {طلبًا واحدًا} two {طلبين} few {# طلبات} many {# طلبًا} other {# طلب}}",
+      "revenueOrdersMoney": "{count, plural, zero {لا طلبات} one {طلبًا واحدًا} two {طلبين} few {# طلبات} many {# طلبًا} other {# طلب}}، {amount}",
+      "revenueOrdersMore": "{count, plural, zero {لا طلبات} one {طلبًا واحدًا} two {طلبين} few {# طلبات} many {# طلبًا} other {# طلب}}، {amount} إضافةً إلى {more, plural, zero {لا عملات أخرى} one {عملة أخرى واحدة} two {عملتين أخريين} few {# عملات أخرى} many {# عملة أخرى} other {# عملة أخرى}}",
+      "revenuePurchases": "{count, plural, zero {لا عمليات شراء} one {عملية شراء واحدة} two {عمليتي شراء} few {# عمليات شراء} many {# عملية شراء} other {# عملية شراء}} في Google Analytics",
+      "revenuePurchasesMoney": "{count, plural, zero {لا عمليات شراء} one {عملية شراء واحدة} two {عمليتي شراء} few {# عمليات شراء} many {# عملية شراء} other {# عملية شراء}} في Google Analytics، و{amount} من الإيرادات",
+      "revenueForms": "{count, plural, zero {لا نماذج} one {نموذجًا واحدًا} two {نموذجين} few {# نماذج} many {# نموذجًا} other {# نموذج}}",
+      "revenueKeyEvents": "{count, plural, zero {لا أحداث رئيسية} one {حدثًا رئيسيًا واحدًا} two {حدثين رئيسيين} few {# أحداث رئيسية} many {# حدثًا رئيسيًا} other {# حدث رئيسي}} في Google Analytics",
+      "revenueWon": "{count, plural, zero {لا صفقات رابحة} one {صفقة رابحة واحدة} two {صفقتين رابحتين} few {# صفقات رابحة} many {# صفقة رابحة} other {# صفقة رابحة}}",
+      "revenueWonMoney": "{count, plural, zero {لا صفقات رابحة} one {صفقة رابحة واحدة} two {صفقتين رابحتين} few {# صفقات رابحة} many {# صفقة رابحة} other {# صفقة رابحة}} ({amount})",
+      "revenueOpened": "{count, plural, zero {لا صفقات جديدة} one {صفقة جديدة واحدة} two {صفقتين جديدتين} few {# صفقات جديدة} many {# صفقة جديدة} other {# صفقة جديدة}}",
+      "revenueBefore": "(الأسبوع السابق {value})",
+      "revenueOpen": "عرض السجل",
       "actions": "الإجراءات",
       "dueOrLate": "مستحقة أو متأخرة",
       "drafts": "المسودات",
@@ -278,6 +366,17 @@
       "competitorCrossed": "تخطى {competitor} درجة ظهورك خلال آخر 7 أيام ({competitorRate} مقابل {brandRate})",
       "lostCitations": "توقف الـ Prompt عالي الحجم «{prompt}» عن الاستشهاد بك في 3 عمليات تشغيل متتالية"
     },
+    "rivals": {
+      "title": "⇄ المنافسون هذا الأسبوع",
+      "rank": "أنت في المرتبة #{rank} من {of} في الترتيب (#{prevRank} في الأسبوع السابق).",
+      "rankSame": "أنت في المرتبة #{rank} من {of} في الترتيب، كما في الأسبوع السابق.",
+      "passedYou": "تجاوزك: {competitor}، {theirs} مقابل {yours} لك",
+      "youPassed": "تجاوزتَ: {competitor}، {yours} لك مقابل {theirs}",
+      "next": "التالي لتجاوزه: {competitor} (#{rank})، متقدم بـ {gap} نقطة",
+      "lead": "أنت في صدارة الترتيب. {competitor} متأخر بـ {gap} نقطة.",
+      "recover": "استعد ما خسرته أمام {competitor}",
+      "see": "عرض المقارنة"
+    },
     "lost": {
       "title": "↘ ما فقدته هذا الأسبوع",
       "summary": "فقدت {losses, plural, zero {# موضع} one {موضعًا واحدًا} two {موضعين} few {# مواضع} many {# موضعًا} other {# موضع}} في إجابات الذكاء الاصطناعي، على {prompts, plural, zero {# Prompt} one {Prompt واحد} two {Promptين} few {# Prompts} many {# Prompt} other {# Prompt}}. الموضع هو Prompt على محرك ذكاء اصطناعي واحد ذكرك في الأيام السبعة السابقة، ثم لم يعد يذكرك في آخر 7 أيام أو صار يذكرك أدنى بمركزين أو أكثر.",
@@ -371,8 +470,7 @@
       "eyebrow": "{count} من الأفكار لـ {brand}",
       "title": "أسئلة يطرحها مشتروك على الذكاء الاصطناعي. هل يرد اسم {brand} في الإجابة؟",
       "intro": "اخترنا {count} من الأسئلة التي يطرحها الناس على ChatGPT وGemini وGoogle AI حول أنشطة تجارية مثل نشاطك. إليك {shown} منها:",
-      "tableHead": "أفضل {shown} من أصل {count} · عمليات البحث الشهرية التقديرية عبر الذكاء الاصطناعي",
-      "perMonth": "/شهر",
+      "tableHead": "أفضل {shown} من أصل {count} · الأعلى طلبًا أولًا",
       "more": "+ {more} أخرى بانتظارك في قائمتك",
       "button": "عرض كل الأفكار الـ {count} ←",
       "note": "أضف ما تريده بنقرة واحدة. حدّث القائمة في أي وقت لاكتشاف فرص نمو جديدة."
@@ -495,5 +593,72 @@
       "button": "اختر خطتك ←",
       "offerNote": "عرض محدود: خصم {percent}% على شهرك الأول في الخطط الشهرية. لا حاجة إلى رمز."
     }
+  },
+  "answerExport": {
+    "subject": "تصدير إجابات {brand} جاهز",
+    "title": "تصدير إجابات {brand} جاهز",
+    "details": "من {from} إلى {to} · {rows} إجابة · {size} · {format}، مضغوط (.gz)",
+    "keep": "نزّله من الظهور › تصدير › عمليات التصدير الخاصة بي. يُحفظ الملف لمدة {days} أيام.",
+    "open": "فتح عمليات التصدير الخاصة بي",
+    "footer": "تتلقى هذه الرسالة لأنك بدأت عملية التصدير هذه في Ansvisor."
+  },
+  "accountExport": {
+    "subject": "تصدير بيانات {workspace} جاهز",
+    "title": "تصدير بيانات {workspace} جاهز",
+    "details": "{brands} علامات تجارية · {rows} صف · {size}، بصيغة ‎.zip",
+    "keep": "نزّله من الإعدادات › المؤسسة › تصدير بياناتك. يُحفظ الملف لمدة {days} أيام.",
+    "open": "فتح الإعدادات",
+    "footer": "تصلك هذه الرسالة لأنك بدأت تصدير البيانات هذا في Ansvisor."
+  },
+  "trialBilling": {
+    "manage": "إدارة",
+    "billing": "الفوترة",
+    "extended": {
+      "subject": "تجربتك تستمر الآن حتى {date}",
+      "preheader": "0 $ اليوم. سنذكّرك قبل 3 أيام من بدء خطتك.",
+      "eyebrow": "تم تمديد التجربة",
+      "title": "{days} أيام إضافية على حسابنا",
+      "limits": "تستمر تجربتك المجانية الآن حتى {date}. يتتبع Ansvisor ما يصل إلى {prompts} موجّهًا على {platforms, plural, zero {#} one {#} two {#} few {#} many {#} other {#}} منصات.",
+      "charge": "لم تدفع شيئًا اليوم. تبدأ خطة {plan} في {date} ويُخصم {amount} من بطاقتك.",
+      "chargeNoAmount": "لم تدفع شيئًا اليوم. تبدأ خطة {plan} في {date} على بطاقتك.",
+      "cancel": "سنراسلك قبل 3 أيام. ليست مناسبة لك؟ ألغِ قبل {date} من الإعدادات › الفوترة ولن يُخصم شيء.",
+      "why": "تصلك هذه الرسالة لأنه تمت إضافة بطاقة إلى تجربتك المجانية في Ansvisor."
+    },
+    "planStarts": {
+      "subject": "تبدأ خطة {plan} في {date}",
+      "preheader": "لا داعي لفعل أي شيء لمواصلة التتبع. ألغِ قبل {date} إن لم تكن مناسبة لك.",
+      "eyebrow": "تبدأ الخطة بعد 3 أيام",
+      "title": "تبدأ خطتك في {date}",
+      "ends": "تنتهي تجربتك البالغة {total} يومًا بعد {days, plural, zero {#} one {#} two {#} few {#} many {#} other {#}} أيام.",
+      "chargeCard": "ثم تبدأ خطة {plan} ويُخصم {amount} من البطاقة المنتهية بـ {last4}.",
+      "chargeAmount": "ثم تبدأ خطة {plan} ويُخصم {amount} من بطاقتك.",
+      "chargePlain": "ثم تبدأ خطة {plan} على بطاقتك.",
+      "result": "هذا الأسبوع ذكر الذكاء الاصطناعي {brand} في {mentions, plural, zero {#} one {#} two {#} few {#} many {#} other {#}} إجابة.",
+      "resultMore": "هذا الأسبوع ذكر الذكاء الاصطناعي {brand} في {mentions, plural, zero {#} one {#} two {#} few {#} many {#} other {#}} إجابة، بزيادة {more} عن أسبوعك الأول.",
+      "see": "عرض النتائج",
+      "cancel": "ليست مناسبة لك؟ ألغِ قبل {date} من الإعدادات › الفوترة.",
+      "why": "تصلك هذه الرسالة لأن تجربتك في Ansvisor تنتهي قريبًا وتبدأ خطتك على بطاقتك."
+    }
+  },
+  "pitchProjects": {
+    "ending": {
+      "subject": "ينتهي مشروع العرض الخاص بـ {brand} في {date}",
+      "title": "ينتهي مشروع العرض الخاص بـ {brand} في {date}",
+      "body": "يتوقف التتبع حينها. تبقى الإجابات والتقارير ورابط المشاركة لمدة 14 يومًا، ثم يُحذف المشروع."
+    },
+    "ended": {
+      "subject": "انتهى مشروع العرض الخاص بـ {brand}",
+      "title": "انتهى مشروع العرض الخاص بـ {brand}",
+      "body": "توقف التتبع. تبقى الإجابات والتقارير ورابط المشاركة حتى {date}، ثم يُحذف المشروع."
+    },
+    "deleting": {
+      "subject": "سيُحذف مشروع العرض الخاص بـ {brand} في {date}",
+      "title": "سيُحذف مشروع العرض الخاص بـ {brand} في {date}",
+      "body": "في ذلك اليوم تُحذف الإجابات والتقارير ورابط المشاركة ولا يمكن استعادتها."
+    },
+    "convert": "هل كسبت العميل؟ حوّله إلى علامة تجارية للاحتفاظ بكل شيء ومواصلة التتبع. يستخدم إحدى العلامات التجارية في خطتك.",
+    "button": "فتح Ansvisor",
+    "open": "فتح Ansvisor",
+    "why": "تصلك هذه الرسالة لأنك أو فريقك بدأتم مشروع العرض هذا."
   }
 }

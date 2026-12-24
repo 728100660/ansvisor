@@ -3,7 +3,7 @@ import messages from '../../../messages/en.json';
 import type { McpAuthContext } from '@/lib/mcp-auth';
 import { getPlaybook, type PlaybookView } from '@/lib/actions/playbooks';
 import { ACTION_CENTER_PLAYBOOK } from '@/lib/action-center/tabs';
-import { playbookFor } from '@/lib/playbooks/definitions';
+import { phaseMessages, playbookFor } from '@/lib/playbooks/definitions';
 import type { PlaybookStep } from '@/lib/playbooks/state';
 import { brandAllowed } from './data';
 import { asService } from './chat-facts';
@@ -40,6 +40,11 @@ export function playbookRead(view: PlaybookView) {
   const optionName = (key: string) => t(`options.${key}.name`);
   return {
     site_type: t(`types.${view.type}`),
+    // The site type's one goal: every route (`goal` below, kept for set_playbook_goal) leads to it.
+    outcome: {
+      name: t(`outcomes.${playbookFor(view.type).outcome}.name`),
+      measures: t(`outcomes.${playbookFor(view.type).outcome}.measure`),
+    },
     started: view.started,
     goal: view.started
       ? {
@@ -51,11 +56,10 @@ export function playbookRead(view: PlaybookView) {
     recommended: {
       key: view.recommendation.option,
       name: optionName(view.recommendation.option),
-      // The share of the AI searches behind the brand's prompts its kind of question has; null: too little data yet.
-      search_share:
-        view.recommendation.share === null
-          ? null
-          : Math.round(view.recommendation.share * 100) / 100,
+      // Picked from the brand's prompts (the kind of question most of their
+      // searches ask); false: too little data yet, a starting point. Not the
+      // share itself (owner, 2026-12-14: no AI search figures).
+      from_prompts: view.recommendation.share !== null,
     },
     // Every goal the brand's site type has: set_playbook_goal takes one of these keys.
     goals: playbookFor(view.type).options.map((o) => ({
@@ -78,7 +82,7 @@ export function playbookRead(view: PlaybookView) {
     steps_total: view.total,
     next_step: view.started && view.next ? stepRow(view.next) : null,
     phases: view.phases.map((phase) => ({
-      phase: t(`phases.${phase.phase}.name`),
+      phase: t(phaseMessages(view.type, phase.phase).name),
       done: phase.complete,
       total: phase.steps.length,
       steps: phase.steps.map(stepRow),

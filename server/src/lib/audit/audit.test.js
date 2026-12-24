@@ -1,3 +1,4 @@
+import { FIXTURE, frame } from './audit-fixture.js';
 import { describe, it, expect } from 'vitest';
 import * as cheerio from 'cheerio';
 import { scoreAudit } from './scorer.js';
@@ -39,7 +40,7 @@ describe('scoreAudit', () => {
 
     expect(categoryScores.structure.score).toBeCloseTo(0.5, 5);
     expect(categoryScores.structure.evaluated).toBe(2);
-    expect(categoryScores.structure.total).toBe(14);
+    expect(categoryScores.structure.total).toBe(22);
     expect(categoryScores.trust.score).toBe(1);
     // (0.25*0.5 + 0.10*1) / (0.25 + 0.10) = 0.643
     expect(totalScore).toBeCloseTo(0.6428, 3);
@@ -58,15 +59,15 @@ describe('scoreAudit', () => {
     expect(without.categoryScores.trust.score).toBeCloseTo(2.5 / 3, 5);
     expect(withFile.categoryScores.trust.score).toBeCloseTo(2.5 / 3, 5);
     expect(without.totalScore).toBe(withFile.totalScore);
-    // Trust counts its six scored signals: llms.txt isn't one of them.
-    expect(without.categoryScores.trust).toMatchObject({ evaluated: 3, total: 6 });
+    // Trust counts its eight scored signals: llms.txt isn't one of them.
+    expect(without.categoryScores.trust).toMatchObject({ evaluated: 3, total: 9 });
   });
 
   it('gives a category of llms.txt alone no score', () => {
     const { totalScore, categoryScores } = scoreAudit([
       { key: 'llms-txt-presence', status: 'pass', score: 1 },
     ]);
-    expect(categoryScores.trust).toEqual({ score: null, evaluated: 0, total: 6 });
+    expect(categoryScores.trust).toEqual({ score: null, evaluated: 0, total: 9 });
     expect(totalScore).toBeNull();
   });
 
@@ -81,26 +82,6 @@ describe('scoreAudit', () => {
     expect(categoryScores.trust.score).toBe(1);
   });
 });
-
-// Shared with web/src/lib/content/readability.test.ts: Flesch 82 in both.
-const FIXTURE = `<h1>How to brew pour-over coffee at home</h1>
-<p>Pour-over coffee is simple to make, and it tastes clean and bright. You need a dripper, a paper filter, a kettle and fresh beans. Most people wanted a cup that tasted like the café, so we created this guide.</p>
-<h2>What you need</h2>
-<ul>
-<li>A dripper, e.g. a ceramic cone or a flat-bottom brewer.</li>
-<li>Twenty grams of medium-fine coffee for one large mug.</li>
-<li>Water just off the boil, around ninety-four degrees.</li>
-</ul>
-<h2>Step by step</h2>
-<p>Rinse the filter with hot water first. This removes the papery taste and warms the dripper. Then add the coffee and shake it level.</p>
-<p>Start with a short pour, just enough to wet the grounds. Wait thirty seconds while the coffee blooms. Fresh coffee releases gas, and the bloom lets it escape before the main pour.</p>
-<p>Pour slowly in small circles, keeping the water level steady. The whole brew should take about three minutes. If it runs faster, grind finer; if it stalls, grind coarser.</p>
-<blockquote><p>"Taste is the only rule that matters," says our head roaster. "Adjust one thing at a time."</p></blockquote>
-<h2>Common mistakes</h2>
-<p>Many beginners pour too fast, which makes a weak and sour cup. Others use water that is far too hot, which makes the coffee bitter. A beautiful, quiet morning ritual needs a little patience. Measure your coffee, watch the clock and keep notes on each cup.</p>`;
-
-const frame = (main, links = 3) =>
-  `<!doctype html><html><body><nav><ul>${'<li><a href="/x">Menu link</a></li>'.repeat(links)}</ul></nav><main><article>${main}</article></main><footer><ul>${'<li><a href="/y">Footer link</a></li>'.repeat(links)}</ul></footer></body></html>`;
 
 /** The fixture's reading level, as the editor reads it: its formula and score, then its parts. */
 const FIXTURE_READ = {
@@ -200,6 +181,15 @@ describe('helpers', () => {
 
   it('countPhrases matches phrases regardless of phrase casing', () => {
     expect(countPhrases('We tested it.', ['We Tested'])).toBe(1);
+  });
+
+  it('countPhrases counts whole words only when asked', () => {
+    expect(countPhrases('#1 and #10, unmatched and unmatchedly', ['#1', 'unmatched'])).toBe(4);
+    expect(
+      countPhrases('#1 and #10, unmatched and unmatchedly', ['#1', 'unmatched'], {
+        wholeWord: true,
+      }),
+    ).toBe(2);
   });
 
   it('countPhrases skips empty phrases', () => {

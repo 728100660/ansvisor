@@ -183,7 +183,7 @@ async function readIdeas(
 async function readWaitingPrompts(supabase: Client, brandId: string): Promise<WaitingPrompts> {
   const { data, error } = await supabase
     .from('prompts')
-    .select('regions, prompt_sets!inner(brand_id)')
+    .select('regions, daily_runs, tracking_frequency, prompt_sets!inner(brand_id)')
     .eq('prompt_sets.brand_id', brandId)
     .not('waiting_since', 'is', null)
     .limit(500);
@@ -203,6 +203,10 @@ async function readWaitingPrompts(supabase: Client, brandId: string): Promise<Wa
   ]);
   const max = plan.limits.maxPrompts;
   const free = max === -1 ? null : Math.max(0, max - usage.total);
-  const smallest = Math.min(...rows.map((row) => promptLocationCount(row.regions as string[])));
+  const smallest = Math.min(
+    ...rows.map((row) =>
+      promptLocationCount(row.regions as string[], row.daily_runs, row.tracking_frequency),
+    ),
+  );
   return { count: rows.length, free, fits: free === null || free >= smallest, plan: plan.id };
 }

@@ -2,12 +2,21 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { forgetReads } from '@/lib/read-cache';
 import messages from '../../../../../../messages/en.json';
-import type { PromptSuggestion, TrackSuggestionsResult } from '@/lib/actions/prompt-suggestions';
+import type { PromptSuggestion, TrackAllSuggestionsResult } from '@/lib/actions/prompt-suggestions';
 import { UpgradeDialogContext } from '@/components/providers/upgrade-gate';
-import { SuggestionsCard } from './_suggestions-card';
+import type { SuggestionSourceStates } from '@/lib/actions/integrations';
+import { SuggestionsCard, type SuggestionsExporter } from './_suggestions-card';
 import { useBrandStore } from '@/stores/use-brand-store';
 import type { Brand } from '@/types';
+
+/** The search opens from its small button (owner, 22 Dec 2026): click it, then the field. */
+function openSearch(root: ParentNode): HTMLInputElement {
+  const button = root.querySelector<HTMLButtonElement>('button[aria-label="Search prompts"]');
+  if (button) act(() => button.click());
+  return root.querySelector<HTMLInputElement>('input[placeholder="Search prompts…"]')!;
+}
 
 (
   globalThis as typeof globalThis & {
@@ -18,13 +27,31 @@ import type { Brand } from '@/types';
 const actions = vi.hoisted(() => ({
   getPromptSuggestions: vi.fn(),
   refreshPromptSuggestions: vi.fn(),
+  // Not due unless a test says otherwise (beforeEach): the list stays as it is.
+  topUpPromptSuggestions: vi.fn(),
   acceptSuggestion: vi.fn(),
   dismissSuggestion: vi.fn(),
   dismissSuggestions: vi.fn(),
-  trackSuggestions: vi.fn(),
+  trackAllSuggestions: vi.fn(),
   suggestPromptsFromBusinessHub: vi.fn(),
+  readAllPromptSuggestions: vi.fn(),
+  getSuggestionSourceCounts: vi.fn(),
 }));
 vi.mock('@/lib/actions/prompt-suggestions', () => actions);
+
+// The stage of the list last asked for, kept per brand in memory here
+// rather than in the browser's storage.
+const lastStage = vi.hoisted(() => {
+  const kept = new Map<string, string>();
+  return {
+    kept,
+    readLastSuggestionStage: vi.fn((brandId: string) => kept.get(brandId) ?? null),
+    writeLastSuggestionStage: vi.fn(
+      (brandId: string, stage: string) => void kept.set(brandId, stage),
+    ),
+  };
+});
+vi.mock('@/lib/prompts/last-suggestion-stage', () => lastStage);
 
 // The Business Hub dialog's quota line.
 const quota = vi.hoisted(() => ({ getLocationQuota: vi.fn() }));
@@ -33,8 +60,23 @@ vi.mock('@/lib/actions/prompt', () => quota);
 const topicActions = vi.hoisted(() => ({ getTopics: vi.fn(async () => []) }));
 vi.mock('@/lib/actions/topic', () => topicActions);
 
-const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn() }));
+const toast = vi.hoisted(() => ({
+  success: vi.fn(),
+  error: vi.fn(),
+  info: vi.fn(),
+  loading: vi.fn(() => 'progress'),
+  dismiss: vi.fn(),
+}));
 vi.mock('sonner', () => ({ toast }));
+// The catalog's focus strip reads the API on its own (_catalog-focus.test.tsx).
+vi.mock('./_catalog-focus', () => ({ CatalogFocus: () => null }));
+// The keyword import's window, card and review read the API on their own
+// (_keyword-import.test.tsx, _keyword-import-review.test.tsx).
+vi.mock('./_keyword-import', () => ({
+  KeywordImportDialog: () => null,
+  KeywordImportCard: () => null,
+}));
+vi.mock('./_keyword-import-review', () => ({ KeywordImportReview: () => null }));
 
 vi.mock('@/i18n/navigation', () => ({
   Link: ({ children, ...props }: React.ComponentProps<'a'>) => <a {...props}>{children}</a>,
@@ -108,7 +150,7 @@ async function render(
 }
 
 const addAllButton = () =>
-  [...container.querySelectorAll('button')].find((b) => b.textContent === 'Add All');
+  [...container.querySelectorAll('button')].find((b) => b.textContent === 'Track All');
 const rows = () => container.querySelectorAll('li');
 
 // Add All asks first (UX-01): the dialog's Add N button confirms it.
@@ -116,6 +158,12 @@ const confirmAddButton = () =>
   [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) =>
     /^Add \d+$/.test(b.textContent ?? ''),
   );
+
+/** Add All's call with the dialog's platforms left as they open: every one the plan has. */
+const ALL_PLATFORMS = {
+  platforms: expect.arrayContaining(['chatgpt-web']),
+  models: expect.any(Array),
+};
 
 async function clickAddAll({ confirm = true }: { confirm?: boolean } = {}) {
   await act(async () => {
@@ -134,6 +182,9 @@ beforeEach(() => {
   document.body.appendChild(container);
   root = createRoot(container);
   vi.clearAllMocks();
+  actions.topUpPromptSuggestions.mockResolvedValue({ ok: true, refreshed: false });
+  actions.getSuggestionSourceCounts.mockResolvedValue(null);
+  lastStage.kept.clear();
   isLocked = false;
   viewer.role = 'admin';
 });
@@ -143,68 +194,144 @@ afterEach(() => {
   container.remove();
 });
 
-describe('SuggestionsCard — Add All', () => {
-  it('sits between New suggestions and Clear All', async () => {
+// Each test opens the page fresh: nothing kept from the one before.
+afterEach(() => forgetReads());
+
+describe('SuggestionsCard — narrow card (sidebar and Chat open)', () => {
+  it('lays rows out by the card width, the prompt in a column that never collapses', async () => {
     await render(3);
-    const labels = [...container.querySelectorAll('button')].map((b) => b.textContent);
+    const scroll = container.querySelector('[data-slot="suggestions-scroll"]')!;
+    expect(scroll.classList.contains('@container')).toBe(true);
+    const row = scroll.querySelector('ul > li:not([data-slot])')!;
+    // No window breakpoint: the four columns come only once the card is wide.
+    expect(row.className).not.toMatch(/(^|\s)sm:grid-cols/);
+    expect(row.className).toContain('grid-cols-[2.25rem_minmax(0,1fr)_auto]');
+    expect(row.className).toContain('@3xl:grid-cols-[2.25rem_minmax(0,1fr)_18rem_5rem]');
+  });
+
+  it('keeps Track All and Clear All together when the toolbar wraps', async () => {
+    await render(3);
+    const track = [...container.querySelectorAll('button')].find(
+      (b) => b.textContent === 'Track All',
+    )!;
+    const clear = [...container.querySelectorAll('button')].find(
+      (b) => b.textContent === 'Clear All',
+    )!;
+    expect(track.parentElement).toBe(clear.parentElement);
+  });
+});
+
+describe('SuggestionsCard — Add All', () => {
+  it('sits between Find New Prompts and Clear All', async () => {
+    await render(3);
+    const labels = [...container.querySelectorAll('button')].map(
+      (b) => b.textContent || b.getAttribute('aria-label'),
+    );
     const at = (label: string) => labels.indexOf(label);
-    expect(at('New suggestions')).toBeGreaterThan(-1);
-    expect(at('Add All')).toBe(at('New suggestions') + 1);
-    expect(at('Clear All')).toBe(at('Add All') + 1);
+    expect(at('Find New Prompts')).toBeGreaterThan(-1);
+    expect(at('Track All')).toBe(at('Find New Prompts') + 1);
+    expect(at('Clear All')).toBe(at('Track All') + 1);
   });
 
   it('tracks every suggestion listed and takes them off the list', async () => {
     await render(3);
-    actions.trackSuggestions.mockResolvedValue({
+    actions.trackAllSuggestions.mockResolvedValue({
       trackedIds: ids(1, 3),
       skippedIds: [],
-    } satisfies TrackSuggestionsResult);
+    } satisfies TrackAllSuggestionsResult);
 
     await clickAddAll();
 
-    expect(actions.trackSuggestions).toHaveBeenCalledExactlyOnceWith(ids(1, 3));
+    expect(actions.trackAllSuggestions).toHaveBeenCalledExactlyOnceWith(ids(1, 3), ALL_PLATFORMS);
     expect(rows()).toHaveLength(0);
     expect(onAccepted).toHaveBeenCalledOnce();
-    expect(toast.success).toHaveBeenCalledWith('3 prompts added to your tracked list');
+    expect(toast.success).toHaveBeenCalledWith('3 prompts added to your tracked list', undefined);
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
-  it('sends more than 25 in batches', async () => {
+  it('sends a long list in one call, saying it runs until it is done', async () => {
     await render(30);
-    actions.trackSuggestions.mockImplementation(async (batch: string[]) => ({
-      trackedIds: batch,
+    actions.trackAllSuggestions.mockImplementation(async (all: string[]) => ({
+      trackedIds: all,
       skippedIds: [],
     }));
 
     await clickAddAll();
 
-    expect(actions.trackSuggestions.mock.calls).toEqual([[ids(1, 25)], [ids(26, 30)]]);
+    expect(actions.trackAllSuggestions).toHaveBeenCalledExactlyOnceWith(ids(1, 30), ALL_PLATFORMS);
+    expect(toast.loading).toHaveBeenCalledWith('Adding 30 prompts…', {
+      description: 'This keeps going if you leave the page.',
+    });
+    expect(toast.dismiss).toHaveBeenCalledWith('progress');
     expect(rows()).toHaveLength(0);
-    expect(toast.success).toHaveBeenCalledWith('30 prompts added to your tracked list');
+    expect(toast.success).toHaveBeenCalledWith('30 prompts added to your tracked list', undefined);
+  });
+
+  it('shows every platform as a chip to drop before tracking, and needs one', async () => {
+    await render(2);
+    actions.trackAllSuggestions.mockResolvedValue({ trackedIds: ids(1, 2), skippedIds: [] });
+    await clickAddAll({ confirm: false });
+    const removes = () => [
+      ...document.body.querySelectorAll<HTMLButtonElement>(
+        '[data-slot="platform-chips"] button[aria-label^="Remove "]',
+      ),
+    ];
+    expect(removes().length).toBeGreaterThan(1);
+    expect(actions.trackAllSuggestions).not.toHaveBeenCalled();
+    // Drop all but ChatGPT, then ChatGPT too: nothing can start.
+    for (const r of removes()) {
+      if (r.getAttribute('aria-label') !== 'Remove ChatGPT') await act(async () => r.click());
+    }
+    const chatgpt = () =>
+      document.body.querySelector<HTMLButtonElement>('[aria-label="Remove ChatGPT"]')!;
+    await act(async () => chatgpt().click());
+    expect(confirmAddButton()!.disabled).toBe(true);
+    await act(async () =>
+      document.body.querySelector<HTMLButtonElement>('[aria-label="Add ChatGPT"]')!.click(),
+    );
+    await act(async () => confirmAddButton()!.click());
+    expect(actions.trackAllSuggestions).toHaveBeenCalledExactlyOnceWith(ids(1, 2), {
+      platforms: ['chatgpt-web'],
+      models: [],
+    });
+  });
+
+  it('says how many were already tracked and stay listed', async () => {
+    await render(3);
+    actions.trackAllSuggestions.mockResolvedValue({
+      trackedIds: ids(1, 2),
+      skippedIds: [],
+      duplicateIds: ['s3'],
+    } satisfies TrackAllSuggestionsResult);
+    await clickAddAll();
+    expect(rows()).toHaveLength(1);
+    expect(toast.success).toHaveBeenCalledWith('2 prompts added to your tracked list', {
+      description: '1 was already tracked and stays in the list',
+    });
   });
 
   it('reports any other failure as an error and keeps what was not added', async () => {
     await render(3);
-    actions.trackSuggestions.mockResolvedValue({
+    actions.trackAllSuggestions.mockResolvedValue({
       trackedIds: ['s1'],
       skippedIds: [],
       error: 'Something broke',
-    } satisfies TrackSuggestionsResult);
+    } satisfies TrackAllSuggestionsResult);
 
     await clickAddAll();
 
     expect(rows()).toHaveLength(2);
-    expect(toast.success).toHaveBeenCalledWith('1 prompt added to your tracked list');
+    expect(toast.success).toHaveBeenCalledWith('1 prompt added to your tracked list', undefined);
     expect(toast.error).toHaveBeenCalledWith('Something broke');
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
   it('says so when every suggestion was already handled elsewhere', async () => {
     await render(2);
-    actions.trackSuggestions.mockResolvedValue({
+    actions.trackAllSuggestions.mockResolvedValue({
       trackedIds: [],
       skippedIds: ids(1, 2),
-    } satisfies TrackSuggestionsResult);
+    } satisfies TrackAllSuggestionsResult);
 
     await clickAddAll();
 
@@ -232,15 +359,15 @@ describe('SuggestionsCard — Add All asks first, with what it uses (UX-01)', ()
     expect(dialogText()).toContain(
       'Uses 5 of your 3 prompt locations left · 3 go now · 2 wait, plan full',
     );
-    expect(actions.trackSuggestions).not.toHaveBeenCalled();
+    expect(actions.trackAllSuggestions).not.toHaveBeenCalled();
 
-    actions.trackSuggestions.mockResolvedValue({
+    actions.trackAllSuggestions.mockResolvedValue({
       trackedIds: ids(1, 5),
       skippedIds: [],
       waitingIds: ids(4, 5),
-    } satisfies TrackSuggestionsResult);
+    } satisfies TrackAllSuggestionsResult);
     await act(async () => confirmAddButton()!.click());
-    expect(actions.trackSuggestions).toHaveBeenCalledExactlyOnceWith(ids(1, 5));
+    expect(actions.trackAllSuggestions).toHaveBeenCalledExactlyOnceWith(ids(1, 5), ALL_PLATFORMS);
     // The room is read again after the add.
     expect(quota.getLocationQuota).toHaveBeenCalledTimes(2);
   });
@@ -283,7 +410,7 @@ describe('SuggestionsCard — Add All asks first, with what it uses (UX-01)', ()
       .filter((b) => b.textContent === 'Cancel')
       .at(-1)!;
     await act(async () => cancel.click());
-    expect(actions.trackSuggestions).not.toHaveBeenCalled();
+    expect(actions.trackAllSuggestions).not.toHaveBeenCalled();
     expect(rows()).toHaveLength(2);
   });
 
@@ -405,7 +532,7 @@ describe('SuggestionsCard — Clear All', () => {
 });
 
 describe('SuggestionsCard — estimated volume', () => {
-  it("shows an AI's guess as a grey range, never a bare number", async () => {
+  it("shows no AI's guess of the searches, as a range or a number (owner, 2026-12-14)", async () => {
     actions.getPromptSuggestions.mockResolvedValue({
       ok: true,
       suggestions: [{ ...suggestion(1), estVolume: 1200 }],
@@ -418,11 +545,67 @@ describe('SuggestionsCard — estimated volume', () => {
         </NextIntlClientProvider>,
       );
     });
-    const range = container.querySelector<HTMLButtonElement>('button[aria-label*="a month"]')!;
-    expect(range.textContent).toBe('600–2,400/mo');
-    expect(range.getAttribute('aria-label')).toBe('600–2,400 a month, estimated, Low confidence');
-    expect(range.className).toContain('text-muted-foreground');
-    expect(container.textContent).not.toContain('~1,200');
+    expect(container.textContent).toContain(suggestion(1).suggestedText);
+    expect(container.querySelector('button[aria-label*="a month"]')).toBeNull();
+    expect(container.textContent).not.toContain('/mo');
+    expect(container.textContent).not.toMatch(/1,200|2,400/);
+  });
+});
+
+describe('SuggestionsCard — label colours', () => {
+  async function renderOne(s: PromptSuggestion) {
+    actions.getPromptSuggestions.mockResolvedValue({ ok: true, suggestions: [s], stale: false });
+    await act(async () => {
+      root.render(
+        <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+          <SuggestionsCard brandId="b1" onAccepted={onAccepted} sourceStates={null} />
+        </NextIntlClientProvider>,
+      );
+    });
+  }
+  const badge = (text: string) =>
+    [...container.querySelectorAll<HTMLElement>('[data-slot="badge"]')].find(
+      (b) => b.textContent?.trim() === text,
+    );
+
+  it('colours each source by where it comes from, gold for your topic and catalog, and leaves numbers plain', async () => {
+    await renderOne({
+      ...suggestion(1),
+      topicName: 'Kids clothing',
+      source: 'gsc',
+      sourceData: {
+        query: 'kids trousers',
+        impressions: 1240,
+        clicks: 12,
+        avgPosition: 8.4,
+        badge: 'capture_demand',
+        competitionIndex: 30,
+      },
+    });
+    expect(badge('Kids clothing')!.className).toContain('bg-gold/12');
+    expect(badge('Google Search Console')!.className).toContain('bg-emerald-50');
+    expect(badge('DataForSEO')!.className).toContain('bg-violet-50');
+    // Ansvisor Agents, the impressions and the goal keep the plain outline.
+    for (const plain of ['Ansvisor Agents', '1,240 impr/mo', 'Capture demand']) {
+      expect(badge(plain)!.className).not.toMatch(/bg-(gold|emerald|violet|orange|teal)/);
+    }
+  });
+
+  it("marks a catalog suggestion's category and badge gold, as the brand's own", async () => {
+    await renderOne({
+      ...suggestion(2),
+      source: 'catalog',
+      sourceData: {
+        category: 'Trousers',
+        products: 42,
+        priceLow: null,
+        priceHigh: null,
+        priceUnder: null,
+        currency: null,
+      },
+    });
+    expect(badge('Trousers')!.className).toContain('bg-gold/12');
+    expect(badge('Product catalog')!.className).toContain('bg-gold/12');
   });
 });
 
@@ -442,11 +625,13 @@ describe('SuggestionsCard on a read-only workspace (plan not active)', () => {
     expect(openUpgrade).toHaveBeenLastCalledWith('Adding prompts needs a plan');
     await act(async () => button('Dismiss suggestion').click());
     expect(openUpgrade).toHaveBeenLastCalledWith('Dismissing suggestions needs a plan');
-    await act(async () => button('New suggestions').click());
+    // No menu: Find New Prompts opens the upgrade dialog at once.
+    await act(async () => button('Find New Prompts').click());
+    expect(document.body.querySelector('[data-slot="find-prompts-menu"]')).toBeNull();
     expect(openUpgrade).toHaveBeenLastCalledWith('Suggesting prompts needs a plan');
 
     expect(openUpgrade).toHaveBeenCalledTimes(4);
-    expect(actions.trackSuggestions).not.toHaveBeenCalled();
+    expect(actions.trackAllSuggestions).not.toHaveBeenCalled();
     expect(actions.acceptSuggestion).not.toHaveBeenCalled();
     expect(actions.dismissSuggestion).not.toHaveBeenCalled();
     expect(actions.refreshPromptSuggestions).not.toHaveBeenCalled();
@@ -457,7 +642,10 @@ describe('SuggestionsCard on a read-only workspace (plan not active)', () => {
     await render(1);
     actions.acceptSuggestion.mockResolvedValue({ success: true });
     await act(async () => button('Add to tracked prompts').click());
-    expect(actions.acceptSuggestion).toHaveBeenCalledWith('s1');
+    expect(actions.acceptSuggestion).toHaveBeenCalledWith(
+      's1',
+      expect.objectContaining({ platforms: expect.any(Array) }),
+    );
     expect(openUpgrade).not.toHaveBeenCalled();
   });
 });
@@ -502,10 +690,13 @@ describe('SuggestionsCard on a brand without topics', () => {
     expect(addTopicHref()).toBe('/dashboard/prompts/topics?new=1');
   });
 
-  it('asks for a topic first when New suggestions finds none, and keeps the list', async () => {
+  it('asks for a topic first when Find New Prompts finds none, and keeps the list', async () => {
     actions.refreshPromptSuggestions.mockResolvedValue({ ok: false, failure: 'no_topics' });
     await render(2);
-    await act(async () => button('New suggestions').click());
+    await act(async () => button('Find New Prompts').click());
+    await act(async () =>
+      document.body.querySelector<HTMLElement>('[role="menuitem"][data-stage="balanced"]')!.click(),
+    );
     expect(askedForTopic()).toBe(true);
     expect(rows()).toHaveLength(2);
   });
@@ -520,7 +711,7 @@ describe('SuggestionsCard on a brand without topics', () => {
   });
 
   it('asks for a topic first when Add All finds none', async () => {
-    actions.trackSuggestions.mockResolvedValue({ trackedIds: [], skippedIds: [], ...noTopics });
+    actions.trackAllSuggestions.mockResolvedValue({ trackedIds: [], skippedIds: [], ...noTopics });
     await render(3);
     await clickAddAll();
     expect(askedForTopic()).toBe(true);
@@ -603,8 +794,8 @@ describe('SuggestionsCard by role', () => {
   it('shows an analyst Dismiss and Clear All, but no way to add a prompt', async () => {
     viewer.role = 'analyst';
     await render(2);
-    expect(labels()).not.toContain('New suggestions');
-    expect(labels()).not.toContain('Add All');
+    expect(labels()).not.toContain('Find New Prompts');
+    expect(labels()).not.toContain('Track All');
     expect(labels()).not.toContain('Add to tracked prompts');
     expect(labels()).toContain('Clear All');
     expect(labels().filter((l) => l === 'Dismiss suggestion')).toHaveLength(2);
@@ -614,7 +805,12 @@ describe('SuggestionsCard by role', () => {
     viewer.role = 'agency_partner';
     await render(2);
     expect(rows()).toHaveLength(2);
-    for (const label of ['Add All', 'Clear All', 'Add to tracked prompts', 'Dismiss suggestion']) {
+    for (const label of [
+      'Track All',
+      'Clear All',
+      'Add to tracked prompts',
+      'Dismiss suggestion',
+    ]) {
       expect(labels(), label).not.toContain(label);
     }
   });
@@ -638,14 +834,57 @@ describe('SuggestionsCard by role', () => {
     viewer.role = 'manager';
     await render(1);
     for (const label of [
-      'New suggestions',
-      'Add All',
+      'Find New Prompts',
+      'Track All',
       'Clear All',
       'Add to tracked prompts',
       'Dismiss suggestion',
     ]) {
       expect(labels(), label).toContain(label);
     }
+  });
+});
+
+/**
+ * The new layout (owner, 11 Dec 2026): the search at the right of the
+ * title, longer; the language beside the sources; New topics gone to
+ * Discover new areas (Find New Topics); the rows scrolling inside the card
+ * under their headings, so the title, search and toolbar stay in view.
+ */
+describe('SuggestionsCard — layout (2026-12-11)', () => {
+  const titled = (text: string) =>
+    [...container.querySelectorAll('button')].find((b) => b.textContent === text);
+
+  it('puts the search on the title’s line, the language beside the sources, and no New topics', async () => {
+    viewer.role = 'manager';
+    await render(3);
+    const header = container.querySelector('[data-slot="card-header"]')!;
+    const search = header.querySelector('[data-slot="suggestions-search"]')!;
+    // A small search button that opens the field (owner, 22 Dec 2026).
+    expect(openSearch(search).placeholder).toMatch(/^Search prompts/);
+    // On the title's row, not in the toolbar below it.
+    expect(search.parentElement?.textContent).toContain('Prompt Suggestions');
+    const toolbar = header.querySelector('[data-slot="suggestions-toolbar"]')!;
+    expect(toolbar.contains(search)).toBe(false);
+    // The toolbar's pickers in order: the sources, then the language.
+    const pickers = [...toolbar.children].filter((el) =>
+      el.matches('[data-slot="select-trigger"], [data-slot="suggestions-language"]'),
+    );
+    expect(pickers[0].textContent).toContain('All sources');
+    expect(pickers[1].getAttribute('data-slot')).toBe('suggestions-language');
+    expect(titled('New topics')).toBeUndefined();
+    expect(titled('Find New Prompts')?.title).toBe('Get new prompt suggestions');
+  });
+
+  it('scrolls the rows inside the card, under headings that stay', async () => {
+    await render(3);
+    const scroller = container.querySelector<HTMLElement>('[data-slot="suggestions-scroll"]')!;
+    expect(scroller.className).toContain('overflow-auto');
+    expect(scroller.className).toContain('max-h-[calc(100dvh-12rem)]');
+    expect(scroller.querySelectorAll('li')).toHaveLength(3);
+    expect(scroller.firstElementChild?.className).toContain('sticky');
+    // The toolbar is above it, not in it.
+    expect(scroller.querySelector('[data-slot="suggestions-toolbar"]')).toBeNull();
   });
 });
 
@@ -682,23 +921,265 @@ describe('SuggestionsCard — shopping questions from the catalog (ECOM-003)', (
     },
   };
 
-  async function show(search = '', extra: PromptSuggestion[] = []) {
+  async function show(
+    search = '',
+    extra: PromptSuggestion[] = [],
+    states: SuggestionSourceStates | null = null,
+    list?: PromptSuggestion[],
+  ) {
     window.history.replaceState(null, '', `/dashboard/prompts${search}`);
     actions.getPromptSuggestions.mockResolvedValue({
       ok: true,
-      suggestions: [suggestion(1), fromCatalog, ...extra],
+      suggestions: list ?? [suggestion(1), fromCatalog, ...extra],
       stale: false,
     });
     await act(async () => {
       root.render(
         <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
-          <SuggestionsCard brandId="b1" onAccepted={onAccepted} sourceStates={null} />
+          <SuggestionsCard brandId="b1" onAccepted={onAccepted} sourceStates={states} />
         </NextIntlClientProvider>,
       );
     });
   }
 
   afterEach(() => window.history.replaceState(null, '', '/'));
+
+  // A store whose catalog was read (owner, 2026-12-22).
+  const off = {
+    configured: false,
+    connected: false,
+    mapped: false,
+    firstDataAt: null,
+    lastDataAt: null,
+    property: null,
+  };
+  const store: SuggestionSourceStates = {
+    gsc: off,
+    ga: off,
+    dataForSeo: { configured: false },
+    catalog: { sellsOnline: true, connected: true, synced: true },
+  };
+  const catalogLine = () => container.querySelector('[data-slot="catalog-line"]');
+
+  it('says how many of the list come from the catalog, and Show lists them', async () => {
+    await show('', [fromProduct], store);
+    expect(catalogLine()?.textContent).toContain(
+      '2 suggestions in this list come from your product catalog.',
+    );
+    const showButton = [...catalogLine()!.querySelectorAll('button')].find(
+      (b) => b.textContent === 'Show',
+    )!;
+    await act(async () => showButton.click());
+    expect(rows()).toHaveLength(2);
+    expect(catalogLine()?.querySelector('button')).toBeNull();
+  });
+
+  it('says the next list brings them when this one has none, with Find', async () => {
+    await show('', [], store, [suggestion(1)]);
+    expect(catalogLine()?.textContent).toContain(
+      "Your product catalog's questions come with your next list.",
+    );
+    expect(catalogLine()?.querySelector('button')?.textContent).toBe('Find');
+  });
+
+  it('says nothing without a read catalog', async () => {
+    await show('', [], {
+      ...store,
+      catalog: { sellsOnline: true, connected: true, synced: false },
+    });
+    expect(catalogLine()).toBeNull();
+  });
+
+  it('offers the catalog alone as a source in Find New Prompts, for a store whose catalog was read', async () => {
+    actions.refreshPromptSuggestions.mockResolvedValue({ ok: true, suggestions: [fromCatalog] });
+    const openMenu = async () =>
+      act(async () =>
+        container
+          .querySelector<HTMLButtonElement>('[data-action="suggestions.findPrompts"]')!
+          .click(),
+      );
+    const item = (selector: string) =>
+      document.body.querySelector<HTMLElement>(`[role="menuitem"]${selector}`)!;
+
+    await show('', [], { ...store, catalog: { ...store.catalog!, synced: false } });
+    await openMenu();
+    const before = document.body.querySelector('[data-slot="find-prompts-source"]')!;
+    expect(before.textContent).not.toContain('Catalog only');
+    expect(before.textContent).not.toContain('Picked items…');
+    await act(async () => root.unmount());
+    root = createRoot(container);
+
+    await show('', [], store);
+    await openMenu();
+    const source = document.body.querySelector('[data-slot="find-prompts-source"]')!;
+    expect(source.textContent).toContain('All sources');
+    expect(source.textContent).toContain('Catalog only');
+    expect(source.textContent).toContain('Picked items…');
+    await act(async () => item('[data-source="catalog"]').click());
+    // Picking where from leaves the menu open, for the stage.
+    await act(async () => item('[data-stage="balanced"]').click());
+    expect(actions.refreshPromptSuggestions).toHaveBeenLastCalledWith(
+      'b1',
+      undefined,
+      'balanced',
+      100,
+      { source: 'catalog' },
+    );
+  });
+
+  it('offers a site without a catalog its pages, and no Catalog only', async () => {
+    const ga = {
+      ...off,
+      configured: true,
+      connected: true,
+      mapped: true,
+      firstDataAt: '2026-12-01',
+    };
+    await show('', [], {
+      ...store,
+      ga,
+      catalog: { sellsOnline: false, connected: false, synced: false },
+    });
+    await act(async () =>
+      container
+        .querySelector<HTMLButtonElement>('[data-action="suggestions.findPrompts"]')!
+        .click(),
+    );
+    const source = document.body.querySelector('[data-slot="find-prompts-source"]')!;
+    expect(source.textContent).toContain('All sources');
+    expect(source.textContent).not.toContain('Catalog only');
+    expect(source.textContent).toContain('Picked items…');
+  });
+
+  it('offers each data source with its count, and why one is off behind its (i)', async () => {
+    actions.getSuggestionSourceCounts.mockResolvedValue({
+      gsc: null,
+      ga: 0,
+      fanout: 214,
+      followUp: 6,
+    });
+    const ga = { ...off, configured: true, connected: true, mapped: true };
+    await show('', [], { ...store, ga });
+    await act(async () =>
+      container
+        .querySelector<HTMLButtonElement>('[data-action="suggestions.findPrompts"]')!
+        .click(),
+    );
+    const row = (source: string) =>
+      document.body.querySelector<HTMLElement>(`[data-source="${source}"]`)!;
+    // Search Console isn't mapped: not offered, and says so.
+    expect(row('gsc').getAttribute('role')).toBeNull();
+    expect(row('gsc').textContent).toContain('Not connected');
+    // Analytics is, with nothing left.
+    expect(row('ga').getAttribute('role')).toBeNull();
+    expect(row('ga').textContent).toContain('None yet');
+    expect(row('fanout').getAttribute('role')).toBe('menuitem');
+    expect(row('fanout').textContent).toContain('ChatGPT fan-outs');
+    expect(row('fanout').textContent).toContain('New');
+    expect(row('fanout').textContent).toContain('214 searches');
+    expect(row('follow_up').textContent).toContain('6 questions');
+    expect(actions.getSuggestionSourceCounts).toHaveBeenCalledWith('b1');
+  });
+
+  it('brings ChatGPT fan-outs in as searched, with no stage to pick', async () => {
+    actions.getSuggestionSourceCounts.mockResolvedValue({
+      gsc: null,
+      ga: null,
+      fanout: 12,
+      followUp: null,
+    });
+    actions.refreshPromptSuggestions.mockResolvedValue({ ok: true, suggestions: [] });
+    await show('', [], store);
+    await act(async () =>
+      container
+        .querySelector<HTMLButtonElement>('[data-action="suggestions.findPrompts"]')!
+        .click(),
+    );
+    await act(async () =>
+      document.body.querySelector<HTMLElement>('[role="menuitem"][data-source="fanout"]')!.click(),
+    );
+    expect(document.body.querySelector('[data-stage="balanced"]')).toBeNull();
+    const fanout = document.body.querySelector('[data-slot="find-prompts-fanout"]')!;
+    expect(fanout.textContent).toContain('How should they come in?');
+    expect(fanout.textContent).toContain('Skips prompts you track');
+    await act(async () =>
+      document.body
+        .querySelector<HTMLElement>('[data-action="suggestions.fanoutAsSearched"]')!
+        .click(),
+    );
+    expect(actions.refreshPromptSuggestions).toHaveBeenLastCalledWith(
+      'b1',
+      undefined,
+      undefined,
+      100,
+      { source: 'fanout' },
+    );
+  });
+
+  it('says so when the picked source has nothing new', async () => {
+    actions.refreshPromptSuggestions.mockResolvedValue({ ok: false, failure: 'no_source_data' });
+    await show('', [], store);
+    await act(async () =>
+      container
+        .querySelector<HTMLButtonElement>('[data-action="suggestions.findPrompts"]')!
+        .click(),
+    );
+    await act(async () =>
+      document.body.querySelector<HTMLElement>('[role="menuitem"][data-source="fanout"]')!.click(),
+    );
+    await act(async () =>
+      document.body
+        .querySelector<HTMLElement>('[data-action="suggestions.fanoutAsSearched"]')!
+        .click(),
+    );
+    expect(toast.error).toHaveBeenLastCalledWith('That source has nothing new to suggest yet.');
+  });
+
+  it('marks a fan-out search as ChatGPT ran it, with no Ansvisor Agents label', async () => {
+    const fanout: PromptSuggestion = {
+      ...suggestion(4),
+      suggestedText: 'best ultralight tent',
+      reason: null,
+      source: 'fanout',
+      sourceData: {
+        query: 'best ultralight tent',
+        answers: 9,
+        prompts: 3,
+        examplePrompt: 'what tent for a solo hike',
+      },
+    };
+    await show('?source=fanout', [fanout]);
+    const list = [...rows()];
+    expect(list).toHaveLength(1);
+    const text = list[0].textContent ?? '';
+    expect(text).toContain('ChatGPT fan-outs');
+    expect(text).toContain('Searched in 9 answers');
+    expect(text).toContain('Searched for “what tent for a solo hike” and 2 more prompts');
+    expect(text).not.toContain('Ansvisor Agents');
+  });
+
+  it('says so when the catalog has nothing to write from', async () => {
+    actions.refreshPromptSuggestions.mockResolvedValue({ ok: false, failure: 'no_catalog' });
+    await show('', [], store);
+    await act(async () =>
+      container
+        .querySelector<HTMLButtonElement>('[data-action="suggestions.findPrompts"]')!
+        .click(),
+    );
+    await act(async () =>
+      document.body.querySelector<HTMLElement>('[role="menuitem"][data-stage="balanced"]')!.click(),
+    );
+    expect(toast.error).toHaveBeenLastCalledWith(
+      'Your catalog has nothing to write suggestions from yet.',
+    );
+  });
+
+  it('lists the catalog ones under From your data', async () => {
+    await show('?source=data');
+    expect([...rows()].map((li) => li.textContent)).toEqual([
+      expect.stringContaining('best hiking backpacks under $150'),
+    ]);
+  });
 
   it('marks a suggestion drawn from the catalog as Product catalog', async () => {
     await show();
@@ -726,13 +1207,12 @@ describe('SuggestionsCard — shopping questions from the catalog (ECOM-003)', (
     expect(chip?.textContent).toBe('Bags > Hiking backpacks');
   });
 
-  it('shows the product a buyer question is about, with its topic and estimated volume', async () => {
+  it('shows the product a buyer question is about, with its topic', async () => {
     await show('', [fromProduct]);
     const product = rows()[2];
     const chip = product.querySelector('[title="Product from your catalog: Atmos AG 65"]');
     expect(chip?.textContent).toBe('Atmos AG 65');
     expect(product.textContent).toContain('Hiking backpacks');
-    expect(product.textContent).toContain('/mo');
     expect(product.textContent).toContain('Product catalog');
     // Its category isn't shown as well: the product says more.
     expect(product.querySelector('[title^="Category from your catalog"]')).toBeNull();
@@ -744,6 +1224,35 @@ describe('SuggestionsCard — shopping questions from the catalog (ECOM-003)', (
       expect.stringContaining('best hiking backpacks under $150'),
       expect.stringContaining('Atmos AG 65 vs Deuter Aircontact'),
     ]);
+  });
+});
+
+describe('SuggestionsCard — opened again', () => {
+  it('shows the last list at once, then reads it anew without a spinner', async () => {
+    await render(3);
+    expect(rows()).toHaveLength(3);
+    act(() => root.unmount());
+    root = createRoot(container);
+    // The next read hangs: what shows is the list kept from the last visit.
+    let answer: (value: unknown) => void = () => {};
+    actions.getPromptSuggestions.mockReturnValue(new Promise((r) => (answer = r)));
+    await act(async () => {
+      root.render(
+        <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+          <UpgradeDialogContext.Provider
+            value={{ isLocked, reason: 'ended', adminName: null, openUpgrade }}
+          >
+            <SuggestionsCard brandId="b1" onAccepted={onAccepted} sourceStates={null} />
+          </UpgradeDialogContext.Provider>
+        </NextIntlClientProvider>,
+      );
+    });
+    expect(rows()).toHaveLength(3);
+    expect(actions.getPromptSuggestions).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      answer({ ok: true, suggestions: [suggestion(1)], stale: false });
+    });
+    expect(rows()).toHaveLength(1);
   });
 });
 
@@ -1035,9 +1544,10 @@ describe('SuggestionsCard — editing before adding', () => {
     await act(async () =>
       rows()[0].querySelector<HTMLButtonElement>('[aria-label="Add to tracked prompts"]')!.click(),
     );
-    expect(actions.acceptSuggestion).toHaveBeenCalledExactlyOnceWith('s1', {
-      text: 'Prompt one, better',
-    });
+    expect(actions.acceptSuggestion).toHaveBeenCalledExactlyOnceWith(
+      's1',
+      expect.objectContaining({ platforms: expect.any(Array), text: 'Prompt one, better' }),
+    );
   });
 
   it('drops the change on Esc, and + adds the suggestion as written', async () => {
@@ -1047,7 +1557,10 @@ describe('SuggestionsCard — editing before adding', () => {
     expect(rowText(0)).toBe('Prompt 1');
     actions.acceptSuggestion.mockResolvedValue({ promptId: 'p1' });
     await act(async () => button('Add to tracked prompts')!.click());
-    expect(actions.acceptSuggestion).toHaveBeenCalledExactlyOnceWith('s1');
+    expect(actions.acceptSuggestion).toHaveBeenCalledExactlyOnceWith(
+      's1',
+      expect.objectContaining({ platforms: expect.any(Array) }),
+    );
   });
 
   it('won’t keep an empty text', async () => {
@@ -1063,9 +1576,10 @@ describe('SuggestionsCard — editing before adding', () => {
   it('Add All adds the edited ones as edited and the rest as written', async () => {
     await render(3);
     await edit(2, 'Prompt two, edited');
-    actions.trackSuggestions.mockResolvedValue({ trackedIds: ids(1, 3), skippedIds: [] });
+    actions.trackAllSuggestions.mockResolvedValue({ trackedIds: ids(1, 3), skippedIds: [] });
     await clickAddAll();
-    expect(actions.trackSuggestions).toHaveBeenCalledExactlyOnceWith(ids(1, 3), {
+    expect(actions.trackAllSuggestions).toHaveBeenCalledExactlyOnceWith(ids(1, 3), {
+      ...ALL_PLATFORMS,
       texts: { s2: 'Prompt two, edited' },
     });
   });
@@ -1073,9 +1587,7 @@ describe('SuggestionsCard — editing before adding', () => {
   it('finds an edited suggestion by its new words', async () => {
     await render(2);
     await edit(1, 'decaf beans delivered');
-    const search = container.querySelector<HTMLInputElement>(
-      'input[placeholder="Search prompts…"]',
-    )!;
+    const search = openSearch(container);
     await act(async () => type(search, 'decaf'));
     expect(rows()).toHaveLength(1);
   });
@@ -1125,6 +1637,8 @@ describe('the first list', () => {
     });
     expect(toast.success).toHaveBeenCalledWith('Your first suggestions are ready');
     expect(rows().length).toBe(2);
+    // Not asked for: the list filled up later stays on every stage.
+    expect(lastStage.writeLastSuggestionStage).not.toHaveBeenCalled();
   });
 
   it('leaves a brand that already had a list to click', async () => {
@@ -1149,6 +1663,125 @@ describe('the first list', () => {
     await render(0, undefined, { everGenerated: false });
     expect(actions.refreshPromptSuggestions).toHaveBeenCalledTimes(1);
     expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+  });
+});
+
+/**
+ * The list filled up again as it runs low (owner, 2026-12-14): once adding
+ * leaves fewer than 20, the API is asked once a visit; it writes a new batch
+ * around the ones waiting, at most once a day.
+ */
+describe('SuggestionsCard — the list filled up as it runs low', () => {
+  const addFirst = async () => {
+    actions.acceptSuggestion.mockResolvedValue({ promptId: 'p1' });
+    await act(async () =>
+      rows()[0].querySelector<HTMLButtonElement>('[aria-label="Add to tracked prompts"]')!.click(),
+    );
+  };
+
+  it('asks once adding leaves fewer than 20, and lists the new ones with the ones waiting', async () => {
+    await render(20);
+    expect(actions.topUpPromptSuggestions).not.toHaveBeenCalled();
+    actions.topUpPromptSuggestions.mockResolvedValue({
+      ok: true,
+      refreshed: true,
+      suggestions: [
+        suggestion(101),
+        suggestion(102),
+        ...Array.from({ length: 19 }, (_, i) => suggestion(i + 2)),
+      ],
+    });
+
+    await addFirst();
+
+    // No list asked for yet: the API writes for every stage.
+    expect(actions.topUpPromptSuggestions).toHaveBeenCalledExactlyOnceWith(
+      'b1',
+      undefined,
+      undefined,
+    );
+    expect(rows()).toHaveLength(21);
+    expect(toast.success).toHaveBeenCalledWith('2 new suggestions added to your list');
+  });
+
+  it('asks once a visit, and not before anything is added', async () => {
+    await render(5);
+    expect(actions.topUpPromptSuggestions).not.toHaveBeenCalled();
+
+    await addFirst();
+    await addFirst();
+
+    expect(actions.topUpPromptSuggestions).toHaveBeenCalledTimes(1);
+    // Not due on the server: nothing is said.
+    expect(toast.success).not.toHaveBeenCalledWith(expect.stringContaining('new suggestion'));
+  });
+
+  it('leaves a list of 20 or more after adding as it is', async () => {
+    await render(21);
+    await addFirst();
+    expect(actions.topUpPromptSuggestions).not.toHaveBeenCalled();
+  });
+
+  it('keeps one added while the new ones were written off the list', async () => {
+    await render(3);
+    let finish: (value: unknown) => void = () => {};
+    actions.topUpPromptSuggestions.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    await addFirst();
+    expect(actions.topUpPromptSuggestions).toHaveBeenCalledTimes(1);
+    // s2 is added while the API writes; its answer still lists it.
+    await addFirst();
+    await act(async () => {
+      finish({
+        ok: true,
+        refreshed: true,
+        suggestions: [suggestion(101), suggestion(2), suggestion(3)],
+      });
+    });
+    expect([...rows()].map((r) => r.textContent).join()).not.toContain('Prompt 2');
+    expect(rows()).toHaveLength(2);
+  });
+
+  it('fills it up for the stage last picked in Find New Prompts (owner, 2026-12-15)', async () => {
+    await render(3);
+    actions.refreshPromptSuggestions.mockResolvedValue({
+      ok: true,
+      suggestions: Array.from({ length: 20 }, (_, i) => suggestion(i + 1)),
+    });
+    await act(async () =>
+      container
+        .querySelector<HTMLButtonElement>('[data-action="suggestions.findPrompts"]')!
+        .click(),
+    );
+    await act(async () =>
+      document.body.querySelector<HTMLElement>('[role="menuitem"][data-stage="choose"]')!.click(),
+    );
+    expect(actions.refreshPromptSuggestions).toHaveBeenCalledWith(
+      'b1',
+      undefined,
+      'choose',
+      100,
+      undefined,
+    );
+    expect(lastStage.writeLastSuggestionStage).toHaveBeenCalledExactlyOnceWith('b1', 'choose');
+
+    await addFirst();
+
+    expect(actions.topUpPromptSuggestions).toHaveBeenCalledExactlyOnceWith(
+      'b1',
+      undefined,
+      'choose',
+    );
+  });
+
+  it('follows the stage picked on an earlier visit, Mixed included', async () => {
+    lastStage.kept.set('b1', 'balanced');
+    await render(5);
+    await addFirst();
+    expect(actions.topUpPromptSuggestions).toHaveBeenCalledExactlyOnceWith(
+      'b1',
+      undefined,
+      'balanced',
+    );
   });
 });
 
@@ -1179,7 +1812,13 @@ describe('SuggestionsCard — the language suggestions are written in', () => {
     await render(0);
     expect(picker().textContent).toContain('English (en)');
     await act(async () => generate().click());
-    expect(actions.refreshPromptSuggestions).toHaveBeenCalledWith('b1', undefined);
+    expect(actions.refreshPromptSuggestions).toHaveBeenCalledWith(
+      'b1',
+      undefined,
+      'balanced',
+      100,
+      undefined,
+    );
   });
 
   it('writes the next list in the language picked', async () => {
@@ -1194,12 +1833,284 @@ describe('SuggestionsCard — the language suggestions are written in', () => {
     await pick(turkish);
     expect(picker().textContent).toContain('Turkish (tr)');
     await act(async () => generate().click());
-    expect(actions.refreshPromptSuggestions).toHaveBeenCalledWith('b1', 'tr');
+    expect(actions.refreshPromptSuggestions).toHaveBeenCalledWith(
+      'b1',
+      'tr',
+      'balanced',
+      100,
+      undefined,
+    );
   });
 
   it('is not offered to those who cannot generate suggestions', async () => {
     viewer.role = 'analyst';
     await render(3);
     expect(container.querySelector('[data-slot="suggestions-language"]')).toBeNull();
+  });
+});
+
+/**
+ * Prompt suggestions by funnel stage (owner, 2026-12-11): Find New Prompts
+ * asks which prompts to find, Mixed (a third of each stage, recommended)
+ * first, then one stage alone, each with who asks it and an example; an (i)
+ * says what TOFU, MOFU and BOFU are. Every other way to a new list asks for
+ * Mixed too, so each new suggestion wears its stage.
+ */
+describe('SuggestionsCard — prompts for a funnel stage', () => {
+  const staged = (n: number, funnelStage: PromptSuggestion['funnelStage']): PromptSuggestion => ({
+    ...suggestion(n),
+    funnelStage,
+  });
+  const menuItems = () => [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  const findPrompts = () =>
+    [...container.querySelectorAll('button')].find((b) => b.textContent === 'Find New Prompts')!;
+  const stageFilter = () => container.querySelector('[data-slot="suggestion-stage-filter"]');
+  const pick = async (el: Element) => {
+    await act(async () => {
+      el.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+      (el as HTMLElement).click();
+    });
+  };
+
+  it('asks which prompts to find: Mixed first, then each stage with who asks it and an example', async () => {
+    await render(2);
+    await act(async () => findPrompts().click());
+    expect(actions.refreshPromptSuggestions).not.toHaveBeenCalled();
+    // The sources come first (owner, 2026-12-24), then the stages.
+    const stages = menuItems().filter((item) => item.dataset.stage);
+    expect(stages.map((item) => item.dataset.stage)).toEqual([
+      'balanced',
+      'learn',
+      'compare',
+      'choose',
+    ]);
+    expect(stages[0].textContent).toContain('Mixed');
+    expect(stages[0].textContent).toContain('Recommended');
+    expect(stages[1].textContent).toContain('Learn · TOFU');
+    expect(stages[1].textContent).toContain('People learning about a need.');
+    expect(stages[3].textContent).toContain('Best … for small teams');
+    const menu = document.body.querySelector('[data-slot="find-prompts-menu"]')!;
+    expect(menu.textContent).not.toContain('No stage');
+    expect(menu.querySelector('[aria-label="What are TOFU, MOFU and BOFU?"]')).not.toBeNull();
+  });
+
+  it('writes the list for the stage picked, and a third of each for Mixed', async () => {
+    actions.refreshPromptSuggestions.mockResolvedValue({
+      ok: true,
+      suggestions: [staged(9, 'learn')],
+    });
+    await render(2);
+    await act(async () => findPrompts().click());
+    await act(async () =>
+      menuItems()
+        .find((item) => item.dataset.stage === 'learn')!
+        .click(),
+    );
+    expect(actions.refreshPromptSuggestions).toHaveBeenLastCalledWith(
+      'b1',
+      undefined,
+      'learn',
+      100,
+      undefined,
+    );
+    expect(toast.success).toHaveBeenLastCalledWith('New suggestions for Learn · TOFU');
+
+    await act(async () => findPrompts().click());
+    await act(async () =>
+      menuItems()
+        .find((item) => item.dataset.stage === 'balanced')!
+        .click(),
+    );
+    expect(actions.refreshPromptSuggestions).toHaveBeenLastCalledWith(
+      'b1',
+      undefined,
+      'balanced',
+      100,
+      undefined,
+    );
+    expect(toast.success).toHaveBeenLastCalledWith('Suggestions refreshed');
+  });
+
+  it('puts a new list on top of the waiting one, and heads each list (owner, 2026-12-22)', async () => {
+    const fresh = { ...suggestion(9), generatedAt: '2026-10-22T15:40:00.000Z' };
+    actions.refreshPromptSuggestions.mockResolvedValue({
+      ok: true,
+      suggestions: [fresh, suggestion(1), suggestion(2)],
+    });
+    await render(2);
+    expect(container.querySelector('[data-slot="suggestion-batch"]')).toBeNull();
+    await act(async () => findPrompts().click());
+    await act(async () =>
+      menuItems()
+        .find((item) => item.dataset.stage === 'balanced')!
+        .click(),
+    );
+    expect(toast.success).toHaveBeenLastCalledWith('Suggestions refreshed', {
+      description: '1 new suggestion is at the top. Your earlier 2 stay below.',
+    });
+    const headings = [
+      ...container.querySelectorAll<HTMLElement>('[data-slot="suggestion-batch"]'),
+    ].map((h) => h.textContent);
+    expect(headings).toEqual(['New · Oct 22, 2026, 3:40 PM1', 'Earlier · Oct 21, 2026, 8:00 AM2']);
+  });
+
+  it("writes the count picked in the menu, the plan's list unless one is picked", async () => {
+    actions.refreshPromptSuggestions.mockResolvedValue({ ok: true, suggestions: [suggestion(9)] });
+    await render(2);
+    await act(async () => findPrompts().click());
+    const counts = () => [
+      ...document.body.querySelectorAll<HTMLButtonElement>(
+        '[data-slot="find-prompts-count"] button',
+      ),
+    ];
+    expect(counts().map((b) => [b.textContent, b.getAttribute('aria-pressed')])).toEqual([
+      ['25', 'false'],
+      ['50', 'false'],
+      ['100', 'true'],
+      // 250 is offered on a plan without a limit (the default context), never preselected.
+      ['250', 'false'],
+    ]);
+    expect(counts()[3].disabled).toBe(false);
+    await act(async () => counts()[0].click());
+    // Picking a count leaves the menu open, for the stage.
+    expect(counts()[0].getAttribute('aria-pressed')).toBe('true');
+    await act(async () =>
+      menuItems()
+        .find((item) => item.dataset.stage === 'choose')!
+        .click(),
+    );
+    expect(actions.refreshPromptSuggestions).toHaveBeenLastCalledWith(
+      'b1',
+      undefined,
+      'choose',
+      25,
+      undefined,
+    );
+  });
+
+  it('says the list is full instead of writing more', async () => {
+    actions.refreshPromptSuggestions.mockResolvedValue({ ok: false, failure: 'list_full' });
+    await render(2);
+    await act(async () => findPrompts().click());
+    await act(async () =>
+      menuItems()
+        .find((item) => item.dataset.stage === 'balanced')!
+        .click(),
+    );
+    expect(toast.error).toHaveBeenLastCalledWith(
+      'Your list holds 500 suggestions. Track or dismiss some, or use Clear All, then find new ones.',
+    );
+  });
+
+  it('shows no stage label or filter while no suggestion has a stage', async () => {
+    await render(2);
+    expect(container.querySelector('li [data-stage]')).toBeNull();
+    expect(stageFilter()).toBeNull();
+  });
+
+  it('labels each suggestion with its stage, and narrows the list to one stage', async () => {
+    actions.getPromptSuggestions.mockResolvedValueOnce({
+      ok: true,
+      suggestions: [staged(1, 'learn'), staged(2, 'choose'), staged(3, null)],
+      stale: false,
+    });
+    await render(0);
+    expect(
+      [...rows()].map((row) => row.querySelector('[data-stage]')?.textContent ?? null),
+    ).toEqual(['Learn · TOFU', 'Choose · BOFU', null]);
+    expect(stageFilter()?.textContent).toContain('All stages');
+
+    await pick(stageFilter()!);
+    const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+    expect(options.map((o) => o.textContent)).toEqual([
+      'All stages3',
+      'Learn · TOFU1',
+      'Compare · MOFU0',
+      'Choose · BOFU1',
+    ]);
+    const choose = options[3];
+    await act(async () => {
+      choose.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+    });
+    await pick(choose);
+    expect([...rows()].map((row) => row.textContent)).toHaveLength(1);
+    expect(rows()[0].textContent).toContain('Prompt 2');
+  });
+});
+
+describe('SuggestionsCard — Export CSV', () => {
+  const fromHub = (n: number): PromptSuggestion => ({
+    ...suggestion(n),
+    suggestedText: `Hub prompt ${n}`,
+    topicName: 'Coffee Subscriptions',
+    source: 'business_hub',
+    sourceData: { topic: 'office coffee', periodEnd: null, enteredAt: '2026-11-11T09:00:00.000Z' },
+  });
+
+  async function show(search = '') {
+    window.history.replaceState(null, '', `/dashboard/prompts${search}`);
+    actions.getPromptSuggestions.mockResolvedValue({
+      ok: true,
+      suggestions: [suggestion(1), fromHub(2)],
+      stale: false,
+    });
+    const exportRef: { current: SuggestionsExporter | null } = { current: null };
+    await act(async () => {
+      root.render(
+        <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+          <SuggestionsCard
+            brandId="b1"
+            onAccepted={onAccepted}
+            sourceStates={null}
+            exportRef={exportRef}
+          />
+        </NextIntlClientProvider>,
+      );
+    });
+    return exportRef;
+  }
+
+  afterEach(() => window.history.replaceState(null, '', '/'));
+
+  it("reads every open suggestion anew, not the list's own read, with each source named", async () => {
+    const exportRef = await show();
+    // The brand holds more than the list read: the export reads them all.
+    actions.readAllPromptSuggestions.mockResolvedValue([
+      suggestion(1),
+      fromHub(2),
+      ...Array.from({ length: 1500 }, (_, i) => suggestion(i + 3)),
+    ]);
+    const table = await exportRef.current!();
+    expect(actions.readAllPromptSuggestions).toHaveBeenCalledWith('b1');
+    expect(table.headers).toEqual([
+      'prompt',
+      'source',
+      'topic',
+      'funnel_stage',
+      'demand',
+      'reason',
+      'created_at',
+      'status',
+    ]);
+    expect(table.rows).toHaveLength(1502);
+    expect(table.rows.slice(0, 2)).toEqual([
+      expect.objectContaining({ prompt: 'Prompt 1', source: 'Ansvisor Agents' }),
+      expect.objectContaining({ prompt: 'Hub prompt 2', source: 'ChatGPT Business Hub' }),
+    ]);
+  });
+
+  it('keeps to the source filter shown', async () => {
+    const exportRef = await show('?source=business_hub');
+    actions.readAllPromptSuggestions.mockResolvedValue([suggestion(1), fromHub(2), fromHub(3)]);
+    const table = await exportRef.current!();
+    expect(table.rows.map((r) => r.prompt)).toEqual(['Hub prompt 2', 'Hub prompt 3']);
+  });
+
+  it('is let go once the list closes', async () => {
+    const exportRef = await show();
+    expect(exportRef.current).not.toBeNull();
+    act(() => root.unmount());
+    expect(exportRef.current).toBeNull();
+    root = createRoot(container);
   });
 });

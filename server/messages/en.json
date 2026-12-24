@@ -1,4 +1,12 @@
 {
+  "invite": {
+    "subject": "You're invited to join {workspace} on Ansvisor",
+    "title": "Join {workspace} on Ansvisor",
+    "bodyBy": "{inviter} invited you to join {workspace} on Ansvisor. Sign in with this e-mail address to accept.",
+    "body": "You've been invited to join {workspace} on Ansvisor. Sign in with this e-mail address to accept.",
+    "button": "Accept the invitation",
+    "footer": "The invitation is valid for 7 days. If you didn't expect it, you can ignore this e-mail."
+  },
   "firstResults": {
     "subject": "Your first results are ready: {brand}",
     "title": "Your first results are ready",
@@ -84,6 +92,14 @@
       "more": "and {count} more",
       "button": "{count, plural, one {Open the audit} other {Open Site Audit}}"
     },
+    "threshold": {
+      "subject": "{brand}: Visibility score {score}, below your line of {threshold}",
+      "title": "{brand}'s Visibility score fell below {threshold}",
+      "line": "{brand}'s Visibility score over the last 7 days is {score}, below the alert line of {threshold} set for this brand.",
+      "once": "You won't get this again while the score stays below {threshold}. Once it's back at {threshold} or above, the next fall is told again.",
+      "button": "Open Brand Visibility",
+      "why": "You get this because Visibility score alert is on for {brand}."
+    },
     "runs": {
       "subjectOne": "{brand}: {agent} {status}",
       "subjectMany": "{brand}: {count, plural, one {# agent run ended} other {# agent runs ended}}",
@@ -116,6 +132,49 @@
       "button": "Open Library › In review",
       "why": "You get this because you chose to hear about drafts waiting for your review."
     },
+    "monthly": {
+      "eyebrow": "Your month in AI · {month}",
+      "titleUpPassed": "{brand} rose {change} points and passed {count, plural, one {# rival} other {# rivals}} in {month}",
+      "titleUp": "{brand} rose {change} points in AI answers in {month}",
+      "titleDown": "{brand}'s visibility fell {change} points in {month}",
+      "titleSame": "{brand} held its place in AI answers in {month}",
+      "titleFirst": "{brand} scored {score} in AI answers in {month}",
+      "lead": "How AI answers named {brand} last month, against {month}.",
+      "leadFirst": "{brand}'s first month: there's no month before to compare with yet.",
+      "visibility": "Visibility score",
+      "pointsUp": "▲ +{change} pts",
+      "pointsDown": "▼ −{change} pts",
+      "same": "Same as {month}",
+      "rankLabel": "Among rivals",
+      "rank": "#{rank} of {of}",
+      "rankUp": "▲ from #{rank}",
+      "rankDown": "▼ from #{rank}",
+      "rankSame": "Same place",
+      "connect": "Connect",
+      "revenue": "AI revenue",
+      "pctUp": "▲ {pct}",
+      "pctDown": "▼ {pct}",
+      "moved": "What moved it",
+      "provenOne": "1 change proven to work: {title}, {effect} pts against similar prompts.",
+      "provenMany": "{count, plural, one {# change} other {# changes}} proven to work, {average} pts on average against similar prompts: {items}.",
+      "provenItem": "{title} {effect} pts",
+      "provenOpen": "See what worked",
+      "shippedBoth": "{count, plural, one {# change} other {# changes}} shipped: {automatic} automatically, {team} by your team.",
+      "shippedTeam": "{count, plural, one {# change} other {# changes}} shipped by your team.",
+      "shippedAuto": "{count, plural, one {# change} other {# changes}} shipped automatically.",
+      "measuring": "{count, plural, one {# is} other {# are}} still being measured.",
+      "rivals": "Rivals",
+      "youPassed": "You passed {names}.",
+      "passedYou": "{names} passed you.",
+      "nextTitle": "Next goal",
+      "next": "Pass {name} (#{rank}): {gap} pts to go.",
+      "nextOpen": "See where they win",
+      "keepLead": "You're #1. {name} is closest, {gap} pts behind.",
+      "keepLeadOpen": "See them",
+      "button": "Open the one-page report",
+      "why": "On the 1st of every month, last month for {brand}.",
+      "whyOutside": "{brand}'s team sends you this on the 1st of every month."
+    },
     "summary": {
       "subject": "Your week in Ansvisor",
       "subjectWith": "Your week in Ansvisor: {title}",
@@ -145,6 +204,35 @@
       "lost": "{losses, plural, one {# spot} other {# spots}} lost in AI answers, on {prompts, plural, one {# prompt} other {# prompts}}, against the week before.",
       "lostRival": "{rival} took the most.",
       "lostOpen": "See them",
+      "rivals": "Rivals:",
+      "rivalsPassedOne": "{name} passed you ({theirs} vs your {yours}).",
+      "rivalsPassedMany": "{names} passed you ({name} {theirs} vs your {yours}).",
+      "rivalsYouPassedOne": "You passed {name} ({yours} vs {theirs}).",
+      "rivalsYouPassedMany": "You passed {names} (your {yours} vs {name} {theirs}).",
+      "rivalsTwo": "{first} and {second}",
+      "rivalsMore": "{first}, {second} and {more} more",
+      "rivalsRecover": "Recover",
+      "rivalsSee": "See",
+      "provenVisibility": "Proven this week: “{title}” raised visibility by {effect} points against untouched prompts.",
+      "provenCitations": "Proven this week: “{title}” raised citations by {effect} points against untouched prompts.",
+      "provenInterval": "(90% range {low} to {high})",
+      "provenMore": "{count, plural, one {# more change was proven too.} other {# more changes were proven too.}}",
+      "provenOpen": "See the proof",
+      "setup": "{count, plural, one {This week # visit came from AI.} other {This week # visits came from AI.}} Turn on conversions to see how many filled a form or ordered",
+      "setupOpen": "Set up (no code, 3 minutes)",
+      "revenue": "This week AI brought {facts}.",
+      "revenueOrders": "{count, plural, one {# order} other {# orders}}",
+      "revenueOrdersMoney": "{count, plural, one {# order} other {# orders}}, {amount}",
+      "revenueOrdersMore": "{count, plural, one {# order} other {# orders}}, {amount} plus {more, plural, one {# more currency} other {# more currencies}}",
+      "revenuePurchases": "{count, plural, one {# purchase} other {# purchases}} in Google Analytics",
+      "revenuePurchasesMoney": "{count, plural, one {# purchase} other {# purchases}} in Google Analytics, {amount} in revenue",
+      "revenueForms": "{count, plural, one {# form} other {# forms}}",
+      "revenueKeyEvents": "{count, plural, one {# key event} other {# key events}} in Google Analytics",
+      "revenueWon": "{count, plural, one {# deal} other {# deals}} won",
+      "revenueWonMoney": "{count, plural, one {# deal} other {# deals}} won ({amount})",
+      "revenueOpened": "{count, plural, one {# new deal} other {# new deals}}",
+      "revenueBefore": "(last week {value})",
+      "revenueOpen": "See the ledger",
       "actions": "Actions",
       "dueOrLate": "due or late",
       "drafts": "Drafts",
@@ -159,6 +247,36 @@
       "moreBrands": "And {count, plural, one {# more brand} other {# more brands}} with news this week, in Ansvisor.",
       "button": "Open this week →",
       "why": "Every Monday: visibility, AI traffic, actions, the Action Center and drafts in one summary. Turn sections on or off in"
+    },
+    "changeAlerts": {
+      "subject": "{brand}: {count, plural, one {# sharp change} other {# sharp changes}} in AI answers",
+      "title": "{count, plural, one {A sharp change} other {# sharp changes}} for {brand}",
+      "line": "Checked after the brand's last run on {day}. Each change held over the last 3 or 7 days, against the 28 days before.",
+      "you": "your",
+      "rival": "{name}'s",
+      "aRival": "a competitor's",
+      "metrics": {
+        "visibility": "Visibility score",
+        "share_of_voice": "share of voice",
+        "negative_sentiment": "negative sentiment",
+        "average_position": "average position",
+        "citation_share": "citation share"
+      },
+      "windows": {
+        "3d": "last 3 days",
+        "7d": "last 7 days"
+      },
+      "item": {
+        "rose": "{platform}: {subject} {metric} rose {change} pts, {baseline} → {current} ({window}, {answers} answers).",
+        "fell": "{platform}: {subject} {metric} fell {change} pts, {baseline} → {current} ({window}, {answers} answers).",
+        "worse": "{platform}: {subject} {metric} got worse by {change} places, {baseline} → {current} ({window}, {answers} answers).",
+        "better": "{platform}: {subject} {metric} improved by {change} places, {baseline} → {current} ({window}, {answers} answers)."
+      },
+      "more": "{count, plural, one {And # more change} other {And # more changes}} on Brand Visibility.",
+      "button": "See the changes",
+      "why": "You get this because Change alerts are on for {brand}. At most one a day.",
+      "summaryWeek": "Sharp changes this week, each held over several days:",
+      "summaryMonth": "Sharp changes"
     }
   },
   "autoAudit": {
@@ -278,6 +396,17 @@
       "competitorCrossed": "{competitor} crossed above your visibility score in the last 7 days ({competitorRate} vs {brandRate})",
       "lostCitations": "High-volume prompt “{prompt}” has stopped citing you for 3 runs in a row"
     },
+    "rivals": {
+      "title": "⇄ Rivals this week",
+      "rank": "You're #{rank} of {of} on the leaderboard (#{prevRank} the week before).",
+      "rankSame": "You're #{rank} of {of} on the leaderboard, as the week before.",
+      "passedYou": "Passed you: {competitor}, {theirs} vs your {yours}",
+      "youPassed": "You passed: {competitor}, your {yours} vs their {theirs}",
+      "next": "Next to pass: {competitor} (#{rank}), {gap} pts ahead",
+      "lead": "You lead the leaderboard. {competitor} is {gap} pts behind.",
+      "recover": "Recover ground lost to {competitor}",
+      "see": "See the head-to-head"
+    },
     "lost": {
       "title": "↘ Lost this week",
       "summary": "You lost {losses, plural, one {# spot} other {# spots}} in AI answers, on {prompts, plural, one {# prompt} other {# prompts}}. A spot is a prompt on one AI engine that named you in the 7 days before and, in the last 7 days, doesn't or names you 2 or more places lower.",
@@ -371,8 +500,7 @@
       "eyebrow": "{count} ideas for {brand}",
       "title": "Questions your buyers ask AI. Is {brand} in the answer?",
       "intro": "We picked {count} questions people ask ChatGPT, Gemini and Google AI about businesses like yours. Here are {shown}:",
-      "tableHead": "Top {shown} of {count} · est. monthly AI searches",
-      "perMonth": "/mo",
+      "tableHead": "Top {shown} of {count} · highest demand first",
       "more": "+ {more} more waiting in your list",
       "button": "See all {count} ideas →",
       "note": "Add the ones you want in one click. Refresh the list any time to find new growth opportunities."
@@ -495,5 +623,72 @@
       "button": "Choose your plan →",
       "offerNote": "Limited offer: {percent}% off your first month on monthly plans. No code needed."
     }
+  },
+  "answerExport": {
+    "subject": "Your {brand} answer export is ready",
+    "title": "Your {brand} answer export is ready",
+    "details": "{from} to {to} · {rows} answers · {size} · {format}, compressed (.gz)",
+    "keep": "Download it from Visibility › Export › My exports. The file is kept for {days} days.",
+    "open": "Open my exports",
+    "footer": "You get this e-mail because you started this export in Ansvisor."
+  },
+  "accountExport": {
+    "subject": "Your {workspace} data export is ready",
+    "title": "Your {workspace} data export is ready",
+    "details": "{brands} brands · {rows} rows · {size}, as a .zip",
+    "keep": "Download it from Settings › Organization › Export your data. The file is kept for {days} days.",
+    "open": "Open Settings",
+    "footer": "You get this e-mail because you started this data export in Ansvisor."
+  },
+  "trialBilling": {
+    "manage": "Manage",
+    "billing": "Billing",
+    "extended": {
+      "subject": "Your trial now runs until {date}",
+      "preheader": "$0 today. We remind you 3 days before your plan starts.",
+      "eyebrow": "Trial extended",
+      "title": "{days} more days, on us",
+      "limits": "Your free trial now runs until {date}. Ansvisor tracks up to {prompts} prompts on {platforms, plural, one {# platform} other {# platforms}}.",
+      "charge": "You paid nothing today. {plan} starts on {date} and your card is charged {amount}.",
+      "chargeNoAmount": "You paid nothing today. {plan} starts on {date} on your card.",
+      "cancel": "We e-mail you 3 days before. Not for you? Cancel before {date} in Settings › Billing and nothing is charged.",
+      "why": "You get this e-mail because a card was added to your Ansvisor free trial."
+    },
+    "planStarts": {
+      "subject": "Your {plan} plan starts on {date}",
+      "preheader": "Nothing to do to keep tracking. Cancel before {date} if it's not for you.",
+      "eyebrow": "Plan starts in 3 days",
+      "title": "Your plan starts on {date}",
+      "ends": "Your {total}-day trial ends in {days, plural, one {# day} other {# days}}.",
+      "chargeCard": "{plan} then starts and {amount} is charged to the card ending {last4}.",
+      "chargeAmount": "{plan} then starts and {amount} is charged to your card.",
+      "chargePlain": "{plan} then starts on your card.",
+      "result": "This week AI named {brand} in {mentions, plural, one {# answer} other {# answers}}.",
+      "resultMore": "This week AI named {brand} in {mentions, plural, one {# answer} other {# answers}}, {more} more than in your first week.",
+      "see": "See results",
+      "cancel": "Not for you? Cancel before {date} in Settings › Billing.",
+      "why": "You get this e-mail because your Ansvisor trial ends soon and your plan starts on your card."
+    }
+  },
+  "pitchProjects": {
+    "ending": {
+      "subject": "Your pitch project for {brand} ends on {date}",
+      "title": "Your pitch project for {brand} ends on {date}",
+      "body": "Tracking stops then. Its answers, reports and share link stay for 14 days, then the project is deleted."
+    },
+    "ended": {
+      "subject": "Your pitch project for {brand} has ended",
+      "title": "Your pitch project for {brand} has ended",
+      "body": "Tracking has stopped. Its answers, reports and share link stay until {date}, then the project is deleted."
+    },
+    "deleting": {
+      "subject": "Your pitch project for {brand} is deleted on {date}",
+      "title": "Your pitch project for {brand} is deleted on {date}",
+      "body": "Its answers, reports and share link go then, and can't be brought back."
+    },
+    "convert": "Won the client? Convert it to a brand to keep everything and keep tracking. It uses one of your plan's brands.",
+    "button": "Open Ansvisor",
+    "open": "Open Ansvisor",
+    "why": "You get this because you or your team started this pitch project."
   }
 }

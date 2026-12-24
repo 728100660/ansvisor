@@ -13,9 +13,10 @@ import type {
 import type { SourceState } from '@/lib/actions/integrations';
 
 /**
- * AT-017 (spec §3.2): the AI Traffic page's KPI cards, two rows of four —
- * the snippet's visits, and what Google Analytics and Google Search Console
- * add — with each Google card's connection state until its source has data.
+ * AT-017 (spec §3.2): the AI Traffic page's KPI cards — the snippet's visits,
+ * and what Google Analytics and Google Search Console add — with each Google
+ * card's connection state until its source has data, on Visibility
+ * Overview's rail: one row that slides sideways, a stripe per card.
  */
 
 const getTrafficGoogleTotals = vi.fn();
@@ -105,6 +106,8 @@ const TOTALS: TrafficGoogleTotals = {
     until: '2026-10-16',
     clicks: 412,
     prevClicks: 438,
+    provisionalFrom: null,
+    hourly: false,
   },
 };
 
@@ -171,6 +174,15 @@ async function render({
   });
 }
 
+/** A card's stripe on the rail, by the colour Visibility's Overview gives it. */
+const STRIPE = { good: '#2f9e6a', bad: '#e07a2f', neutral: '#d4a72c', none: '#5f7f9a' };
+function stripe(label: string): keyof typeof STRIPE | undefined {
+  const cards = [...container.querySelectorAll<HTMLElement>('[data-slot="card"]')];
+  const found = cards.find((c) => c.textContent?.startsWith(label));
+  const tones = Object.keys(STRIPE) as (keyof typeof STRIPE)[];
+  return tones.find((tone) => found?.className.includes(`before:bg-[${STRIPE[tone]}]`));
+}
+
 /** Each card's text, by its label. */
 function card(label: string): string {
   const cards = [...container.querySelectorAll('[data-slot="card"]')];
@@ -183,7 +195,7 @@ describe('TrafficKpis', () => {
   it('shows the snippet and Google cards in the spec order, the AI Overviews card hidden', async () => {
     await render();
     const labels = [...container.querySelectorAll('[data-slot="card"]')].map(
-      (c) => c.querySelector('.truncate')?.textContent,
+      (c) => c.querySelector('[data-slot="kpi-label"]')?.textContent,
     );
     expect(labels).toEqual([
       // What AI visits are worth, first (00570).
@@ -196,6 +208,55 @@ describe('TrafficKpis', () => {
       'Key events from AI',
       'Google clicks',
     ]);
+  });
+
+  it("puts every card on Visibility Overview's rail, one row that slides sideways", async () => {
+    await render();
+    const items = container.querySelectorAll(
+      '[data-slot="kpi-rail"] [data-slot="kpi-row-main"] > [data-slot="kpi-rail-item"] > [data-slot="card"]',
+    );
+    expect(items).toHaveLength(8);
+    const row = container.querySelector<HTMLElement>('[data-slot="kpi-row-main"]')!;
+    expect(row.className).toContain('overflow-x-auto');
+    expect(row.className).toContain('snap-x');
+    // No grid of two rows any more.
+    expect(container.querySelector('.grid-cols-4, [class*="grid-cols-4"]')).toBeNull();
+  });
+
+  it('colours each stripe by the change its card shows; no comparison or Low sample is plain', async () => {
+    await render();
+    // 4 visits against 3: Low sample, no comparison.
+    expect(stripe('AI-referred visits')).toBe('none');
+    expect(stripe('Top platform')).toBe('none');
+    expect(stripe('Platforms')).toBe('none');
+    expect(stripe('AI share of traffic')).toBe('none');
+    expect(stripe('Engaged visits')).toBe('none');
+    expect(stripe('Key events from AI')).toBe('none');
+    // 412 clicks against 438: down.
+    expect(stripe('Google clicks')).toBe('bad');
+  });
+
+  it('turns the stripe green when a change is up, and follows the key event rate against organic', async () => {
+    getTrafficGoogleTotals.mockResolvedValue({
+      ...TOTALS,
+      ga: { ...TOTALS.ga!, aiSessions: 100, aiKeyEvents: 12, aiKeyEventSessions: 10 },
+      gsc: { ...TOTALS.gsc!, clicks: 500 },
+    });
+    await render({
+      preset: '30d',
+      dateWindow: { dateFrom: '2026-09-18T12:30:00.000Z' },
+      sum: summary({ totalVisits: 45, totalVisitsPrev: 30 }),
+    });
+    expect(stripe('AI-referred visits')).toBe('good');
+    // 2× organic's rate.
+    expect(stripe('Key events from AI')).toBe('good');
+    expect(stripe('Google clicks')).toBe('good');
+  });
+
+  it('gives a card waiting for its Google source the plain stripe', async () => {
+    await render({ src: sources(notConnected, notConnected) });
+    expect(stripe('Engaged visits')).toBe('none');
+    expect(stripe('Google clicks')).toBe('none');
   });
 
   it('writes the snippet cards, with Low sample below 30 visits', async () => {
@@ -303,6 +364,38 @@ describe('TrafficKpis', () => {
       locale: 'tr',
     });
     expect(card('Google clicks')).toContain('10 Eki – 16 Eki · latest reported days');
+  });
+
+  it("shows Google's latest 24 hours as provisional (00685)", async () => {
+    getTrafficGoogleTotals.mockResolvedValue({
+      ...TOTALS,
+      gsc: { ...TOTALS.gsc!, clicks: 41, provisionalFrom: '2026-10-17', hourly: true },
+    });
+    await render();
+    expect(card('Google clicks')).toContain('Last 24 hours · provisional');
+  });
+
+  it('marks a latest day Google is still counting as provisional (00685)', async () => {
+    getTrafficGoogleTotals.mockResolvedValue({
+      ...TOTALS,
+      gsc: { ...TOTALS.gsc!, provisionalFrom: '2026-10-16' },
+    });
+    await render();
+    expect(card('Google clicks')).toContain('Oct 16 · provisional');
+  });
+
+  it('marks a week with days Google is still counting (00685)', async () => {
+    getTrafficGoogleTotals.mockResolvedValue({
+      ...TOTALS,
+      gsc: {
+        ...TOTALS.gsc!,
+        since: '2026-10-10',
+        until: '2026-10-16',
+        provisionalFrom: '2026-10-15',
+      },
+    });
+    await render({ preset: '7d', dateWindow: { dateFrom: '2026-10-11T12:30:00.000Z' } });
+    expect(card('Google clicks')).toContain('Oct 10 – Oct 16 · latest days, some provisional');
   });
 
   it("names a week's latest days, and a longer range's previous period", async () => {
@@ -482,8 +575,8 @@ describe('TrafficKpis', () => {
     expect(card('AI revenue')).toContain('Google Analytics · updated daily · data through Nov 28');
     const section = container.querySelector('[data-slot="ai-value-section"]');
     expect(section?.textContent).toContain('Revenue from AI');
-    // After the grid of cards.
-    const grid = container.querySelector('[data-slot="card"]')!.parentElement!;
+    // After the row of cards.
+    const grid = container.querySelector('[data-slot="kpi-rail"]')!;
     expect(grid.compareDocumentPosition(section!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 

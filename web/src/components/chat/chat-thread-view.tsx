@@ -57,6 +57,7 @@ import {
   type ComposerVariant,
 } from './composer/chat-composer';
 import { useUserRole } from '@/hooks/use-user-role';
+import { OtherBrandChatNote } from './chat-brand-scope';
 import { ActionSentCard } from './run/action-sent-card';
 import { ScheduleMadeCards } from './run/schedule-made-cards';
 import { ReadyByLine } from './run/ready-by-line';
@@ -244,8 +245,14 @@ export function ChatThreadView({
   fullAutoOffByAdmin?: boolean;
   /** In the side panel: the chat's id after each message it takes, instead of the address changing. */
   onConversation?: (conversationId: string) => void;
-  /** What shows before the first message (the side panel's greeting). */
-  empty?: ReactNode;
+  /**
+   * What shows before the first message (the side panel's greeting). As a
+   * function, it gets `send` and `disabled` as `afterLast` does, for
+   * questions that send at once (Ask Ansvisor's how-to questions).
+   */
+  empty?:
+    | ReactNode
+    | ((actions: { send: (message: string) => void; disabled: boolean }) => ReactNode);
   /** The AI usage period whose 80% line the person already saw. */
   usageNoticeSeen?: string | null;
   /** The page's context as chips (the side panel, CHAT-01 item 20). */
@@ -919,7 +926,16 @@ export function ChatThreadView({
               'mx-auto flex min-h-full w-full max-w-[760px] flex-col gap-5 px-5 py-6'
       }
     >
-      {turns.length === 0 && empty}
+      {/* On the Chat page; the side panel says it over its own chat. */}
+      {variant === 'dock' && thread?.brandId && <OtherBrandChatNote chatBrandId={thread.brandId} />}
+      {turns.length === 0 &&
+        (typeof empty === 'function'
+          ? empty({
+              send: (message) =>
+                void send(message, { context: chips ?? [], references: [], attachments: [] }),
+              disabled: atCap,
+            })
+          : empty)}
       {turns.length > 0 && (
         <ol className="m-0 flex list-none flex-col gap-5 p-0">
           {turns.map((turn, index) => [

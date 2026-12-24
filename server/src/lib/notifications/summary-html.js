@@ -31,15 +31,47 @@ const caps = (text) => String(text).toUpperCase();
 
 /**
  * One tile: a big number, its label, and a line under it (a change in green or
- * red, or a plain note).
- * @param {{ label: string, value: string, note?: string, tone?: 'up'|'down'|'same' }} tile
+ * red, a plain note, or a link).
+ * @param {{ label: string, value: string, note?: string, tone?: 'up'|'down'|'same', link?: { label: string, url: string } | null }} tile
  * @param {number} width the tile's share of the row, in %
  */
-function tile({ label, value, note = '', tone = 'same' }, width) {
-  const noteHtml = note
-    ? `<div style="font-size:12px;color:${MUTED};margin-top:2px;"><span style="color:${TONE_COLOURS[tone] ?? MUTED};">${escapeHtml(note)}</span></div>`
-    : '';
+function tile({ label, value, note = '', tone = 'same', link = null }, width) {
+  const noteHtml = link
+    ? `<div style="font-size:12px;margin-top:2px;"><a href="${escapeHtml(link.url)}" style="color:${INK};font-weight:600;">${escapeHtml(link.label)}</a></div>`
+    : note
+      ? `<div style="font-size:12px;color:${MUTED};margin-top:2px;"><span style="color:${TONE_COLOURS[tone] ?? MUTED};">${escapeHtml(note)}</span></div>`
+      : '';
   return `<td align="center" width="${width}%" valign="top" style="padding:10px 4px;border:1px solid ${LINE};border-radius:10px;"><div style="font-size:20px;font-weight:700;color:${INK};">${escapeHtml(value)}</div><div style="font-size:12px;color:${MUTED};margin-top:2px;">${escapeHtml(label)}</div>${noteHtml}</td>`;
+}
+
+/**
+ * A row of tiles, each an equal share of it; empty with none.
+ * @param {Array<{ label: string, value: string, note?: string, tone?: 'up'|'down'|'same', link?: { label: string, url: string } }>} tiles
+ */
+export function tilesRow(tiles) {
+  return tiles.length
+    ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="6" style="border-collapse:separate;margin:0 -6px;"><tr>${tiles
+        .map((t) => tile(t, Math.floor(100 / tiles.length)))
+        .join('')}</tr></table>`
+    : '';
+}
+
+/**
+ * A titled part (the monthly summary's "What moved it", "Rivals", "Next
+ * goal"): a small heading, then lines, plain or with a link after them.
+ * @param {string} heading
+ * @param {Array<string | { text: string, link: { label: string, url: string } }>} lines
+ */
+export function sectionHtml(heading, lines) {
+  if (!lines.length) return '';
+  const linesHtml = lines
+    .map((line) =>
+      typeof line === 'string'
+        ? `<p style="margin:0 0 6px;font-size:14px;line-height:1.55;color:${BODY};">${escapeHtml(line)}</p>`
+        : `<p style="margin:0 0 6px;font-size:14px;line-height:1.55;color:${BODY};">${escapeHtml(line.text)} · <a href="${escapeHtml(line.link.url)}" style="color:${INK};font-weight:600;">${escapeHtml(line.link.label)}</a></p>`,
+    )
+    .join('');
+  return `<div style="font-size:12px;font-weight:700;letter-spacing:.04em;color:${MUTED};margin:18px 0 6px;">${escapeHtml(caps(heading))}</div>${linesHtml}`;
 }
 
 /**
@@ -48,11 +80,7 @@ function tile({ label, value, note = '', tone = 'same' }, width) {
  * @param {{ brand: string, tiles: Array<{ label: string, value: string, note?: string, tone?: 'up'|'down'|'same' }>, next?: { text: string, link: { label: string, url: string } } | null, lines?: Array<string | { text: string, link: { label: string, url: string } }> }} block
  */
 export function brandBlock({ brand, tiles, next = null, lines = [] }) {
-  const row = tiles.length
-    ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="6" style="border-collapse:separate;margin:0 -6px;"><tr>${tiles
-        .map((t) => tile(t, Math.floor(100 / tiles.length)))
-        .join('')}</tr></table>`
-    : '';
+  const row = tilesRow(tiles);
   const nextHtml = next
     ? `<div style="margin-top:10px;font-size:14px;color:${BODY};">${escapeHtml(next.text)} · <a href="${escapeHtml(next.link.url)}" style="color:${INK};font-weight:600;">${escapeHtml(next.link.label)}</a></div>`
     : '';
@@ -74,8 +102,9 @@ export function noteLine(text) {
 
 /**
  * The whole e-mail.
- * @param {{ product: string, preheader: string, eyebrow: string, title: string, lead: string, body: string, button: { label: string, url: string }, why: string, change: string }} parts
- *   `body` is the brand blocks' HTML
+ * @param {{ product: string, preheader: string, eyebrow: string, title: string, lead: string, body: string, button: { label: string, url: string } | null, why: string, change: string | null }} parts
+ *   `body` is the brand blocks' HTML; without a button or a `change` link
+ *   (someone outside the workspace, who can't sign in), neither shows
  */
 export function summaryHtml({
   product,
@@ -100,10 +129,10 @@ export function summaryHtml({
   <span style="font-size:16px;font-weight:700;color:${INK};vertical-align:middle;margin-left:4px;">${escapeHtml(product)}</span>
 </td></tr>
 <tr><td style="background:#FFFFFF;border:1px solid ${LINE};border-radius:16px;padding:30px 30px 26px;">
-<div style="display:inline-block;background:${GOLD_SOFT};color:${GOLD};font-size:12px;font-weight:700;letter-spacing:.04em;padding:5px 10px;border-radius:999px;margin-bottom:14px;">${escapeHtml(caps(eyebrow))}</div><h1 style="margin:0 0 10px;font-size:25px;line-height:1.2;color:${INK};letter-spacing:-.3px;">${escapeHtml(title)}</h1><p style="margin:0 0 4px;font-size:15px;line-height:1.55;color:${BODY};">${escapeHtml(lead)}</p>${body}<div style="margin:8px 0 0;"><a href="${escapeHtml(button.url)}" style="display:inline-block;background:${INK};color:#fff;text-decoration:none;padding:13px 22px;border-radius:10px;font-size:15px;font-weight:600;">${escapeHtml(button.label)}</a></div>
+<div style="display:inline-block;background:${GOLD_SOFT};color:${GOLD};font-size:12px;font-weight:700;letter-spacing:.04em;padding:5px 10px;border-radius:999px;margin-bottom:14px;">${escapeHtml(caps(eyebrow))}</div><h1 style="margin:0 0 10px;font-size:25px;line-height:1.2;color:${INK};letter-spacing:-.3px;">${escapeHtml(title)}</h1><p style="margin:0 0 4px;font-size:15px;line-height:1.55;color:${BODY};">${escapeHtml(lead)}</p>${body}${button ? `<div style="margin:8px 0 0;"><a href="${escapeHtml(button.url)}" style="display:inline-block;background:${INK};color:#fff;text-decoration:none;padding:13px 22px;border-radius:10px;font-size:15px;font-weight:600;">${escapeHtml(button.label)}</a></div>` : ''}
 </td></tr>
 <tr><td style="padding:16px 6px 0;font-size:12px;line-height:1.6;color:${MUTED};">
-${escapeHtml(why)} <a href="${escapeHtml(settingsUrl())}" style="color:${MUTED};">${escapeHtml(change)}</a>
+${escapeHtml(why)}${change ? ` <a href="${escapeHtml(settingsUrl())}" style="color:${MUTED};">${escapeHtml(change)}</a>` : ''}
 </td></tr>
 </table></td></tr></table></body></html>`;
 }

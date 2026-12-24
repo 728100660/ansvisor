@@ -2,10 +2,26 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readSheetStatus, writeGoogleSheet } from '@/lib/integrations-client';
+import { forgetReads } from '@/lib/read-cache';
+import { emptyHeaders, nestedControls, prohibitedLabels, unnamedControls } from '@/lib/a11y-checks';
 import messages from '../../../../../../messages/en.json';
 import { UpgradeDialogContext } from '@/components/providers/upgrade-gate';
 import type { Prompt } from '@/types';
 import type { FirstRun } from '@/hooks/use-first-run';
+
+/** The search opens from its small button (owner, 22 Dec 2026): click it, then the field. */
+function openSearch(root: ParentNode): HTMLInputElement {
+  const button = root.querySelector<HTMLButtonElement>('button[aria-label="Search prompts"]');
+  if (button) act(() => button.click());
+  return root.querySelector<HTMLInputElement>('input[placeholder="Search prompts…"]')!;
+}
+
+vi.mock('@/lib/integrations-client', async (original) => ({
+  ...(await original<typeof import('@/lib/integrations-client')>()),
+  readSheetStatus: vi.fn(async () => ({ ok: true, value: { configured: false, accountId: null } })),
+  writeGoogleSheet: vi.fn(),
+}));
 
 /**
  * Tracked Prompts on a read-only workspace (plan not active): Add prompt,
@@ -18,7 +34,9 @@ import type { FirstRun } from '@/hooks/use-first-run';
  * of tabs (Tracked, Suggestions, Topics, Fan-outs, Volumes) with the date
  * range, Export CSV, a "…" menu and Add prompt at its right, Location in the
  * table's filter row and a quiet line for the prompts missing volume and
- * competition, a little apart from the filters.
+ * competition, a little apart from the filters. The Volume column is the
+ * Demand column (2026-12-14): green bars from Google searches, never a number
+ * of AI searches, and Search Console doesn't move them.
  */
 
 const actions = vi.hoisted(() => ({
@@ -47,6 +65,8 @@ type PageDataMock = {
 const pageReads = vi.hoisted(() => ({
   readPromptsPageData: vi.fn(),
   readPromptVolumes: vi.fn(),
+  readPromptTablePage: vi.fn(),
+  readPromptPlatformFigures: vi.fn(),
 }));
 // The module's own constants (VOLUME_READ_RETRIES) stay as they are.
 vi.mock('@/lib/prompts-reads', async (importOriginal) => ({
@@ -66,9 +86,7 @@ const volumesFromPageData = async () => {
 };
 vi.mock('@/lib/actions/tracking-countries', () => ({ getTrackingCountries: async () => [] }));
 const volumes = vi.hoisted(() => ({
-  startPromptVolumeAnalysis: vi.fn(),
   getVolumeAnalysisStatus: vi.fn(async () => null),
-  refreshVolumes: vi.fn(),
 }));
 vi.mock('@/lib/actions/volumes', () => volumes);
 // The brand's locations, as the Location filter reads them (through
@@ -127,6 +145,7 @@ const firstRun = vi.hoisted(() => ({
   finished: new Set<(brandId: string) => void>(),
 }));
 vi.mock('@/hooks/use-first-run', () => ({
+  FIRST_RUN_ROWS_POLL_MS: 20_000,
   useFirstRun: () => firstRun.run,
   onFirstRunFinished: (listener: (brandId: string) => void) => {
     firstRun.finished.add(listener);
@@ -155,7 +174,10 @@ const brandState = vi.hoisted(() => ({
   current: {
     activeBrandId: 'b1',
     brands: [{ id: 'b1', slug: 'acme', name: 'Acme' }],
-  } as { activeBrandId: string; brands: { id: string; slug: string; name: string }[] },
+  } as {
+    activeBrandId: string;
+    brands: { id: string; slug: string; name: string; isActive?: boolean }[];
+  },
 }));
 vi.mock('@/stores/use-brand-store', () => ({
   useBrandStore: (select: (state: unknown) => unknown) => select(brandState.current),
@@ -190,8 +212,15 @@ vi.mock('@/lib/analytics', () => analytics);
 // Track now's API call. Which prompts have no answers comes with the table's read.
 const trackNowApi = vi.hoisted(() => ({ trackPromptsNow: vi.fn() }));
 vi.mock('@/lib/track-now', () => trackNowApi);
-const jobStore = vi.hoisted(() => ({ saveTrackingJob: vi.fn(), loadTrackingJob: () => null }));
+const jobStore = vi.hoisted(() => ({
+  saveTrackingJob: vi.fn(),
+  loadTrackingJob: vi.fn((): unknown => null),
+}));
 vi.mock('@/lib/tracking-job-store', () => jobStore);
+
+// A brand's first results (prompts/first-results): none unless a test says so.
+const firstResults = vi.hoisted(() => ({ getFirstResults: vi.fn() }));
+vi.mock('@/lib/actions/first-results', () => firstResults);
 
 const { default: PromptsPage } = await import('./page');
 const { ChatPageSetterContext } = await import('@/components/chat/panel/chat-panel-context');
@@ -241,8 +270,6 @@ const button = (name: string) =>
   );
 const dialog = () => document.querySelector('[role="dialog"]');
 // The quiet line above the table for the prompts missing volume and competition, and its Analyze.
-const notAnalyzed = () => container.querySelector<HTMLElement>('[data-not-analyzed]');
-const analyzeButton = () => notAnalyzed()?.querySelector<HTMLButtonElement>('button') ?? null;
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -278,6 +305,8 @@ beforeEach(() => {
     .mockReset()
     .mockImplementation((...args: unknown[]) => actions.getPromptsPageData(...args));
   pageReads.readPromptVolumes.mockReset().mockImplementation(volumesFromPageData);
+  pageReads.readPromptTablePage.mockReset();
+  pageReads.readPromptPlatformFigures.mockReset();
   visibilityReads.getBrandFilterOptions
     .mockReset()
     .mockImplementation(async () => ({ regions: filterOptions.regions }));
@@ -292,6 +321,9 @@ afterEach(() => {
   container.remove();
   vi.unstubAllGlobals();
 });
+
+// Each test opens the page fresh: nothing kept from the one before.
+afterEach(() => forgetReads());
 
 describe("Tracked Prompts during the brand's first run", () => {
   it('reads the table again once the run is done, for this brand only', async () => {
@@ -314,12 +346,181 @@ describe("Tracked Prompts during the brand's first run", () => {
     };
     await render(false);
     expect(container.textContent).toContain(
-      'Your first answers are arriving (18 of 40) · ~6 min. This fills in when tracking finishes.',
+      'Your first answers are arriving (18 of 40) · ~6 min. Rows fill in as answers come in.',
     );
 
     firstRun.run = null;
     await render(false);
     expect(container.textContent).not.toContain('Your first answers are arriving');
+  });
+
+  describe('while it brings answers in', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+    const twentySeconds = () => act(async () => void vi.advanceTimersByTime(20_000));
+    const going = (queued = false): FirstRun => ({
+      brandId: 'b1',
+      queued,
+      progress: null,
+      left: null,
+    });
+
+    it('reads the table again every 20 seconds, its rows staying up meanwhile', async () => {
+      firstRun.run = going();
+      await render(false);
+      const reads = pageReads.readPromptsPageData.mock.calls.length;
+      const rows = deferred<unknown>();
+      pageReads.readPromptsPageData.mockReturnValueOnce(rows.promise);
+
+      await twentySeconds();
+      expect(pageReads.readPromptsPageData).toHaveBeenCalledTimes(reads + 1);
+      expect(container.textContent).toContain('Best coffee subscription?');
+
+      await act(async () => rows.resolve(await actions.getPromptsPageData()));
+      await twentySeconds();
+      expect(pageReads.readPromptsPageData).toHaveBeenCalledTimes(reads + 2);
+    });
+
+    it('keeps the rows, and says nothing, when such a read fails', async () => {
+      firstRun.run = going();
+      await render(false);
+      pageReads.readPromptsPageData.mockRejectedValueOnce(new Error('timeout'));
+      const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      await twentySeconds();
+      expect(container.textContent).toContain('Best coffee subscription?');
+      expect(toast.error).not.toHaveBeenCalled();
+      quiet.mockRestore();
+    });
+
+    it('reads nothing more while the run is queued, after it, or in a hidden tab', async () => {
+      firstRun.run = going(true);
+      await render(false);
+      const reads = pageReads.readPromptsPageData.mock.calls.length;
+      await twentySeconds();
+      expect(pageReads.readPromptsPageData).toHaveBeenCalledTimes(reads);
+
+      firstRun.run = null;
+      await render(false);
+      await twentySeconds();
+      expect(pageReads.readPromptsPageData).toHaveBeenCalledTimes(reads);
+
+      firstRun.run = going();
+      await render(false);
+      const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+      await twentySeconds();
+      expect(pageReads.readPromptsPageData).toHaveBeenCalledTimes(reads);
+      hidden.mockRestore();
+    });
+  });
+});
+
+describe("Tracked Prompts in a brand's first days", () => {
+  const fresh = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  const led: Prompt = { ...prompt, id: 'p1', text: 'Best coffee subscription?', createdAt: fresh };
+  const fine: Prompt = { ...prompt, id: 'p2', text: 'Cheapest coffee beans?', createdAt: fresh };
+  const answers = (score: number) => ({
+    avgVisibility: score,
+    avgVisibilityVisible: score,
+    totalMentions: 1,
+    totalCitations: 0,
+    runs: 2,
+    visibleRuns: 1,
+    visibilityRate: 50,
+    score,
+    mentionAnswers: score > 0 ? 1 : 0,
+    citationAnswers: 0,
+    positionFactor: null,
+    lastRunAt: fresh,
+  });
+  const at = (performance: string, avg: number | null) => ({
+    avg,
+    delta: null,
+    dots: [],
+    performance,
+  });
+
+  beforeEach(() => {
+    actions.getPromptsPageData.mockResolvedValue({
+      volumes: [],
+      quota: null,
+      promptSets: [{ prompts: [fine, led] }],
+      visibility: { p1: answers(0), p2: answers(60) },
+      positions: { p1: at('missing', null), p2: at('best', 1) },
+    });
+    firstResults.getFirstResults.mockResolvedValue({
+      answers: 4,
+      answersWithBrand: 2,
+      leaders: { p1: { name: 'Profound', position: 1 } },
+      topRival: { name: 'Profound', promptIds: ['p1'] },
+    });
+  });
+
+  const rows = () => [...container.querySelectorAll('tbody tr')].map((r) => r.textContent ?? '');
+
+  it('says how the first answers went, lists the furthest behind first and names who leads', async () => {
+    await render(false);
+    expect(firstResults.getFirstResults).toHaveBeenCalledWith('b1');
+    expect(container.textContent).toContain("Your first results are in: you're in 2 of 4 answers.");
+    expect(container.textContent).toContain('Profound is ahead of you on 1 prompt.');
+    expect(rows()[0]).toContain('Best coffee subscription?');
+    expect(rows()[0]).toContain('Profound #1');
+    expect(rows()[0]).toContain('Fix this first');
+    expect(rows()[1]).not.toContain('Fix this first');
+    expect(container.querySelectorAll('[data-leader]')).toHaveLength(1);
+  });
+
+  it('narrows the table to the prompts the competitor leads, until Show all', async () => {
+    await render(false);
+    await act(async () => button('Show this prompt')?.click());
+    expect(rows().some((r) => r.includes('Cheapest coffee beans?'))).toBe(false);
+    // The heading counts what the narrowed list shows, out of all the brand's prompts.
+    expect(container.textContent).toContain('1 of 2 prompts');
+    await act(async () => button('Show all')?.click());
+    expect(rows().some((r) => r.includes('Cheapest coffee beans?'))).toBe(true);
+    expect(container.textContent).toContain('2 of 2 prompts');
+  });
+
+  it('opens the panel from See answer, and the Improve tab from Fix this first', async () => {
+    await render(false);
+    await act(async () => button('See answer')?.click());
+    expect(sheet.props?.prompt).toMatchObject({ id: 'p1' });
+    await act(async () => button('Fix this first')?.click());
+    expect(sheet.props?.initialTab).toBe('improve');
+  });
+
+  it('opens on four columns, with + Add column for the rest', async () => {
+    await render(false);
+    const heads = [...container.querySelectorAll('thead th')].map((th) => th.textContent?.trim());
+    expect(heads.some((h) => h?.startsWith('Visibility'))).toBe(true);
+    expect(heads.some((h) => h?.startsWith('Positions'))).toBe(true);
+    expect(heads.some((h) => h?.startsWith('Mentions'))).toBe(false);
+    expect(container.querySelector('button[aria-label="Add column"]')).not.toBeNull();
+  });
+
+  it('reads and shows none of it for an older brand', async () => {
+    actions.getPromptsPageData.mockResolvedValue({
+      volumes: [],
+      quota: null,
+      promptSets: [{ prompts: [prompt] }],
+      visibility: { p1: answers(0) },
+      positions: { p1: at('missing', null) },
+    });
+    await render(false);
+    expect(firstResults.getFirstResults).not.toHaveBeenCalled();
+    expect(container.textContent).not.toContain('Your first results are in');
+    expect(button('See answer')).toBeUndefined();
+  });
+
+  it('waits while the first run still goes on', async () => {
+    firstRun.run = { brandId: 'b1', queued: false, progress: null, left: null };
+    await render(false);
+    expect(firstResults.getFirstResults).not.toHaveBeenCalled();
+    expect(container.textContent).not.toContain('Your first results are in');
   });
 });
 
@@ -392,16 +593,32 @@ describe("the Work cell's Improve link (PROMPT-008)", () => {
     withImproving({ p1: AC12 });
   });
 
-  it('shows it under the Work chip only on rows whose Improve action is still tracked', async () => {
+  it('shows it under the position only on rows whose Improve action is still tracked', async () => {
     await render(false);
     // It comes with the table's read: no read of its own, a page or a row at a time.
     expect(improving.getImprovingPrompts).not.toHaveBeenCalled();
     expect(actions.getPromptsPageData).toHaveBeenCalledTimes(1);
     expect(links()).toHaveLength(1);
-    const cell = links()[0].closest('td')!;
-    expect(cell.closest('tr')!.textContent).toContain(prompt.text);
-    expect(cell.querySelector('[aria-label="Set work status"]')).not.toBeNull();
+    // Work starts hidden: the link sits in the Positions cell.
+    expect(links()[0].closest('td')).toBe(cellOf(prompt, 'Positions'));
     expect(links()[0].title).toBe('Open the Improve tab · AC-12 is still being tracked');
+  });
+
+  it('shows it under the Work chip once Work is shown, and only there', async () => {
+    actions.getPromptsPageData.mockResolvedValue({
+      volumes: [],
+      quota: null,
+      promptSets: [{ prompts: [prompt, other] }],
+      visibility: {},
+      positions: {},
+      improving: { p1: AC12 },
+      tableViews: { mine: { order: ['work', 'positions'], hidden: [] }, brand: null },
+    });
+    await render(false);
+    expect(links()).toHaveLength(1);
+    const cell = links()[0].closest('td')!;
+    expect(cell).toBe(cellOf(prompt, 'Work'));
+    expect(cell.querySelector('[aria-label="Set work status"]')).not.toBeNull();
   });
 
   it("opens the prompt's panel on its Improve tab", async () => {
@@ -419,6 +636,82 @@ describe("the Work cell's Improve link (PROMPT-008)", () => {
     await render(false);
     expect(links()).toHaveLength(0);
     expect(container.textContent).not.toContain('Improving');
+  });
+});
+
+describe('the Platforms column, with the work status in the row menu and the panel', () => {
+  const three: Prompt = {
+    ...prompt,
+    id: 'p2',
+    text: 'Best espresso beans?',
+    platforms: ['chatgpt', 'gemini', 'google-aio'],
+  };
+  const five: Prompt = {
+    ...prompt,
+    id: 'p3',
+    text: 'Coffee beans delivered weekly?',
+    platforms: ['copilot', 'google-aio', 'chatgpt', 'google-ai-mode', 'gemini'],
+  };
+  beforeEach(() => {
+    actions.getPromptsPageData.mockResolvedValue({
+      volumes: [],
+      quota: null,
+      promptSets: [{ prompts: [prompt, three, five] }],
+      visibility: {},
+      positions: {},
+    });
+  });
+  const names = (p: Prompt) =>
+    [...cellOf(p, 'Platforms').querySelectorAll('[data-platforms] > [title]')].map((el) =>
+      el.getAttribute('title'),
+    );
+
+  it("shows each prompt's platforms as logos, named on hover, where Work was", async () => {
+    await render(false);
+    const heads = [...container.querySelectorAll('thead th')].map((th) => th.textContent?.trim());
+    expect(heads).toContain('Platforms');
+    expect(heads).not.toContain('Work');
+    expect(names(prompt)).toEqual(['ChatGPT']);
+    expect(names(three)).toEqual(['ChatGPT', 'Gemini', 'Google AI Overviews']);
+  });
+
+  it('shows three logos on one line, in a fixed order, and the rest as +N more', async () => {
+    await render(false);
+    expect(names(five)).toEqual(['ChatGPT', 'Gemini', 'Google AI Overviews']);
+    const more = cellOf(five, 'Platforms').querySelector('[data-platforms-more]');
+    expect(more?.textContent).toBe('+2 more');
+    expect(more?.getAttribute('aria-label')).toBe(
+      'Also tracked on: Google AI Mode, Microsoft Copilot',
+    );
+    expect(cellOf(three, 'Platforms').querySelector('[data-platforms-more]')).toBeNull();
+  });
+
+  it('sets the work status from the row menu', async () => {
+    const workflow = await import('@/lib/actions/prompt-workflow');
+    vi.mocked(workflow.setPromptWorkStatus).mockResolvedValue(undefined);
+    await render(false);
+    const trigger = container.querySelector<HTMLElement>(
+      `[aria-label="Actions for ${prompt.text}"]`,
+    )!;
+    await act(async () => trigger.click());
+    const item = (text: string) =>
+      [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+        (el) => el.textContent === text,
+      );
+    await act(async () => item('Set work status')!.click());
+    await act(async () => item('In progress')!.click());
+    expect(workflow.setPromptWorkStatus).toHaveBeenCalledWith('p1', 'in_progress');
+  });
+
+  it('hands the panel the work status, to set in its header', async () => {
+    const workflow = await import('@/lib/actions/prompt-workflow');
+    vi.mocked(workflow.setPromptWorkStatus).mockResolvedValue(undefined);
+    query.search = 'positions=p2';
+    await render(false);
+    expect(sheet.props).toMatchObject({ prompt: { id: 'p2' }, workStatus: null });
+    await act(async () => (sheet.props!.onWorkStatusChange as (s: string | null) => void)('done'));
+    expect(workflow.setPromptWorkStatus).toHaveBeenCalledWith('p2', 'done');
+    expect(sheet.props?.workStatus).toBe('done');
   });
 });
 
@@ -577,9 +870,7 @@ describe('the Tags filter (#2378)', () => {
       (b) => b.getAttribute('aria-label') === 'Match',
     );
   const typeSearch = async (text: string) => {
-    const input = container.querySelector<HTMLInputElement>(
-      'input[placeholder="Search prompts…"]',
-    )!;
+    const input = openSearch(container);
     const setter = Object.getOwnPropertyDescriptor(
       window.HTMLInputElement.prototype,
       'value',
@@ -589,6 +880,37 @@ describe('the Tags filter (#2378)', () => {
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
   };
+
+  it('exports only prompts matching the current search to Sheets', async () => {
+    vi.mocked(readSheetStatus).mockResolvedValueOnce({
+      ok: true,
+      value: { configured: true, accountId: 'account-A' },
+    });
+    vi.mocked(writeGoogleSheet).mockResolvedValueOnce({
+      ok: true,
+      value: 'https://docs.google.com/spreadsheets/d/fixture/edit',
+    });
+    await renderTagged();
+    await typeSearch('espresso');
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>(`button[aria-label="${messages.sheets.export}"]`)!
+        .click(),
+    );
+    const send = [...document.querySelectorAll('button')].find(
+      (b) => b.textContent === messages.sheets.send,
+    );
+    await act(async () => send!.click());
+    expect(writeGoogleSheet).toHaveBeenCalledWith(
+      'b1',
+      expect.objectContaining({
+        values: [
+          expect.arrayContaining(['text', 'topic_id']),
+          expect.arrayContaining([coffeeOnly.text]),
+        ],
+      }),
+    );
+  });
 
   it('shows every prompt while no tag is picked', async () => {
     await renderTagged();
@@ -844,7 +1166,6 @@ describe("what Chat's side panel sees", () => {
   it.each([
     ['Fan-outs', '/dashboard/prompts/fan-outs'],
     ['Topics', '/dashboard/prompts/topics'],
-    ['Volumes', '/dashboard/prompts/insights'],
   ])("leaves the location out on %s, which doesn't read it", async (_tab, pathname) => {
     expect(await filtersOn(pathname)).toEqual([]);
   });
@@ -863,9 +1184,7 @@ describe("what Chat's side panel sees", () => {
     query.search = 'sort=added&dir=asc';
     const setChatPage = vi.fn();
     await render(false, setChatPage);
-    const input = container.querySelector<HTMLInputElement>(
-      'input[placeholder="Search prompts…"]',
-    )!;
+    const input = openSearch(container);
     const setter = Object.getOwnPropertyDescriptor(
       window.HTMLInputElement.prototype,
       'value',
@@ -1203,7 +1522,7 @@ describe('locations on a read-only workspace (PROMPT-015)', () => {
 });
 
 describe('volumes on a read-only workspace', () => {
-  // The prompt has no volume yet: the not-analyzed line offers Analyze.
+  // The prompt has no volume yet.
   const pageData = (volumesDegraded: boolean) => ({
     volumes: [],
     quota: null,
@@ -1212,25 +1531,6 @@ describe('volumes on a read-only workspace', () => {
     positions: {},
     volumesDegraded,
     visibilityDegraded: false,
-  });
-
-  it('starts no analysis: Analyze opens the upgrade dialog', async () => {
-    await render(true);
-    await act(async () => analyzeButton()!.click());
-    expect(openUpgrade).toHaveBeenCalledExactlyOnceWith('Analyzing prompts needs a plan');
-    expect(volumes.startPromptVolumeAnalysis).not.toHaveBeenCalled();
-  });
-
-  it('opens the upgrade dialog, not "not part of your plan", when the server says the plan ended', async () => {
-    volumes.startPromptVolumeAnalysis.mockResolvedValue({
-      ok: false,
-      code: 'subscription_inactive',
-    });
-    await render(false);
-    await act(async () => analyzeButton()!.click());
-    expect(volumes.startPromptVolumeAnalysis).toHaveBeenCalledWith('b1', false);
-    expect(openUpgrade).toHaveBeenCalledTimes(1);
-    expect(toast.error).not.toHaveBeenCalled();
   });
 
   it('says nothing broke when the refused volumes leave their columns empty', async () => {
@@ -1243,36 +1543,12 @@ describe('volumes on a read-only workspace', () => {
     actions.getPromptsPageData.mockResolvedValue(pageData(true));
     await render(false);
     expect(toast.warning).toHaveBeenCalledWith(
-      'Volume data is temporarily unavailable — showing prompts without it.',
+      'Demand levels are temporarily unavailable — showing prompts without them.',
     );
   });
 });
 
-describe('the volume quota without an active plan', () => {
-  // The server reads 0 of 0 with `noPlan` once the plan has ended.
-  const noPlan = { used: 3, limit: 0, remaining: 0, noPlan: true };
-  const pageData = (quota: object | null) => ({
-    volumes: [],
-    quota,
-    promptSets: [{ prompts: [prompt] }],
-    visibility: {},
-    positions: {},
-  });
-  const reds = () => container.querySelectorAll('.text-red-500');
-
-  it('offers Analyze on Tracked, not "limit reached", and it opens the upgrade dialog', async () => {
-    actions.getPromptsPageData.mockResolvedValue(pageData(noPlan));
-    await render(true);
-    expect(notAnalyzed()?.textContent).toContain('Volume and competition missing for 1 prompt');
-    expect(notAnalyzed()?.getAttribute('title')).toContain('Run volume analysis to fill in');
-    expect(container.textContent).not.toContain('limit reached');
-    const analyze = analyzeButton()!;
-    expect(analyze.disabled).toBe(false);
-    await act(async () => analyze.click());
-    expect(openUpgrade).toHaveBeenCalledExactlyOnceWith('Analyzing prompts needs a plan');
-    expect(volumes.startPromptVolumeAnalysis).not.toHaveBeenCalled();
-  });
-
+describe('the row menu without an active plan', () => {
   it("keeps the row menu's Suggest content clickable at a content quota of 0 of 0: it opens the upgrade dialog", async () => {
     contentUsage.value = {
       plan: 'growth',
@@ -1322,66 +1598,6 @@ describe('the volume quota without an active plan', () => {
     expect(nav.push).toHaveBeenCalledWith('/dashboard/content?opportunity=opp-1');
     expect(openUpgrade).not.toHaveBeenCalled();
   });
-
-  it('says "No active plan" on Insights, not a red 0/0 or "limit reached"', async () => {
-    nav.pathname = '/dashboard/prompts/insights';
-    actions.getPromptsPageData.mockResolvedValue(pageData(noPlan));
-    await render(true);
-    expect(container.textContent).toContain('No active plan');
-    expect(container.textContent).not.toContain('0/0');
-    expect(container.textContent).not.toContain('Monthly analysis limit reached');
-    expect(reds()).toHaveLength(0);
-    const analyze = button('Analyze Volumes')!;
-    expect(analyze.disabled).toBe(false);
-    await act(async () => analyze.click());
-    expect(openUpgrade).toHaveBeenCalledExactlyOnceWith('Analyzing prompts needs a plan');
-  });
-
-  it('still says the limit is reached, in red, once an active plan is used up', async () => {
-    nav.pathname = '/dashboard/prompts/insights';
-    actions.getPromptsPageData.mockResolvedValue(pageData({ used: 10, limit: 10, remaining: 0 }));
-    await render(false);
-    expect(container.textContent).toContain('0/10 analyses left');
-    expect(container.textContent).toContain('Monthly analysis limit reached');
-    expect(container.textContent).not.toContain('No active plan');
-    expect(reds().length).toBeGreaterThan(0);
-    expect(button('Analyze Volumes')!.disabled).toBe(true);
-  });
-});
-
-describe('the Prompt Volumes chart', () => {
-  it('says the rate the volumes were estimated with, as the AI Adoption Rate card does', async () => {
-    nav.pathname = '/dashboard/prompts/insights';
-    actions.getPromptsPageData.mockResolvedValue({
-      quota: { used: 1, limit: 10, remaining: 9 },
-      promptSets: [{ prompts: [prompt] }],
-      visibility: {},
-      positions: {},
-      volumes: [
-        {
-          id: 'v1',
-          promptId: 'p1',
-          promptText: prompt.text,
-          promptCategory: 'Coffee',
-          intent: 'commercial',
-          keywords: ['coffee subscription'],
-          googleVolumes: { 'coffee subscription': 1000 },
-          totalGoogleVolume: 1000,
-          aiVolumeMultiplier: 0.4,
-          estAiVolume: 400,
-          competitionIndex: null,
-          competition: null,
-          fetchedAt: '2026-10-20T00:00:00.000Z',
-        },
-      ],
-    });
-    await render(false);
-    // The row's rate, not the default: the card and the caption say the same
-    // one, and the caption claims no other share of Google searches.
-    expect(container.textContent).toContain('AI Adoption Rate40%');
-    expect(container.textContent).toContain('Google volume × the 40% AI adoption rate');
-    expect(container.textContent).not.toMatch(/~\d+% of Google searches/);
-  });
 });
 
 describe('the header', () => {
@@ -1411,7 +1627,6 @@ describe('the header', () => {
   const usagePanel = () => container.querySelector('section[aria-label="Prompt usage"]');
   const exportButton = () =>
     container.querySelector<HTMLButtonElement>('[aria-label="Export CSV"]');
-  const summary = () => container.querySelector<HTMLElement>('[data-prompts-summary]');
 
   it('keeps Export CSV, "…" and Add prompt at the right of the tabs, in that order', async () => {
     await render(false);
@@ -1440,25 +1655,12 @@ describe('the header', () => {
     expect(usagePanel()).toBeNull();
   });
 
-  it('says under the title how many are tracked, and the prompt locations left on the plan', async () => {
+  it('has no line under the title: the Tracked tab counts the prompts (owner, 23 Dec 2026)', async () => {
     usageReads();
     await render(false);
-    expect(summary()?.textContent).toBe('1 tracked·40 prompt locations left on your plan');
-  });
-
-  it('says only how many are tracked with no limit to count against', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => ({
-        ok: true,
-        json: async () => ({
-          ...usageSummary(10),
-          plan: { key: 'self_hosted', name: 'Self-Hosted plan', locationLimit: null, cta: null },
-        }),
-      })),
-    );
-    await render(false);
-    expect(summary()?.textContent).toBe('1 tracked');
+    expect(container.querySelector('[data-prompts-summary]')).toBeNull();
+    expect(container.textContent).not.toContain('left on your plan');
+    expect(container.textContent).not.toContain('1 tracked');
   });
 
   it('holds Plan & usage and Show usage in "…", and no Manage prompts', async () => {
@@ -1541,19 +1743,12 @@ describe('the header', () => {
     expect((await openMore()).map((el) => el.textContent)).toEqual(['Show usage']);
   });
 
-  it('has no "…" or Export CSV on Query Fan-out and Volumes, and Topics its own buttons', async () => {
+  it('has no "…" or Export CSV on Query Fan-out, and Topics its own buttons', async () => {
     nav.pathname = '/dashboard/prompts/fan-outs';
     await render(false);
     expect(button('Add prompt')).toBeUndefined();
     expect(more()).toBeNull();
     expect(exportButton()).toBeNull();
-    expect(document.querySelector('a[href="/dashboard/brands/b1/prompts"]')).toBeNull();
-
-    act(() => root.unmount());
-    root = createRoot(container);
-    nav.pathname = '/dashboard/prompts/insights';
-    await render(false);
-    expect(more()).toBeNull();
     expect(document.querySelector('a[href="/dashboard/brands/b1/prompts"]')).toBeNull();
 
     act(() => root.unmount());
@@ -1579,7 +1774,6 @@ describe('the tabs, in one row', () => {
       ['Suggestions', '/dashboard/prompts/suggestions'],
       ['Topics', '/dashboard/prompts/topics'],
       ['Fan-outs', '/dashboard/prompts/fan-outs'],
-      ['Volumes', '/dashboard/prompts/insights'],
     ]);
     expect(current()?.textContent).toBe('Tracked1');
     // The tour's mark, around the tabs.
@@ -1607,7 +1801,6 @@ describe('the tabs, in one row', () => {
       'Suggestions15',
       'Topics17',
       'Fan-outs',
-      'Volumes',
     ]);
   });
 
@@ -1625,8 +1818,10 @@ describe('the tabs, in one row', () => {
       '[data-action="prompts.suggestPrompts"]',
     )!;
     expect(suggest.textContent).toBe('Suggest prompts99 ready');
-    // In the filter row, after Columns.
-    expect(suggest.previousElementSibling?.textContent).toContain('Columns');
+    // On the filters' line with Columns, pinned at its right end.
+    const line = suggest.closest('[data-toolbar-filters]')!;
+    expect(line.textContent).toContain('Columns');
+    expect(line.lastElementChild).toBe(suggest);
     await act(async () => suggest.click());
     expect(window.location.pathname).toBe('/dashboard/prompts/suggestions');
     expect(container.querySelector('[data-testid="suggestions-tab"]')).not.toBeNull();
@@ -1673,123 +1868,103 @@ describe('the tabs, in one row', () => {
     expect(container.querySelector('[data-testid="suggestions-tab"]')).not.toBeNull();
   });
 
-  it('opens on Volumes from the Insights route, which links keep', async () => {
-    nav.pathname = '/dashboard/prompts/insights';
-    await render(false);
-    expect(current()?.textContent).toBe('Volumes');
-    expect(current()?.getAttribute('href')).toBe('/dashboard/prompts/insights');
-  });
-
-  it('keeps the date range on Topics and Fan-outs, and leaves it off Suggestions and Volumes', async () => {
+  it('keeps the date range on Topics and Fan-outs, and leaves it off Suggestions', async () => {
     for (const [pathname, shown] of [
       ['/dashboard/prompts/topics', true],
       ['/dashboard/prompts/fan-outs', true],
       ['/dashboard/prompts/suggestions', false],
-      ['/dashboard/prompts/insights', false],
     ] as const) {
       act(() => root.unmount());
       root = createRoot(container);
       nav.pathname = pathname;
       await render(false);
-      expect(links(), pathname).toHaveLength(5);
+      expect(links(), pathname).toHaveLength(4);
       expect(range() !== null, pathname).toBe(shown);
     }
   });
 });
 
-describe('the prompts missing volume and competition', () => {
-  const paused: Prompt = { ...prompt, id: 'p9', text: 'Paused one?', isActive: false };
+// The nightly analysis, or the one at the end of setup, may still be going
+// when the page opens (PR: volumes analysed in the background, 2026-12-14).
+describe('a volume analysis already running', () => {
   const second: Prompt = { ...prompt, id: 'p2', text: 'Best espresso beans?' };
-  const analyzed = {
-    id: 'v1',
-    promptId: 'p1',
-    promptText: prompt.text,
-    promptCategory: 'Coffee',
-    intent: 'commercial',
-    keywords: ['coffee subscription'],
-    googleVolumes: { 'coffee subscription': 1000 },
-    totalGoogleVolume: 1000,
-    aiVolumeMultiplier: 0.4,
-    estAiVolume: 400,
-    competitionIndex: null,
-    competition: null,
-    fetchedAt: '2026-10-20T00:00:00.000Z',
+  // Competition starts hidden: this view shows it, beside Stage.
+  const withCompetition = {
+    mine: { order: ['stage', 'volume', 'competition'], hidden: [] },
+    brand: null,
   };
-  const withPrompts = (list: Prompt[], extra: object = {}) =>
+
+  it('shows the cells it is filling in as on their way, not a dash', async () => {
     actions.getPromptsPageData.mockResolvedValue({
-      volumes: [],
+      volumes: [volumeOf(prompt, 400)],
       quota: null,
-      promptSets: [{ prompts: list }],
+      promptSets: [{ prompts: [prompt, second] }],
       visibility: {},
       positions: {},
-      ...extra,
+      volumeStatus: { running: true, total: 2, analyzed: 1, done: 1 },
+      tableViews: withCompetition,
     });
-
-  it('says how many in one quiet line in the table card, under the filters, with Analyze', async () => {
-    withPrompts([prompt, paused]);
     await render(false);
-    const line = notAnalyzed()!;
-    expect(line.textContent).toBe('Volume and competition missing for 1 prompt·Analyze');
-    expect(line.closest('[data-tour="positions"]')).not.toBeNull();
-    const filters = container.querySelector('[data-filter-row]')!;
-    expect(filters.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // The count line on its left.
-    expect(line.closest('[data-notices]')?.parentElement?.textContent).toContain(
-      'Tracked prompts (1)',
+    const volume = cellOf(second, 'Demand').querySelector('[data-volume-analyzing]');
+    expect(volume?.textContent).toBe('Analyzing...');
+    expect(volume?.getAttribute('title')).toBe(
+      'Demand and competition fill in as the analysis reaches this prompt.',
     );
-    expect(analyzeButton()?.getAttribute('aria-label')).toBe('Analyze volume and competition');
-    // Not the tracking: the prompts are analyzed, only their volume is missing.
-    expect(line.textContent).not.toContain('not analyzed');
-    // No banner any more.
-    expect(container.textContent).not.toContain("haven't been analyzed");
+    expect(
+      cellOf(second, 'Competition').querySelector(
+        '[data-volume-analyzing][aria-label="Analyzing..."]',
+      ),
+    ).not.toBeNull();
+    // Its funnel stage comes from the same analysis.
+    expect(
+      cellOf(second, 'Stage').querySelector('[data-stage-analyzing][aria-label="Analyzing..."]'),
+    ).not.toBeNull();
+    // A prompt with its volume keeps its bars.
+    expect(cellOf(prompt, 'Demand').querySelector('[data-volume-analyzing]')).toBeNull();
+    expect(cellOf(prompt, 'Stage').querySelector('[data-stage-analyzing]')).toBeNull();
+    expect(demandIn(prompt)).toBe('5 bars');
+    // Nothing to press: it runs on its own.
+    expect(container.querySelector('[data-not-analyzed]')).toBeNull();
   });
 
-  it('counts in the plural', async () => {
-    withPrompts([prompt, second]);
+  it('follows the analysis the API starts for prompts just added, without a reload', async () => {
+    const page = {
+      volumes: [volumeOf(prompt, 400)],
+      quota: null,
+      promptSets: [{ prompts: [prompt] }],
+      visibility: {},
+      positions: {},
+      volumeStatus: null,
+      tableViews: withCompetition,
+    };
+    actions.getPromptsPageData.mockResolvedValue(page);
     await render(false);
-    expect(notAnalyzed()?.textContent).toBe('Volume and competition missing for 2 prompts·Analyze');
-    expect(analyzeButton()?.getAttribute('aria-label')).toBe('Analyze volume and competition');
-  });
+    expect(container.querySelector('[data-stage-analyzing]')).toBeNull();
 
-  it('is hidden once every active prompt has a volume', async () => {
-    withPrompts([prompt, paused], { volumes: [analyzed] });
-    await render(false);
-    expect(notAnalyzed()).toBeNull();
-  });
+    // Saved: the API holds the brand for the new prompt's keyword analysis
+    // (lib/new-prompt-volumes.ts).
+    actions.importPrompts.mockResolvedValue({
+      importedIdx: [0],
+      promptIds: [second.id],
+      analysisStarted: false,
+    });
+    actions.getPromptsPageData.mockResolvedValue({
+      ...page,
+      promptSets: [{ prompts: [prompt, second] }],
+      volumeStatus: { running: true, total: 2, analyzed: 1, done: 1 },
+    });
+    await act(async () => button('Add prompt')!.click());
+    const input = dialog()!.querySelector<HTMLInputElement>('input')!;
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    await act(async () => {
+      setValue.call(input, second.text);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => button('Save & close')!.click());
+    await act(async () => {});
 
-  it('runs the volume analysis from Analyze, as the banner did', async () => {
-    volumes.startPromptVolumeAnalysis.mockResolvedValue({ ok: true, started: 0, running: false });
-    await render(false);
-    await act(async () => analyzeButton()!.click());
-    expect(volumes.startPromptVolumeAnalysis).toHaveBeenCalledExactlyOnceWith('b1', false);
-    expect(toast.success).toHaveBeenCalledWith('Every active prompt already has volume data.');
-  });
-
-  it('says it is analyzing while the run starts', async () => {
-    volumes.startPromptVolumeAnalysis.mockReturnValue(new Promise(() => {}));
-    await render(false);
-    await act(async () => analyzeButton()!.click());
-    expect(notAnalyzed()?.textContent).toBe(
-      'Volume and competition missing for 1 prompt·Analyzing…',
-    );
-    expect(analyzeButton()).toBeNull();
-  });
-
-  it('offers no Analyze to a member, or once the month’s analyses are used up', async () => {
-    role.canManage = false;
-    await render(false);
-    expect(notAnalyzed()?.textContent).toBe('Volume and competition missing for 1 prompt');
-
-    act(() => root.unmount());
-    root = createRoot(container);
-    role.canManage = true;
-    withPrompts([prompt], { quota: { used: 10, limit: 10, remaining: 0 } });
-    await render(false);
-    expect(notAnalyzed()?.textContent).toBe(
-      'Volume and competition missing for 1 prompt·Monthly limit reached',
-    );
-    expect(notAnalyzed()?.getAttribute('title')).toContain('upgrade your plan');
-    expect(analyzeButton()).toBeNull();
+    expect(cellOf(second, 'Stage').querySelector('[data-stage-analyzing]')).not.toBeNull();
+    expect(cellOf(second, 'Demand').querySelector('[data-volume-analyzing]')).not.toBeNull();
   });
 });
 
@@ -1864,7 +2039,7 @@ describe('the prompt locations near the limit, in the status line', () => {
     expect(line()).toBeNull();
   });
 
-  it('says it in amber from 90% of the limit, with Plan & usage, beside the not-analyzed line', async () => {
+  it('says it in amber from 90% of the limit, with Plan & usage, in the status line', async () => {
     usageReads(46);
     await render(false);
     expect(line()?.getAttribute('data-locations-warning')).toBe('warning');
@@ -1873,8 +2048,7 @@ describe('the prompt locations near the limit, in the status line', () => {
     const plan = line()!.querySelector('a')!;
     expect(plan.textContent).toBe('Plan & usage');
     expect(plan.getAttribute('href')).toBe('/dashboard/settings?tab=billing');
-    // Both quiet lines, in the status line at the right of the count; the menu still says it.
-    expect(notices()?.contains(notAnalyzed())).toBe(true);
+    // In the status line at the right of the count; the menu still says it.
     expect(notices()?.contains(line())).toBe(true);
     expect(line()!.closest('[data-tour="positions"]')).not.toBeNull();
   });
@@ -1983,6 +2157,7 @@ describe('Track now', () => {
       jobId: 'job-1',
       brandId: 'b1',
       startedAt: expect.any(Number),
+      promptIds: ['p1', 'p3'],
     });
     expect(toast.success).toHaveBeenCalledWith('Tracking 2 prompts now', {
       description: 'Answers arrive over the next minutes. Visibility shows the run as it goes.',
@@ -2069,6 +2244,167 @@ describe('Track now', () => {
     expect(jobStore.saveTrackingJob).not.toHaveBeenCalled();
   });
 
+  describe('after a paused prompt is resumed', () => {
+    // p2 was answered before it stopped; tracked again it is asked now, not
+    // at night. Shown with the waiting ones (Show them), which resume the same way.
+    const paused: Prompt = {
+      ...answered,
+      isActive: false,
+      waitingSince: '2026-11-10T09:00:00.000Z',
+    };
+    const withPaused = () =>
+      actions.getPromptsPageData.mockImplementation(
+        async (_brandId: string, opts?: { withoutAnswers?: boolean }) => ({
+          volumes: [],
+          quota: null,
+          promptSets: [{ prompts: [prompt, paused, fresh] }],
+          visibility: { p2: answers },
+          positions: {},
+          ...(opts?.withoutAnswers ? { withoutAnswers: ['p1', 'p3'] } : {}),
+        }),
+      );
+    const showPaused = async () => {
+      await act(async () => button('Show them')!.click());
+    };
+    const resumeFromRow = async () => {
+      await showPaused();
+      const trigger = container.querySelector<HTMLElement>(
+        `[aria-label="Actions for ${paused.text}"]`,
+      )!;
+      await act(async () => trigger.click());
+      const resume = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+        (el) => el.textContent === 'Track it',
+      )!;
+      await act(async () => resume.click());
+    };
+
+    beforeEach(() => {
+      withPaused();
+      actions.setPromptActive.mockResolvedValue({ success: true });
+      trackNowApi.trackPromptsNow.mockResolvedValue({ ok: true, jobId: 'job-2', count: 1 });
+    });
+
+    it('tracks it at once from its row, answered before or not, and says both in one toast', async () => {
+      await render(false);
+      await resumeFromRow();
+      expect(actions.setPromptActive).toHaveBeenCalledWith('p2', true);
+      expect(trackNowApi.trackPromptsNow).toHaveBeenCalledExactlyOnceWith('b1', ['p2'], {
+        resumed: true,
+      });
+      expect(jobStore.saveTrackingJob).toHaveBeenCalledWith(
+        expect.objectContaining({ jobId: 'job-2', brandId: 'b1', promptIds: ['p2'] }),
+      );
+      expect(toast.success).toHaveBeenCalledExactlyOnceWith('Resumed: tracking 1 prompt now', {
+        description: expect.any(String),
+      });
+      expect(line('started')?.textContent).toContain('Tracking 1 prompt now');
+    });
+
+    it('tracks the ones resumed from the bulk bar', async () => {
+      await render(false);
+      await showPaused();
+      await select(paused);
+      await act(async () => bulkButton('Resume')!.click());
+      expect(actions.setPromptsActive).toHaveBeenCalledWith(['p2'], true);
+      expect(trackNowApi.trackPromptsNow).toHaveBeenCalledExactlyOnceWith('b1', ['p2'], {
+        resumed: true,
+      });
+    });
+
+    it('says the daily run tracks it when today’s on-demand runs are used, not an error', async () => {
+      trackNowApi.trackPromptsNow.mockResolvedValue({
+        ok: false,
+        status: 429,
+        message: 'Daily on-demand analysis limit reached (10/day).',
+        code: null,
+      });
+      await render(false);
+      await resumeFromRow();
+      expect(toast.error).not.toHaveBeenCalled();
+      expect(toast.success).toHaveBeenCalledExactlyOnceWith(
+        "Resumed. It's tracked in the next daily run.",
+        { description: 'Daily on-demand analysis limit reached (10/day).' },
+      );
+      expect(jobStore.saveTrackingJob).not.toHaveBeenCalled();
+    });
+
+    it('says it has today’s answers when there is nothing to ask', async () => {
+      trackNowApi.trackPromptsNow.mockResolvedValue({ ok: true, jobId: null, count: 0 });
+      await render(false);
+      await resumeFromRow();
+      expect(toast.success).toHaveBeenCalledExactlyOnceWith(
+        "Resumed. It has today's answers already.",
+      );
+    });
+
+    it('starts nothing when a prompt is paused', async () => {
+      await render(false);
+      await select(prompt);
+      await act(async () => bulkButton('Pause')!.click());
+      expect(actions.setPromptsActive).toHaveBeenCalledWith(['p1'], false);
+      expect(trackNowApi.trackPromptsNow).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('while their answers come in', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+      jobStore.loadTrackingJob.mockReturnValue(null);
+    });
+    const twentySeconds = () => act(async () => void vi.advanceTimersByTime(20_000));
+    const arriving = () => (container.textContent?.match(/Arriving now/g) ?? []).length;
+
+    it('says the prompts it asks are arriving, and fills them in as their answers land', async () => {
+      await render(false);
+      expect(arriving()).toBe(0);
+      await act(async () => trackNowButton()!.click());
+      expect(arriving()).toBe(2);
+
+      // p1's answers are in: its row fills in, p3's still arrives.
+      withPrompts({ p1: answers, p2: answers }, ['p3', 'p9']);
+      const reads = actions.getPromptsPageData.mock.calls.length;
+      await twentySeconds();
+      expect(actions.getPromptsPageData.mock.calls.length).toBe(reads + 1);
+      expect(arriving()).toBe(1);
+
+      // Then p3's: nothing arrives, and the table is still read for its later answers.
+      withPrompts({ p1: answers, p2: answers, p3: answers }, ['p9']);
+      await twentySeconds();
+      expect(arriving()).toBe(0);
+      await twentySeconds();
+      expect(actions.getPromptsPageData.mock.calls.length).toBe(reads + 3);
+    });
+
+    it('says so after a refresh too, from the run saved here, for half an hour', async () => {
+      jobStore.loadTrackingJob.mockReturnValue({
+        jobId: 'job-1',
+        brandId: 'b1',
+        startedAt: Date.now() - 60_000,
+        promptIds: ['p3'],
+      });
+      await render(false);
+      expect(arriving()).toBe(1);
+      expect(line('started')?.textContent).toBe('Tracking 1 prompt now·See answers');
+      // p3 is asked already: the line counts p1 only.
+      expect(line('waiting')?.textContent).toBe('1 prompt has no answers yet·Track now');
+
+      await act(async () => root.unmount());
+      root = createRoot(container);
+      jobStore.loadTrackingJob.mockReturnValue({
+        jobId: 'job-1',
+        brandId: 'b1',
+        startedAt: Date.now() - 31 * 60_000,
+        promptIds: ['p3'],
+      });
+      await render(false);
+      expect(arriving()).toBe(0);
+      expect(line('started')).toBeNull();
+    });
+  });
+
   it('says so when they have answers by now, and drops the line', async () => {
     trackNowApi.trackPromptsNow.mockResolvedValue({ ok: true, jobId: null, count: 0 });
     await render(false);
@@ -2151,6 +2487,13 @@ const cellOf = (p: Prompt, header: string) => {
   return rowOf(p).querySelectorAll('td')[at] as HTMLTableCellElement;
 };
 
+/** A prompt's Demand as the table shows it: its bars, or the cell's text without them. */
+const demandIn = (p: Prompt) => {
+  const cell = cellOf(p, 'Demand');
+  const bars = cell.querySelector('[data-demand-bars]');
+  return bars ? `${bars.getAttribute('data-demand-bars')} bars` : cell.textContent;
+};
+
 describe("Tracked Prompts' first view: one read before the table, none a row (load speed)", () => {
   const many: Prompt[] = Array.from({ length: 30 }, (_, i) => ({
     ...prompt,
@@ -2197,7 +2540,7 @@ describe("Tracked Prompts' first view: one read before the table, none a row (lo
     await act(async () => {});
     expect(container.querySelectorAll('tbody tr').length).toBeGreaterThan(0);
     // Its own columns from the first frame: no read of them of its own.
-    expect(container.querySelector('thead')?.textContent).toMatch(/^PromptTopicVolume/);
+    expect(container.querySelector('thead')?.textContent).toMatch(/^PromptTopicDemand/);
     expect(container.querySelector('thead')?.textContent).not.toContain('Visibility');
     // Still no server action for what the rows show (Improve links, Track now, volumes' status).
     expect(improving.getImprovingPrompts).not.toHaveBeenCalled();
@@ -2250,7 +2593,7 @@ describe("Tracked Prompts' first view: one read before the table, none a row (lo
   });
 });
 
-describe('Volume and Competition on the first view', () => {
+describe('Demand and Competition on the first view', () => {
   const second: Prompt = { ...prompt, id: 'p2', text: 'Best espresso beans?' };
   const third: Prompt = { ...prompt, id: 'p3', text: 'Coffee grinder for beginners?' };
   const rowsRead = (list: Prompt[]) => ({
@@ -2264,48 +2607,68 @@ describe('Volume and Competition on the first view', () => {
     quota: { used: 1, limit: 10, remaining: 9 },
     status: null,
   });
+  // A saved view with both, as every first view has them now.
+  const withCompetition = { mine: { order: ['volume', 'competition'], hidden: [] }, brand: null };
 
-  it('fills them, and counts the prompts without a volume, from the first render on', async () => {
+  it('fills them from the first render on', async () => {
     actions.getPromptsPageData.mockResolvedValue({
       ...rowsRead([prompt, second, third]),
       volumes: [volumeOf(prompt, 400, 42), volumeOf(second, 900, 77)],
       quota: { used: 2, limit: 10, remaining: 8 },
+      tableViews: withCompetition,
     });
     await render(false);
 
-    for (const p of [prompt, second]) {
-      expect(cellOf(p, 'Volume').textContent).not.toBe('—');
-      expect(cellOf(p, 'Volume').textContent).toMatch(/\d/);
-    }
+    // Bars among the brand's prompts, from their Google searches: no number in
+    // the cell, the searches are in the card the bars open.
+    expect(demandIn(second)).toBe('5 bars');
+    expect(demandIn(prompt)).toBe('3 bars');
+    expect(cellOf(second, 'Demand').querySelector('[role="img"]')?.getAttribute('aria-label')).toBe(
+      'Demand: 5 of 5',
+    );
+    for (const p of [prompt, second]) expect(cellOf(p, 'Demand').textContent).not.toMatch(/\d/);
     expect(
       cellOf(prompt, 'Competition').querySelector('[aria-label="Competition 42 of 100"]'),
     ).not.toBeNull();
     expect(
       cellOf(second, 'Competition').querySelector('[aria-label="Competition 77 of 100"]'),
     ).not.toBeNull();
-    expect(cellOf(third, 'Volume').textContent).toBe('—');
-    // One prompt without, not all three: no range change needed.
-    expect(notAnalyzed()?.textContent).toMatch(/\b1 prompt\b/);
+    expect(demandIn(third)).toBe('Not enough data');
     expect(pageReads.readPromptVolumes).toHaveBeenCalledOnce();
   });
 
-  it('says nothing about prompts without a volume while the volumes are on their way', async () => {
-    actions.getPromptsPageData.mockResolvedValue(rowsRead([prompt, second, third]));
+  // Both show from the start, so no one looks for them (owner, 2026-12-14).
+  it('shows Demand and Competition without Columns', async () => {
+    actions.getPromptsPageData.mockResolvedValue({
+      ...rowsRead([prompt, second]),
+      volumes: [volumeOf(prompt, 400, 42), volumeOf(second, 900, 77)],
+      quota: null,
+    });
+    await render(false);
+    const heads = [...container.querySelectorAll('thead th')].map((th) => th.textContent?.trim());
+    expect(heads).toContain('Demand');
+    expect(heads).toContain('Competition');
+  });
+
+  it('keeps their cells waiting in place while the volumes are on their way', async () => {
+    actions.getPromptsPageData.mockResolvedValue({
+      ...rowsRead([prompt, second, third]),
+      tableViews: withCompetition,
+    });
     const read = deferred<ReturnType<typeof volumesRead>>();
     pageReads.readPromptVolumes.mockReturnValueOnce(read.promise);
     await render(false);
 
-    // The rows are in; their Volume and Competition wait in place.
+    // The rows are in; their Demand and Competition wait in place.
     expect(rowOf(third)).toBeDefined();
-    expect(notAnalyzed()).toBeNull();
-    expect(cellOf(prompt, 'Volume').querySelector('[data-volume-pending]')).not.toBeNull();
+    expect(cellOf(prompt, 'Demand').querySelector('[data-volume-pending]')).not.toBeNull();
     expect(cellOf(prompt, 'Competition').querySelector('[data-volume-pending]')).not.toBeNull();
 
     await act(async () =>
       read.resolve(volumesRead([volumeOf(prompt, 400), volumeOf(second, 900)])),
     );
     expect(container.querySelector('[data-volume-pending]')).toBeNull();
-    expect(notAnalyzed()?.textContent).toMatch(/\b1 prompt\b/);
+    expect(demandIn(prompt)).toBe('3 bars');
   });
 
   it('tries a failed volumes read again before saying anything, and shows what it brings', async () => {
@@ -2316,19 +2679,17 @@ describe('Volume and Competition on the first view', () => {
     await render(false);
     expect(pageReads.readPromptVolumes).toHaveBeenCalledTimes(2);
     expect(toast.warning).not.toHaveBeenCalled();
-    expect(notAnalyzed()).toBeNull();
-    expect(cellOf(second, 'Volume').textContent).toMatch(/\d/);
+    expect(demandIn(second)).toBe('5 bars');
   });
 
-  it('says the volumes are unavailable when the second try fails too, never "not analyzed"', async () => {
+  it('says the volumes are unavailable when the second try fails too', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     actions.getPromptsPageData.mockResolvedValue(rowsRead([prompt, second]));
     pageReads.readPromptVolumes.mockRejectedValue(new Error('timeout'));
     await render(false);
     expect(toast.warning).toHaveBeenCalledWith(
-      'Volume data is temporarily unavailable — showing prompts without it.',
+      'Demand levels are temporarily unavailable — showing prompts without them.',
     );
-    expect(notAnalyzed()).toBeNull();
     error.mockRestore();
   });
 
@@ -2363,7 +2724,6 @@ describe('Volume and Competition on the first view', () => {
       .mockReturnValueOnce(older.promise)
       .mockResolvedValueOnce(volumesRead([volumeOf(prompt, 400), volumeOf(second, 900)]));
     await render(false);
-    expect(notAnalyzed()).toBeNull();
 
     // A change to the prompts (a bulk Pause) reads the table and its volumes again.
     const box = container.querySelector<HTMLElement>(`[aria-label="Select ${second.text}"]`)!;
@@ -2371,79 +2731,39 @@ describe('Volume and Competition on the first view', () => {
     await act(async () => button('Pause')!.click());
     await act(async () => {});
     expect(pageReads.readPromptVolumes).toHaveBeenCalledTimes(2);
-    expect(notAnalyzed()).toBeNull();
-    expect(cellOf(prompt, 'Volume').textContent).toMatch(/\d/);
+    expect(demandIn(prompt)).toBe('3 bars');
 
     // The first read, answered late with no volumes, changes nothing.
     await act(async () => older.resolve(volumesRead([])));
-    expect(cellOf(prompt, 'Volume').textContent).toMatch(/\d/);
-    expect(notAnalyzed()).toBeNull();
+    expect(demandIn(prompt)).toBe('3 bars');
   });
 });
 
-describe('Insights while its volumes load', () => {
-  beforeEach(() => {
-    nav.pathname = '/dashboard/prompts/insights';
-    // The Prompt Volumes chart sizes itself to its box.
-    vi.stubGlobal(
-      'ResizeObserver',
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      },
-    );
-  });
-  const rows = {
-    promptSets: [{ prompts: [prompt] }],
-    visibility: {},
-    positions: {},
-    improving: {},
-  };
-
-  it('shows the cards and chart once the volumes are in, on the first render', async () => {
-    actions.getPromptsPageData.mockResolvedValue({
-      ...rows,
-      volumes: [volumeOf(prompt, 400)],
-      quota: { used: 1, limit: 10, remaining: 9 },
-    });
+describe('the column headers’ hints', () => {
+  it('show their (?) only on hover or focus, keeping its place (owner, 22 Dec 2026)', async () => {
     await render(false);
-    expect(container.textContent).toContain('Prompts Analyzed');
-    expect(container.textContent).not.toContain('No volume data yet');
-    expect(container.querySelector('[data-insights-loading]')).toBeNull();
+    const hints = [...container.querySelectorAll<HTMLElement>('thead [data-header-hint]')];
+    // Every header with a hint, the Prompt column's included.
+    expect(hints.length).toBeGreaterThan(3);
+    for (const hint of hints) {
+      expect(hint.closest('th')?.className).toContain('group/head');
+      // Hidden only where the device can hover; its place stays (opacity, not display).
+      expect(hint.className).toContain('[@media(hover:hover)]:opacity-0');
+      expect(hint.className).toContain('group-hover/head:opacity-100');
+      expect(hint.className).toContain('group-focus-within/head:opacity-100');
+      expect(hint.className).not.toMatch(/(^|\s)hidden(\s|$)/);
+      // Reachable with the keyboard, its hint read out.
+      expect(hint.tabIndex).toBe(0);
+      expect(hint.getAttribute('aria-label')).toBeTruthy();
+    }
   });
 
-  it('shows a skeleton, never "No volume data yet", while the read is pending', async () => {
-    actions.getPromptsPageData.mockResolvedValue(rows);
-    pageReads.readPromptVolumes.mockReturnValueOnce(new Promise(() => {}));
+  it('opens a hint from the keyboard', async () => {
     await render(false);
-    expect(container.querySelector('[data-insights-loading]')).not.toBeNull();
-    expect(container.textContent).not.toContain('No volume data yet');
-  });
-
-  it('says "No volume data yet" once a finished read brought none', async () => {
-    actions.getPromptsPageData.mockResolvedValue({ ...rows, volumes: [] });
-    await render(false);
-    expect(container.querySelector('[data-insights-loading]')).toBeNull();
-    expect(container.textContent).toContain('No volume data yet');
-  });
-
-  it('says the read failed, with Retry, rather than "No volume data yet"', async () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    actions.getPromptsPageData.mockResolvedValue(rows);
-    pageReads.readPromptVolumes.mockRejectedValue(new Error('timeout'));
-    await render(false);
-    expect(container.querySelector('[data-volumes-failed]')).not.toBeNull();
-    expect(container.textContent).not.toContain('No volume data yet');
-
-    pageReads.readPromptVolumes.mockResolvedValue({
-      volumes: [volumeOf(prompt, 400)],
-      quota: null,
-      status: null,
-    });
-    await act(async () => button('Retry')!.click());
-    expect(container.textContent).toContain('Prompts Analyzed');
-    error.mockRestore();
+    const hint = container.querySelector<HTMLElement>('thead [data-header-hint]')!;
+    await act(async () => hint.focus());
+    expect(document.body.textContent).toContain(hint.getAttribute('aria-label')!);
+    await act(async () => hint.blur());
   });
 });
 
@@ -2481,11 +2801,72 @@ describe('the Prompt column: always readable, in full', () => {
     expect(text.getAttribute('href')).toBe('/dashboard/prompts/p1');
   });
 
+  it('keeps the toolbar and the count at the top while the page scrolls, from md up (owner, 22 Dec 2026)', async () => {
+    await render(false);
+    const header = container
+      .querySelector('[data-filter-row]')!
+      .closest<HTMLElement>('[data-slot="card-header"]')!;
+    const card = header.closest<HTMLElement>('[data-slot="card"]')!;
+    // The card pins its header: sticky at the top from md up, on the card's colour.
+    expect(card.className).toContain('md:[&>[data-slot=card-header]]:sticky');
+    expect(card.className).toContain('md:[&>[data-slot=card-header]]:top-0');
+    expect(card.className).toContain('[&>[data-slot=card-header]]:bg-card');
+    // It clips instead of hiding its overflow, so the header can pin to the page.
+    expect(card.className).toContain('overflow-clip');
+    expect(card.className).not.toMatch(/(^|\s)overflow-hidden(\s|$)/);
+    // Not stuck until the page has scrolled past it.
+    expect(card.hasAttribute('data-toolbar-stuck')).toBe(false);
+    expect(card.querySelector('[data-toolbar-marker]')?.nextElementSibling).toBe(header);
+  });
+
   it('has no Full text | Compact switch: the prompt always shows in full', async () => {
     await render(false);
     const row = container.querySelector('[data-filter-row]')!;
     expect(row.textContent).not.toContain('Compact');
     expect(row.textContent).not.toContain('Full text');
+  });
+
+  it('puts the views and the search on the first line, Columns, the filters and Suggest prompts on the second (owner, 22 Dec 2026)', async () => {
+    await render(false);
+    const views = container.querySelector('[data-toolbar-views]')!;
+    const search = openSearch(views).closest('[data-search]')!;
+    expect(views.querySelector('[role="group"]')).not.toBeNull();
+    expect(views.lastElementChild).toBe(search);
+    expect(search.className).toContain('ms-auto');
+    // A small button at the right that opens the field in place (owner, 22 Dec 2026).
+    expect(search.querySelector('[data-slot="collapsed-search"]')).not.toBeNull();
+
+    const filters = container.querySelector('[data-toolbar-filters]')!;
+    // Neither line wraps.
+    expect(views.className).not.toContain('flex-wrap');
+    expect(filters.className).not.toContain('flex-wrap');
+    // Columns first, Suggest prompts last and pinned at the right.
+    const columns = [...filters.querySelectorAll('button')].find((b) =>
+      b.textContent?.startsWith('Columns'),
+    )!;
+    expect(
+      filters.firstElementChild?.contains(columns) || filters.firstElementChild === columns,
+    ).toBe(true);
+    const suggest = filters.querySelector('[data-action="prompts.suggestPrompts"]')!;
+    expect(filters.lastElementChild).toBe(suggest);
+    expect(suggest.className).toContain('ms-auto');
+    expect(suggest.className).toContain('shrink-0');
+    // The filters in order: Status, Performance, Stage, then Work, the first to move into More.
+    const keys = [...filters.querySelectorAll<HTMLElement>('[data-filter-key]')].map(
+      (el) => el.dataset.filterKey,
+    );
+    expect(keys).toEqual(['status', 'performance', 'stage', 'work']);
+    // No filter keeps a fixed width: each is as wide as its choice.
+    for (const trigger of filters.querySelectorAll('[data-slot="select-trigger"]')) {
+      expect(trigger.className).not.toMatch(/(^|\s)w-\d/);
+    }
+  });
+
+  it('reads "Performance" on the Performance filter until a choice is picked', async () => {
+    await render(false);
+    const trigger = container.querySelector('[aria-label="Performance"]')!;
+    expect(trigger.textContent).toContain('Performance');
+    expect(trigger.textContent).not.toContain('All performance');
   });
 
   it('keeps the checkbox and the prompt pinned on the left, on the card’s background, at least 320px wide', async () => {
@@ -2508,12 +2889,14 @@ describe('the Prompt column: always readable, in full', () => {
     expect(head.querySelector('[role="checkbox"]')).not.toBeNull();
   });
 
-  it('shows that the table scrolls sideways: a scrollbar in view and a fade on the end side only', async () => {
+  it('shows that the table scrolls sideways: a scrollbar in view and, from md up, a fade on the end side only', async () => {
     await render(false);
     const scroller = container.querySelector('[data-slot="table-container"]')!;
     expect(scroller.className).toContain('table-scroll');
     const fades = [...container.querySelectorAll<HTMLElement>('[data-slot="table-scroll-fade"]')];
-    expect(fades.map((fade) => fade.dataset.edge)).toEqual(['end']);
+    // The start fade only on a phone, where the prompt column isn't pinned.
+    expect(fades.map((fade) => fade.dataset.edge)).toEqual(['start', 'end']);
+    expect(fades[0].className).toContain('md:hidden');
   });
 
   it('marks a ticked row as selected, so its pinned cell takes the selected tint', async () => {
@@ -2643,113 +3026,587 @@ describe('the Board (?layout=board)', () => {
   });
 });
 
-describe('the Prompt Volumes card', () => {
-  const decaf: Prompt = { ...prompt, id: 'p2', text: 'Best decaf coffee?' };
-  // Three keywords close together: a confident estimate, on the High opportunity list.
-  const confident = (p: Prompt, estAiVolume: number) => ({
-    ...volumeOf(p, estAiVolume),
-    keywords: ['a', 'b', 'c'],
-    googleVolumes: { a: estAiVolume * 2, b: estAiVolume * 2.5, c: estAiVolume * 3 },
+describe('the funnel stage filter and the Stage column', () => {
+  const learnA: Prompt = { ...prompt, id: 'p1', text: 'How do I brew cold brew?' };
+  const learnB: Prompt = { ...prompt, id: 'p2', text: 'What is a flat white?' };
+  const choose: Prompt = { ...prompt, id: 'p3', text: 'Best coffee subscription?' };
+  const unstaged: Prompt = { ...prompt, id: 'p4', text: 'Decaf options?' };
+  const withIntent = (p: Prompt, intent: string) => ({ ...volumeOf(p, 400), intent });
+  const answers = (score: number) => ({
+    avgVisibility: score,
+    avgVisibilityVisible: score,
+    totalMentions: 1,
+    totalCitations: 0,
+    runs: 2,
+    visibleRuns: 1,
+    visibilityRate: 50,
+    score,
+    mentionAnswers: 1,
+    citationAnswers: 0,
+    positionFactor: null,
+    lastRunAt: '2026-11-16T09:00:00.000Z',
   });
-  const open = async (volumes: unknown[]) => {
-    actions.getPromptsPageData.mockResolvedValue({
-      promptSets: [{ prompts: [prompt, decaf] }],
-      visibility: {},
-      positions: {},
-      improving: {},
-      volumes,
-      quota: { used: 1, limit: 10, remaining: 9 },
-    });
-    await render(false);
-  };
-  const search = () =>
-    container.querySelector<HTMLInputElement>('input[placeholder="Search prompts…"]')!;
-  const card = () => search().closest<HTMLElement>('[data-slot="card"]')!;
-  const tabs = () => [...card().querySelectorAll<HTMLElement>('[role="tab"]')];
-  const tab = (name: string) => tabs().find((t) => t.textContent?.startsWith(name))!;
-  const selected = () => tabs().find((t) => t.getAttribute('aria-selected') === 'true');
-  const rows = () => [...card().querySelectorAll('tbody tr')].map((tr) => tr.textContent ?? '');
+  const at = (performance: string) => ({ avg: null, delta: null, dots: [], performance });
 
   beforeEach(() => {
-    nav.pathname = '/dashboard/prompts/insights';
-    // The Prompt Volumes chart sizes itself to its box.
-    vi.stubGlobal(
-      'ResizeObserver',
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
+    actions.getPromptsPageData.mockResolvedValue({
+      // No volume for the fourth: its intent isn't read yet.
+      volumes: [
+        withIntent(learnA, 'how-to'),
+        withIntent(learnB, 'what-is'),
+        withIntent(choose, 'best-top'),
+      ],
+      quota: null,
+      promptSets: [{ prompts: [learnA, learnB, choose, unstaged] }],
+      visibility: { p1: answers(40), p2: answers(60), p3: answers(10) },
+      positions: { p1: at('good'), p2: at('missing'), p3: at('missing') },
+    });
+  });
+
+  const shown = () =>
+    [learnA, learnB, choose, unstaged].filter((p) => container.textContent?.includes(p.text));
+  const trigger = (label: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.getAttribute('aria-label') === label,
+    )!;
+  const openMenu = async (label: string) => {
+    await act(async () => trigger(label).click());
+  };
+  // A menu's options; a menu closed before stays in the page here, so by its first option.
+  const options = (first: string) =>
+    [...document.querySelectorAll<HTMLElement>('[role="listbox"]')]
+      .map((list) => [...list.querySelectorAll('[role="option"]')].map((el) => el.textContent))
+      .find((texts) => texts[0]?.startsWith(first));
+  const pick = async (name: string) => {
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((el) =>
+      el.textContent?.startsWith(name),
+    )!;
+    await act(async () => {
+      option.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+    });
+    await act(async () => option.click());
+  };
+
+  it('shows each prompt’s stage as its code, its name and questions on hover', async () => {
+    await render(false);
+    expect(cellOf(learnA, 'Stage').textContent).toBe('TOFU');
+    expect(cellOf(learnA, 'Stage').querySelector('[title]')?.getAttribute('title')).toBe(
+      'Learn · TOFU: How-to, what-is and problem-solving questions',
+    );
+    expect(cellOf(choose, 'Stage').textContent).toBe('BOFU');
+    expect(cellOf(unstaged, 'Stage').textContent).toBe('—');
+  });
+
+  it('gives each stage its prompts and their average visibility', async () => {
+    await render(false);
+    await openMenu('Funnel stage');
+    expect(options('All stages')).toEqual([
+      'All stages4',
+      'Learn · TOFU2 · visibility 50',
+      'Compare · MOFU0',
+      'Choose · BOFU1 · visibility 10',
+      'No stage yet1',
+    ]);
+  });
+
+  it('narrows the table to a stage, and counts with the Performance filter', async () => {
+    await render(false);
+    await openMenu('Funnel stage');
+    await pick('Learn · TOFU');
+    expect(shown()).toEqual([learnA, learnB]);
+    expect(trigger('Funnel stage').textContent).toContain('Learn · TOFU');
+
+    // Performance counts out of the stage, and the stages out of the performance.
+    await openMenu('Performance');
+    expect(options('All performance')).toContain('Missing · 1');
+    await pick('Missing');
+    expect(shown()).toEqual([learnB]);
+    await openMenu('Funnel stage');
+    expect(options('All stages')).toEqual([
+      'All stages2',
+      'Learn · TOFU1 · visibility 60',
+      'Compare · MOFU0',
+      'Choose · BOFU1 · visibility 10',
+      'No stage yet0',
+    ]);
+  });
+
+  it('keeps the prompts with no stage yet apart', async () => {
+    await render(false);
+    await openMenu('Funnel stage');
+    await pick('No stage yet');
+    expect(shown()).toEqual([unstaged]);
+  });
+
+  it('shows the stage a prompt was written for until its intent is read, then the intent’s', async () => {
+    // Added from a staged suggestion (00610): Compare, its intent not read yet.
+    // The first was written for Compare too, but its intent reads Learn.
+    const written: Prompt = { ...unstaged, funnelStage: 'compare' };
+    actions.getPromptsPageData.mockResolvedValue({
+      volumes: [withIntent(learnA, 'how-to')],
+      quota: null,
+      promptSets: [{ prompts: [{ ...learnA, funnelStage: 'compare' }, written] }],
+      visibility: {},
+      positions: {},
+    });
+    await render(false);
+    expect(cellOf(written, 'Stage').textContent).toBe('MOFU');
+    expect(cellOf(learnA, 'Stage').textContent).toBe('TOFU');
+    await openMenu('Funnel stage');
+    expect(options('All stages')).toEqual([
+      'All stages2',
+      'Learn · TOFU1',
+      'Compare · MOFU1',
+      'Choose · BOFU0',
+      'No stage yet0',
+    ]);
+  });
+
+  it('says when a stage has no prompts here, and leads back to all of them', async () => {
+    await render(false);
+    await openMenu('Funnel stage');
+    await pick('Compare · MOFU');
+    expect(container.textContent).toContain('No Compare · MOFU prompts here.');
+    await act(async () => button('Show all stages')!.click());
+    expect(shown()).toEqual([learnA, learnB, choose, unstaged]);
+  });
+});
+
+describe('a large brand: the table pages on the server (Scale PR 5)', () => {
+  const counts = { tracked: 1500, active: 1500, new: 0, paused: 0, waiting: 0, all: 1500 };
+  const stage = { count: 0, visibility: null };
+  const tablePage = (rows: Prompt[], total: number) => ({
+    rows,
+    visibility: {},
+    positions: {},
+    volumes: [],
+    demand: {},
+    improving: {},
+    total,
+    page: 0,
+    pageSize: 100,
+    statusCounts: counts,
+    performanceCounts: { all: total, best: 0, good: 0, late: 0, missing: 0 },
+    stageSummary: { all: stage, learn: stage, compare: stage, choose: stage, none: stage },
+    tagOptions: [],
+    promptCount: 1500,
+    quota: null,
+    volumesDegraded: false,
+    visibilityDegraded: false,
+  });
+
+  beforeEach(() => {
+    actions.getPromptsPageData.mockResolvedValue({
+      volumes: [],
+      quota: null,
+      promptSets: [],
+      visibility: {},
+      positions: {},
+      server: {
+        promptCount: 1500,
+        statusCounts: counts,
+        notable: [],
+        unseen: null,
+        locations: ['US'],
+        texts: [],
+        multipleRuns: false,
+        weeklyPrompts: false,
       },
+    });
+    pageReads.readPromptTablePage.mockResolvedValue(tablePage([prompt], 1500));
+  });
+
+  it('shows the page the server read, counted out of every prompt', async () => {
+    await render(false);
+    await act(async () => {});
+    expect(pageReads.readPromptTablePage).toHaveBeenCalledWith(
+      'b1',
+      expect.objectContaining({ withoutAnswers: true }),
+      expect.objectContaining({ page: 0, pageSize: 100, search: '', volumes: true }),
+    );
+    expect(container.textContent).toContain('Best coffee subscription?');
+    expect(container.textContent).toContain('1,500');
+  });
+
+  it('reads the first page with the summary, in one request, with ?paging=server', async () => {
+    query.search = 'paging=server';
+    const summary = (await actions.getPromptsPageData('b1')) as Record<string, unknown>;
+    actions.getPromptsPageData.mockResolvedValue({
+      ...summary,
+      serverPage: tablePage([prompt], 1500),
+    });
+    await render(false);
+    await act(async () => {});
+    expect(pageReads.readPromptsPageData).toHaveBeenCalledWith(
+      'b1',
+      expect.objectContaining({
+        serverOver: 1,
+        table: expect.objectContaining({ page: 0, pageSize: 100, volumes: true }),
+      }),
+    );
+    expect(container.textContent).toContain('Best coffee subscription?');
+    // Page 0 came with the summary: only the next page is read, ahead.
+    expect(pageReads.readPromptTablePage.mock.calls.map((c) => c[2].page)).toEqual([1]);
+  });
+
+  it('asks the server for the search once typing stops', async () => {
+    await render(false);
+    await act(async () => {});
+    pageReads.readPromptTablePage.mockResolvedValue(tablePage([], 0));
+    const search = openSearch(container);
+    expect(search).not.toBeNull();
+    await act(async () => {
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      set?.call(search, 'beans');
+      search!.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 350));
+    });
+    expect(pageReads.readPromptTablePage).toHaveBeenLastCalledWith(
+      'b1',
+      expect.anything(),
+      expect.objectContaining({ search: 'beans', page: 0 }),
+    );
+    expect(container.textContent).not.toContain('Best coffee subscription?');
+  });
+});
+
+describe('the filters on, as chips beside the count', () => {
+  it('counts what the table shows out of every prompt, with the filters on as chips (owner, 22 Dec 2026)', async () => {
+    await render(false);
+    const chips = () =>
+      [...container.querySelectorAll<HTMLElement>('[data-filter-chip]')].map((c) => c.textContent);
+    // The table opens on Active + New: its chip, and no "Filtered by status" line.
+    expect(chips()).toEqual(['Status: Active + New']);
+    expect(container.textContent).not.toContain('Filtered by status');
+    expect(container.querySelector('[data-slot="card-title"]')?.textContent).toMatch(
+      /^\d+ of \d+ prompts$/,
+    );
+
+    // A search adds its chip; Clear filters takes every filter off.
+    const input = openSearch(container);
+    await act(async () => {
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      set.call(input, 'espresso');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(chips()).toEqual(['Status: Active + New', 'Search: “espresso”']);
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('[data-clear-filters]')!.click(),
+    );
+    expect(chips()).toEqual([]);
+    expect(input.value).toBe('');
+    expect(container.querySelector('[data-slot="card-title"]')?.textContent).toMatch(
+      /^All prompts \(\d+\)$/,
     );
   });
-  afterEach(() => window.history.replaceState(null, '', '/'));
 
-  it('opens on High opportunity, with All a click away', async () => {
-    await open([confident(prompt, 4000), volumeOf(decaf, 5000)]);
-    expect(tabs().map((t) => t.textContent)).toEqual(['High opportunity1', 'All2']);
-    expect(selected()).toBe(tab('High opportunity'));
-    expect(card().textContent).toContain('Prompts with highest estimated AI search demand');
-    // A low-confidence estimate isn't listed on its own, however large.
-    expect(rows()).toHaveLength(1);
-    expect(rows()[0]).toContain(prompt.text);
-    expect(rows()[0]).toContain('High');
-    // The old second card is gone: one card, one title.
-    expect(container.textContent).not.toContain('High Opportunity Prompts');
+  it('takes one filter off with its ×', async () => {
+    await render(false);
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('[data-filter-chip="status"] button')!.click(),
+    );
+    expect(container.querySelector('[data-filter-chip="status"]')).toBeNull();
+    expect(container.querySelector('[aria-label="Status"]')?.textContent).toContain('All');
+  });
+});
 
-    await act(async () => tab('All').click());
-    expect(selected()).toBe(tab('All'));
-    expect(rows().map((r) => r.includes(decaf.text))).toEqual([false, true]);
-    expect(window.location.search).toBe('?volumes=all');
-
-    await act(async () => tab('High opportunity').click());
-    expect(window.location.search).toBe('');
+describe('the platform filter (owner, 22 Dec 2026)', () => {
+  const both: Prompt = {
+    ...prompt,
+    id: 'p1',
+    text: 'Best coffee subscription?',
+    platforms: ['chatgpt-web', 'gemini-web'],
+  };
+  const geminiOnly: Prompt = {
+    ...prompt,
+    id: 'p2',
+    text: 'Espresso at home?',
+    platforms: ['gemini-web'],
+  };
+  const figures = (mentions: number) => ({
+    avgVisibility: 50,
+    avgVisibilityVisible: 50,
+    totalMentions: mentions,
+    totalCitations: 0,
+    runs: 10,
+    visibleRuns: 5,
+    visibilityRate: 50,
+    score: 40,
+    mentionAnswers: 5,
+    citationAnswers: 0,
+    positionFactor: null,
+    lastRunAt: '2026-12-20T09:00:00.000Z',
+  });
+  const dot = (id: string, label: string) => ({
+    id,
+    label,
+    state: 'early',
+    avg: 1,
+    runs: 10,
+    mentionedRuns: 5,
+  });
+  // Each prompt and platform's sums, as prompt_summaries_live gives them.
+  const sums = (promptId: string, platform: string, mentions: number) => ({
+    prompt_id: promptId,
+    platform,
+    runs: 10,
+    visible_runs: 5,
+    mention_answers: 5,
+    citation_answers: 0,
+    sum_visibility: 500,
+    sum_visibility_visible: 250,
+    total_mentions: mentions,
+    total_citations: 0,
+    sum_inv_position: 5,
+    inv_position_count: 5,
+    last_run_at: '2026-12-20T09:00:00.000Z',
+    position_sum: 5,
+    position_count: 5,
+    entity_sum: 20,
+    entity_count: 5,
+    prev_runs: 0,
+    prev_position_sum: 0,
+    prev_position_count: 0,
+    prev_visibility_stored: true,
   });
 
-  it('opens on All when the link says so', async () => {
-    window.history.replaceState(null, '', '/?volumes=all');
-    await open([confident(prompt, 4000), volumeOf(decaf, 5000)]);
-    expect(selected()).toBe(tab('All'));
-    expect(rows()).toHaveLength(2);
+  beforeEach(() => {
+    actions.getPromptsPageData.mockResolvedValue({
+      volumes: [],
+      quota: null,
+      promptSets: [{ prompts: [both, geminiOnly] }],
+      visibility: { p1: figures(9), p2: figures(4) },
+      positions: {
+        p1: {
+          avg: 1,
+          delta: null,
+          dots: [dot('chatgpt-web', 'ChatGPT'), dot('gemini-web', 'Gemini')],
+          performance: 'best',
+        },
+        p2: { avg: 1, delta: null, dots: [dot('gemini-web', 'Gemini')], performance: 'best' },
+      },
+    });
+    pageReads.readPromptPlatformFigures.mockResolvedValue({
+      included: [
+        { id: 'chatgpt-web', label: 'ChatGPT' },
+        { id: 'gemini-web', label: 'Gemini' },
+      ],
+      visibility: [
+        sums('p1', 'chatgpt-web', 3),
+        sums('p1', 'gemini-web', 6),
+        sums('p2', 'gemini-web', 4),
+      ],
+      current: {},
+      previous: {},
+    });
+    window.history.replaceState(null, '', '/');
   });
 
-  it('searches both lists, and their counts say what matches', async () => {
-    await open([confident(prompt, 4000), volumeOf(decaf, 5000)]);
-    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+  const shown = () =>
+    [both, geminiOnly].filter((p) => container.textContent?.includes(p.text)).map((p) => p.id);
+  const chips = () =>
+    [...container.querySelectorAll<HTMLElement>('[data-filter-chip]')].map((c) => c.textContent);
+
+  it('opens on the platform in the link, with its figures only, and its chip', async () => {
+    query.search = 'platform=chatgpt-web';
+    await render(false);
+    expect(pageReads.readPromptPlatformFigures).toHaveBeenCalledWith('b1', {
+      from: expect.any(String),
+      to: undefined,
+      region: undefined,
+    });
+    expect(shown()).toEqual(['p1']);
+    // ChatGPT's mentions only, not every platform's 9.
+    expect(cellOf(both, 'Mentions').textContent).toBe('3');
+    expect(chips()).toContain('Platform: ChatGPT');
+    expect(
+      container.querySelector('[data-platform-hint] [role="img"]')?.getAttribute('aria-label'),
+    ).toContain("for ChatGPT's answers only");
+    // The other logos fade.
+    const marks = [...cellOf(both, 'Platforms').querySelectorAll('[data-platforms] > [title]')];
+    expect(marks.map((m) => [m.getAttribute('title'), m.classList.contains('opacity-25')])).toEqual(
+      [
+        ['ChatGPT', false],
+        ['Gemini', true],
+      ],
+    );
+  });
+
+  it('goes back to every platform with the chip’s ×, and leaves the link', async () => {
+    query.search = 'platform=chatgpt-web';
+    window.history.replaceState(null, '', '/?platform=chatgpt-web');
+    await render(false);
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('[data-filter-chip="platform"] button')!.click(),
+    );
+    expect(shown()).toEqual(['p1', 'p2']);
+    expect(cellOf(both, 'Mentions').textContent).toBe('9');
+    expect(window.location.search).not.toContain('platform');
+  });
+
+  it('lists the platforms the prompts track, with their counts, and keeps the pick in the link', async () => {
+    await render(false);
+    expect(pageReads.readPromptPlatformFigures).not.toHaveBeenCalled();
+    const trigger = container.querySelector<HTMLButtonElement>('[aria-label="Platform"]')!;
+    expect(trigger.textContent).toContain('All platforms');
+    await act(async () => trigger.click());
+    const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')].map(
+      (el) => el.textContent,
+    );
+    expect(options).toEqual(['All platforms', 'ChatGPT· 1', 'Gemini· 2']);
+    const gemini = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((el) =>
+      el.textContent?.startsWith('Gemini'),
+    )!;
     await act(async () => {
-      setValue.call(search(), 'decaf');
-      search().dispatchEvent(new Event('input', { bubbles: true }));
+      gemini.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
     });
-    expect(tabs().map((t) => t.textContent)).toEqual(['High opportunity0', 'All1']);
-    expect(rows()).toHaveLength(0);
-    expect(card().textContent).toContain('No prompts match your search.');
-    await act(async () => tab('All').click());
-    expect(rows()).toEqual([expect.stringContaining(decaf.text)]);
+    await act(async () => gemini.click());
+    await act(async () => {});
+    expect(window.location.search).toContain('platform=gemini-web');
+    expect(shown()).toEqual(['p1', 'p2']);
+    expect(cellOf(both, 'Mentions').textContent).toBe('6');
+    expect(container.querySelector('[data-platform-clear]')).not.toBeNull();
   });
 
-  it('cuts a long prompt on All to one line with "…", and shows it in full on hover', async () => {
-    window.history.replaceState(null, '', '/?volumes=all');
-    await open([confident(prompt, 4000), volumeOf(decaf, 5000)]);
-    const text = card().querySelector<HTMLElement>('tbody tr td span')!;
-    expect(text.className).toContain('truncate');
-    expect(text.textContent).toBe(prompt.text);
-    // jsdom lays nothing out: the cell cut the text short.
-    Object.defineProperty(text, 'scrollWidth', { configurable: true, value: 420 });
-    Object.defineProperty(text, 'clientWidth', { configurable: true, value: 280 });
-    // jsdom has no PointerEvent; React and the tooltip read the event type.
-    act(() => {
-      for (const type of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove']) {
-        text.dispatchEvent(new MouseEvent(type, { bubbles: !type.endsWith('enter') }));
-      }
+  it('reads an unknown platform in the link as every platform', async () => {
+    query.search = 'platform=nope';
+    await render(false);
+    expect(pageReads.readPromptPlatformFigures).not.toHaveBeenCalled();
+    expect(shown()).toEqual(['p1', 'p2']);
+    expect(chips().some((c) => c?.startsWith('Platform'))).toBe(false);
+  });
+});
+
+describe('keyboard and screen readers on Tracked (#3452)', () => {
+  const both: Prompt = {
+    ...prompt,
+    id: 'p1',
+    text: 'Best coffee subscription?',
+    platforms: ['chatgpt-web', 'gemini-web'],
+  };
+  const second: Prompt = { ...both, id: 'p2', text: 'Best espresso beans?' };
+
+  beforeEach(() => {
+    actions.getPromptsPageData.mockResolvedValue({
+      promptSets: [{ prompts: [both, second] }],
+      visibility: {},
+      positions: {},
+      volumes: [volumeOf(both, 400, 42), volumeOf(second, 900, 77)],
+      quota: { used: 2, limit: 10, remaining: 8 },
+      tableViews: { mine: { order: ['volume', 'competition'], hidden: [] }, brand: null },
     });
-    await act(() => new Promise((resolve) => setTimeout(resolve, 400)));
-    expect(document.querySelector('[data-slot="tooltip-content"]')?.textContent).toBe(prompt.text);
   });
 
-  it('shows All alone, without tabs, when no prompt is on the High opportunity list', async () => {
-    window.history.replaceState(null, '', '/?volumes=opportunity');
-    await open([volumeOf(prompt, 400)]);
-    expect(card().querySelector('[role="tablist"]')).toBeNull();
-    expect(rows()).toEqual([expect.stringContaining(prompt.text)]);
-    expect(card().textContent).not.toContain('Prompts with highest estimated AI search demand');
+  it('names every filter, header, button and mark on the table', async () => {
+    await render(false);
+    expect(container.querySelector('tbody tr')).not.toBeNull();
+    // The Work filter, the platform marks and the Competition bars had no name a screen reader could read.
+    expect(unnamedControls(document.body)).toEqual([]);
+    expect(emptyHeaders(container)).toEqual([]);
+    expect(prohibitedLabels(document.body)).toEqual([]);
+    expect(nestedControls(document.body)).toEqual([]);
+    const bars = cellOf(both, 'Competition').querySelector('[aria-label="Competition 42 of 100"]');
+    expect(bars?.getAttribute('role')).toBe('img');
   });
+
+  it('keeps sortable headers telling their order', async () => {
+    await render(false);
+    const sortable = [...container.querySelectorAll('thead th[aria-sort]')];
+    expect(sortable.length).toBeGreaterThan(0);
+    for (const th of sortable) {
+      expect(['ascending', 'descending', 'none']).toContain(th.getAttribute('aria-sort'));
+      // Each sorts from a real button, reachable with Tab.
+      expect(th.querySelector('button')).not.toBeNull();
+    }
+  });
+
+  it("keeps the stage menu's lines out of its list of options", async () => {
+    await render(false);
+    const trigger = container.querySelector<HTMLElement>(
+      `[role="combobox"][aria-label="${messages.insights.funnel.filter}"]`,
+    )!;
+    await act(async () => trigger.click());
+    const list = document.querySelector('[role="listbox"]')!;
+    expect(list.querySelectorAll('[role="option"]').length).toBeGreaterThan(0);
+    // A listbox holds options only: its separators are drawn for the eye.
+    const lines = [...list.querySelectorAll('[role="separator"]')];
+    expect(lines.length).toBeGreaterThan(0);
+    for (const line of lines) expect(line.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it("names Add Prompt's pickers and each platform's remove button", async () => {
+    await render(false);
+    await act(async () => button('Add prompt')!.click());
+    const open = dialog()!;
+    expect(open).not.toBeNull();
+    expect(unnamedControls(open)).toEqual([]);
+    const combos = [...open.querySelectorAll('[role="combobox"]')].map((el) =>
+      el.getAttribute('aria-label'),
+    );
+    expect(combos).toEqual(expect.arrayContaining(['Topic', 'Platform & Models']));
+    expect(open.querySelector('button[aria-label^="Remove "]')).not.toBeNull();
+  });
+});
+
+describe('select all prompts matching the filters (owner, 23 Dec 2026)', () => {
+  // A full page of 100 rows renders and is ticked several times: about a second here, but
+  // past Vitest's 5 s on CI's runners, where it failed main twice (23 Dec 2026).
+  const SELECT_ALL_TIMEOUT = 20_000;
+  const many: Prompt[] = Array.from({ length: 120 }, (_, i) => ({
+    ...prompt,
+    id: `p${i + 1}`,
+    text: `Coffee question ${i + 1}?`,
+  }));
+  const strip = () => container.querySelector('[data-slot="select-all-matching"]');
+
+  beforeEach(() => {
+    actions.getPromptsPageData.mockResolvedValue({
+      volumes: [],
+      quota: null,
+      promptSets: [{ prompts: many }],
+      visibility: {},
+      positions: {},
+    });
+    actions.setPromptsActive.mockResolvedValue({ updated: 120 });
+  });
+
+  it(
+    'offers every matching prompt once the page is ticked, and pauses them all',
+    async () => {
+      await render(false);
+      expect(strip()).toBeNull();
+      const head = container.querySelector<HTMLElement>(
+        '[aria-label="Select every prompt on this page"]',
+      )!;
+      await act(async () => head.click());
+      expect(strip()!.textContent).toContain('All 100 prompts on this page are selected.');
+      await act(async () => button('Select all 120 matching prompts')!.click());
+      expect(strip()!.textContent).toContain('All 120 matching prompts are selected.');
+
+      await act(async () => button('Pause')!.click());
+      expect(actions.setPromptsActive).toHaveBeenCalledExactlyOnceWith(
+        many.map((p) => p.id),
+        false,
+      );
+    },
+    SELECT_ALL_TIMEOUT,
+  );
+
+  it(
+    'clears every matching prompt at once',
+    async () => {
+      await render(false);
+      const head = container.querySelector<HTMLElement>(
+        '[aria-label="Select every prompt on this page"]',
+      )!;
+      await act(async () => head.click());
+      await act(async () => button('Select all 120 matching prompts')!.click());
+      await act(async () => button('Clear selection')!.click());
+      expect(strip()).toBeNull();
+      expect(button('Pause')).toBeUndefined();
+    },
+    SELECT_ALL_TIMEOUT,
+  );
 });

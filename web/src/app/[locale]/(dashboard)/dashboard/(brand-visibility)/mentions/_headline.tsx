@@ -1,5 +1,6 @@
 'use client';
 
+import { useSentimentShown } from '@/components/brand-visibility/use-sentiment-shown';
 import { Fragment } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { AskWhyInChat } from '@/components/brand-visibility/ask-why-in-chat';
@@ -46,22 +47,30 @@ export interface HeadlineSentence {
 /**
  * The summary line's sentences as messages, chosen once for the page (with
  * bold and coloured parts) and Copy summary (as plain text), so the two
- * can't drift apart.
+ * can't drift apart. Without `sentiment` (staff turned the brand's sentiment
+ * off, 00622), no Net sentiment and no platform behind its change.
  */
 export function headlineSentences(
   overview: MentionsOverview,
   brand: string,
   locale: string,
   t: Translate,
+  stale = false,
+  sentiment = true,
 ): HeadlineSentence[] {
-  const { net, lowSample, netChange, mover, companions } = mentionsHeadline(overview);
+  const headline = mentionsHeadline(overview);
+  const { net, lowSample, netChange, companions } = headline;
+  // A brand whose figures are old (lib/brand-freshness): no change and no mover.
+  const mover = stale ? null : headline.mover;
   const { window: w, current } = overview;
   const period = w.source === 'answers' ? t('period24h') : t('period', { days: w.days });
-  const change = arrowChange(netChange, locale);
+  const change = stale ? null : arrowChange(netChange, locale);
   const sentences: HeadlineSentence[] = [];
 
   if (net === null) sentences.push({ key: 'noMentions', values: { brand } });
-  else if (change) {
+  else if (!sentiment) {
+    // Net sentiment and the platform behind its change say nothing here.
+  } else if (change) {
     sentences.push({
       key: 'netChange',
       values: { net: signedValue(net, locale), change: change.text, period },
@@ -74,7 +83,7 @@ export function headlineSentences(
     });
   } else sentences.push({ key: 'net', values: { net: signedValue(net, locale) } });
 
-  if (mover) {
+  if (mover && sentiment) {
     sentences.push({
       key: mover.change < 0 ? 'moverDown' : 'moverUp',
       values: {
@@ -106,11 +115,21 @@ export function headlineSentences(
  * Visibility summary does with its suggestions hidden; gains stay green and
  * drops red there (their dark: colours).
  */
-export function Headline({ overview, brand }: { overview: MentionsOverview; brand: string }) {
+export function Headline({
+  overview,
+  brand,
+  stale = false,
+}: {
+  overview: MentionsOverview;
+  brand: string;
+  /** The brand's figures are old (lib/brand-freshness): the line shows no change. */
+  stale?: boolean;
+}) {
   const t = useTranslations('mentions.overview.headline');
   const locale = useLocale();
+  const sentimentShown = useSentimentShown();
   const b = (chunks: React.ReactNode) => <b className="font-semibold">{chunks}</b>;
-  const sentences = headlineSentences(overview, brand, locale, t);
+  const sentences = headlineSentences(overview, brand, locale, t, stale, sentimentShown);
   // The line as text, as Copy summary writes it.
   const text = sentences
     .map((s) => t.markup(s.key, { ...s.values, b: (chunks) => chunks, tone: (chunks) => chunks }))

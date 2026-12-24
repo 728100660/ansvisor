@@ -6,10 +6,7 @@
  * engine and the UI can describe each signal.
  */
 
-import { createRequire } from 'module';
-
-const require = createRequire(import.meta.url);
-const rubric = require('./rubric.json');
+import rubric from './rubric.json' with { type: 'json' };
 
 export const RUBRIC_VERSION = rubric.version;
 
@@ -25,7 +22,7 @@ export const evidenceLevels = rubric.evidenceLevels;
 /** signalKey -> full signal descriptor ({ key, category, label, what, why, howToFix, source, impactTier, evidenceLevel, evidenceNote? }). */
 export const signalsByKey = Object.fromEntries(rubric.signals.map((s) => [s.key, s]));
 
-/** Total number of signals in the standard (48), regardless of how many we've implemented. */
+/** Total number of signals in the standard, regardless of how many we've implemented. */
 export const TOTAL_SIGNALS = rubric.signals.length;
 
 const unscoredLevels = new Set(evidenceLevels.filter((l) => !l.scored).map((l) => l.key));

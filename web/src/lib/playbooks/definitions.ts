@@ -1,8 +1,12 @@
 /**
  * Playbooks (Action Center's first tab, owner 2026-12-01 and 12-04): for
- * each site type, three goals a brand can pick; each goal is a 14-day road
- * map in four phases. Setup and the data phase are the same for every goal
- * of a type; the last two phases are the goal's own.
+ * each site type, one goal (its outcome, owner 2026-12-22: more sales,
+ * demos, customers or sign-ups from AI) and three routes to it a brand can
+ * pick; each route is a 14-day road map in four phases. Setup and the data
+ * phase are the same for every route of a type; the last two phases are the
+ * route's own, and end in the type's `convert` steps, which turn the new AI
+ * visits into the outcome. In the code and the records a route is an
+ * "option" (brand_playbooks.option).
  *
  * Every step does work, it isn't text (owner, 12-04): its actions open the
  * screen or flow that does it (connect, add the suggestions, the Content
@@ -18,6 +22,7 @@
 import type { SiteType } from '@/lib/content/page-types';
 import type { PageType } from '@/lib/content/drafts';
 import { CATALOG_SETTINGS_PATH } from '@/lib/content/feed-match';
+import { CONVERSION_SETUP_HREF } from '@/lib/conversion-setup';
 import { sectionFor } from '@/lib/prompts-routes';
 import { ACTION_CENTER_KPIS } from '@/lib/action-center/tabs';
 
@@ -38,6 +43,11 @@ export type PlaybookPage = 'products' | 'competitors' | 'citations' | 'mentions'
 export type DoneRule =
   | { kind: 'catalog' }
   | { kind: 'snippet' }
+  /**
+   * A way of measuring customers from AI visits is ready (00617). Listed only
+   * where conversion setup is pointed to (lib/conversion-setup.ts).
+   */
+  | { kind: 'conversions' }
   | { kind: 'google' }
   | { kind: 'hubspot' }
   /** Prompt locations used, as a share of the plan's (a brand's 25 where it has no limit). */
@@ -91,7 +101,6 @@ export type GoalMetric =
   | 'prompts_won'
   | 'comparison_visibility'
   | 'lists_present'
-  | 'ai_lead_rate'
   | 'recommend_rank'
   | 'positive_share'
   | 'feature_visibility'
@@ -104,10 +113,15 @@ export interface PlaybookOptionDef {
   steps: readonly PlaybookStepDef[];
 }
 
+/** The one goal of a site type's playbook: the outcome every route leads to (playbooks.outcomes.*). */
+export type PlaybookOutcome = 'ai_sales' | 'ai_leads' | 'ai_customers' | 'ai_signups';
+
 export interface PlaybookDef {
   type: SiteType;
+  outcome: PlaybookOutcome;
   /** Setup and data phases, the same for every option. */
   shared: readonly PlaybookStepDef[];
+  /** The routes to the outcome; each one's last phase ends in the type's convert steps. */
   options: readonly PlaybookOptionDef[];
 }
 
@@ -171,6 +185,11 @@ const SNIPPET = step('snippet', 'setup', 'tech', 10, { kind: 'snippet' }, [
   link('copy_snippet', TRAFFIC, true),
   assign,
 ]);
+// Once AI visits come in, for admins and managers until a source is ready (owner 2026-12-13).
+const CONVERSIONS = step('conversions', 'setup', 'manager', 3, { kind: 'conversions' }, [
+  link('set_up_conversions', CONVERSION_SETUP_HREF, true),
+  assign,
+]);
 const GOOGLE = step('google', 'setup', 'manager', 2, { kind: 'google' }, [
   { label: 'connect_google', kind: 'connect', provider: 'google', primary: true },
   assign,
@@ -204,13 +223,62 @@ const SEE_SHELF = step('see_shelf', 'data', 'manager', 3, { kind: 'opened', page
 const report = (key: string) =>
   step(key, 'grow', 'manager', 5, { kind: 'day', day: 14 }, [link('plan_report', REPORTS, true)]);
 
+// Recommendation questions: B2C's first route, and B2B's third (owner 2026-12-22).
+const RECOMMEND: PlaybookOptionDef = {
+  key: 'recommend',
+  goal: 'recommend_rank',
+  steps: [
+    step('recommend_pages', 'win', 'content', 120, { kind: 'drafts', method: 'optimize', min: 3 }, [
+      editor('optimize'),
+      agent('aeo-operator'),
+    ]),
+    step('recommend_sources', 'win', 'manager', 60, { kind: 'opened', page: 'citations' }, [
+      link('see_differences', CITATIONS, true),
+    ]),
+    report('recommend_measure'),
+  ],
+};
+
+// B2B's convert steps (its "Demos & sign-ups" goal until 2026-12-22): every
+// B2B route ends in them, before its day-14 report.
+const B2B_CONVERT: readonly PlaybookStepDef[] = [
+  step('demand_bridges', 'grow', 'tech', 60, { kind: 'drafts', method: 'optimize', min: 3 }, [
+    link('see_pages', ACTIONS, true),
+    assign,
+  ]),
+  step(
+    'demand_landing',
+    'grow',
+    'content',
+    60,
+    {
+      kind: 'drafts',
+      method: 'optimize',
+      min: 1,
+      pageTypes: ['feature_page', 'solution_page'],
+    },
+    [editor('optimize', 'solution_page')],
+  ),
+];
+
+/** A route with the type's convert steps put in front of its day-14 report (its last step). */
+const withConvert = (
+  option: PlaybookOptionDef,
+  convert: readonly PlaybookStepDef[],
+): PlaybookOptionDef => ({
+  ...option,
+  steps: [...option.steps.slice(0, -1), ...convert, ...option.steps.slice(-1)],
+});
+
 // ---- The four playbooks ----
 export const PLAYBOOKS: Record<SiteType, PlaybookDef> = {
   ecommerce: {
     type: 'ecommerce',
+    outcome: 'ai_sales',
     shared: [
       FEED,
       SNIPPET,
+      CONVERSIONS,
       GOOGLE,
       PROMPTS,
       competitors(8),
@@ -335,109 +403,88 @@ export const PLAYBOOKS: Record<SiteType, PlaybookDef> = {
 
   b2b: {
     type: 'b2b',
-    shared: [SNIPPET, GOOGLE, HUBSPOT, PROMPTS, competitors(6), TOPIC_STEP, KPI_STEP, FIRST_WEEK],
-    options: [
-      {
-        key: 'compare',
-        goal: 'comparison_visibility',
-        steps: [
-          step(
-            'compare_pages',
-            'win',
-            'content',
-            120,
-            { kind: 'drafts', method: 'create', min: 2, pageTypes: ['comparison'] },
-            [editor('create', 'comparison'), agent('alternatives-comparison-pages')],
-          ),
-          step(
-            'compare_alternatives',
-            'win',
-            'content',
-            60,
-            { kind: 'drafts', method: 'create', min: 1, pageTypes: ['alternatives'] },
-            [editor('create', 'alternatives')],
-          ),
-          step('compare_schema', 'win', 'tech', 60, { kind: 'audit' }, [
-            link('run_audit', AUDIT, true),
-            assign,
-          ]),
-          step('compare_reviews', 'grow', 'manager', 60, { kind: 'opened', page: 'citations' }, [
-            link('see_sources', CITATIONS, true),
-          ]),
-          report('compare_measure'),
-        ],
-      },
-      {
-        key: 'lists',
-        goal: 'lists_present',
-        steps: [
-          step(
-            'lists_own',
-            'win',
-            'content',
-            120,
-            { kind: 'drafts', method: 'create', min: 1, pageTypes: ['best_of', 'guide'] },
-            [editor('create', 'best_of'), agent('content-plan-builder')],
-          ),
-          step('lists_outreach', 'win', 'manager', 60, { kind: 'opened', page: 'citations' }, [
-            link('see_lists', CITATIONS, true),
-          ]),
-          report('lists_measure'),
-        ],
-      },
-      {
-        key: 'demand',
-        goal: 'ai_lead_rate',
-        steps: [
-          step(
-            'demand_bridges',
-            'win',
-            'tech',
-            60,
-            { kind: 'drafts', method: 'optimize', min: 3 },
-            [link('see_pages', ACTIONS, true), assign],
-          ),
-          step(
-            'demand_landing',
-            'win',
-            'content',
-            60,
-            {
-              kind: 'drafts',
-              method: 'optimize',
-              min: 1,
-              pageTypes: ['feature_page', 'solution_page'],
-            },
-            [editor('optimize', 'solution_page')],
-          ),
-          report('demand_measure'),
-        ],
-      },
+    outcome: 'ai_leads',
+    shared: [
+      SNIPPET,
+      CONVERSIONS,
+      GOOGLE,
+      HUBSPOT,
+      PROMPTS,
+      competitors(6),
+      TOPIC_STEP,
+      KPI_STEP,
+      FIRST_WEEK,
     ],
+    options: (
+      [
+        {
+          key: 'compare',
+          goal: 'comparison_visibility',
+          steps: [
+            step(
+              'compare_pages',
+              'win',
+              'content',
+              120,
+              { kind: 'drafts', method: 'create', min: 2, pageTypes: ['comparison'] },
+              [editor('create', 'comparison'), agent('alternatives-comparison-pages')],
+            ),
+            step(
+              'compare_alternatives',
+              'win',
+              'content',
+              60,
+              { kind: 'drafts', method: 'create', min: 1, pageTypes: ['alternatives'] },
+              [editor('create', 'alternatives')],
+            ),
+            step('compare_schema', 'win', 'tech', 60, { kind: 'audit' }, [
+              link('run_audit', AUDIT, true),
+              assign,
+            ]),
+            step('compare_reviews', 'grow', 'manager', 60, { kind: 'opened', page: 'citations' }, [
+              link('see_sources', CITATIONS, true),
+            ]),
+            report('compare_measure'),
+          ],
+        },
+        {
+          key: 'lists',
+          goal: 'lists_present',
+          steps: [
+            step(
+              'lists_own',
+              'win',
+              'content',
+              120,
+              { kind: 'drafts', method: 'create', min: 1, pageTypes: ['best_of', 'guide'] },
+              [editor('create', 'best_of'), agent('content-plan-builder')],
+            ),
+            step('lists_outreach', 'win', 'manager', 60, { kind: 'opened', page: 'citations' }, [
+              link('see_lists', CITATIONS, true),
+            ]),
+            report('lists_measure'),
+          ],
+        },
+        RECOMMEND,
+      ] satisfies PlaybookOptionDef[]
+    ).map((option) => withConvert(option, B2B_CONVERT)),
   },
 
   b2c: {
     type: 'b2c',
-    shared: [SNIPPET, GOOGLE, PROMPTS, competitors(5), TOPIC_STEP, KPI_STEP, FIRST_WEEK],
+    outcome: 'ai_customers',
+    shared: [
+      SNIPPET,
+      CONVERSIONS,
+      GOOGLE,
+      PROMPTS,
+      competitors(5),
+      TOPIC_STEP,
+      KPI_STEP,
+      FIRST_WEEK,
+    ],
     options: [
-      {
-        key: 'recommend',
-        goal: 'recommend_rank',
-        steps: [
-          step(
-            'recommend_pages',
-            'win',
-            'content',
-            120,
-            { kind: 'drafts', method: 'optimize', min: 3 },
-            [editor('optimize'), agent('aeo-operator')],
-          ),
-          step('recommend_sources', 'win', 'manager', 60, { kind: 'opened', page: 'citations' }, [
-            link('see_differences', CITATIONS, true),
-          ]),
-          report('recommend_measure'),
-        ],
-      },
+      RECOMMEND,
       {
         key: 'trust',
         goal: 'positive_share',
@@ -476,7 +523,17 @@ export const PLAYBOOKS: Record<SiteType, PlaybookDef> = {
 
   app: {
     type: 'app',
-    shared: [SNIPPET, GOOGLE, PROMPTS, competitors(6), TOPIC_STEP, KPI_STEP, FIRST_WEEK],
+    outcome: 'ai_signups',
+    shared: [
+      SNIPPET,
+      CONVERSIONS,
+      GOOGLE,
+      PROMPTS,
+      competitors(6),
+      TOPIC_STEP,
+      KPI_STEP,
+      FIRST_WEEK,
+    ],
     options: [
       {
         key: 'best',
@@ -559,5 +616,20 @@ export function allPlaybookKeys(): { options: string[]; steps: string[] } {
       for (const s of o.steps) steps.add(s.key);
     }
   }
-  return { options, steps: [...steps] };
+  // A route can serve two types (Recommendations: B2C and B2B): its key once.
+  return { options: [...new Set(options)], steps: [...steps] };
+}
+
+/**
+ * The messages of a phase's name and line (playbooks.*): a type whose
+ * routes end in convert steps (B2B) names its last phase for them.
+ */
+export function phaseMessages(
+  type: SiteType,
+  phase: PlaybookPhase,
+): { name: string; about: string } {
+  const outcome = PLAYBOOKS[type].outcome;
+  return phase === 'grow' && outcome === 'ai_leads'
+    ? { name: `outcomes.${outcome}.grow`, about: `outcomes.${outcome}.growAbout` }
+    : { name: `phases.${phase}.name`, about: `phases.${phase}.about` };
 }

@@ -34,6 +34,7 @@ export const PLAYBOOK_FAILURES: Record<
   option: "That goal isn't one of this brand's: use a key from get_playbook's goals.",
   step: "That step isn't one of the playbook's: use a step key from get_playbook.",
   person: "That person can't see this brand: assign someone with access to it (get_me, the team).",
+  value: 'That target must be a share in %, above 0 and up to 100.',
   failed: "Couldn't save it. Try again.",
 };
 
@@ -45,7 +46,7 @@ async function answer(brandId: string, result: PlaybookWriteResult) {
 
 async function allowed(auth: McpAuthContext, brandId: string): Promise<boolean> {
   if (!auth.organizationId) return false;
-  requireManager(auth);
+  requireManager(auth, 'daily');
   return brandAllowed(auth, brandId);
 }
 

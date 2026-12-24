@@ -1,7 +1,7 @@
 'use client';
 
 import { use, useState, useEffect, useCallback } from 'react';
-import { useTranslations } from 'next-intl';
+import { useLocale, useTranslations } from 'next-intl';
 import { useRouter, Link } from '@/i18n/navigation';
 import { useBrandStore } from '@/stores/use-brand-store';
 import {
@@ -16,13 +16,9 @@ import { getCompetitors, addCompetitor, deleteCompetitor } from '@/lib/actions/c
 import { getFaviconUrl } from '@/lib/favicon';
 import type { Competitor } from '@/types';
 import { INDUSTRIES, type Brand, type BrandDomain } from '@/types';
-import {
-  LANGUAGE_ITEMS,
-  REGIONS,
-  REGION_ITEMS,
-  US_STATES,
-  US_STATE_ITEMS,
-} from '@/config/prompt-options';
+import { US_STATES, US_STATE_ITEMS } from '@/config/prompt-options';
+import { countryOptions, languageOptions } from '@/lib/market-options';
+import { SearchSelect } from '@/components/dashboard/search-select';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -79,6 +75,7 @@ import { BrandFactsTab } from './_brand-facts-tab';
 import { ContentRulesCard } from './_content-rules-card';
 import { ConversionsCard } from './_conversions-card';
 import { ClientLogoCard } from './_client-logo-card';
+import { TrackingTimeCard } from './_tracking-time-card';
 import { PeopleTab } from './_people-tab';
 import { IntegrationsTab } from '@/components/integrations/brand-google-integrations';
 import { BrandSettingsHeader } from './_brand-settings-header';
@@ -171,6 +168,10 @@ export default function BrandSettingsPage({ params, searchParams }: PageProps) {
             onUpdate={(updated) => updateBrandStore(brand.id, updated)}
           />
           <ContentRulesCard brandId={brand.id} />
+          <TrackingTimeCard
+            brand={brand}
+            onUpdate={(updated) => updateBrandStore(brand.id, updated)}
+          />
           <PauseBrandCard
             brand={brand}
             onUpdate={(updated) => updateBrandStore(brand.id, updated)}
@@ -239,6 +240,8 @@ function GeneralTab({
   // the upgrade dialog instead.
   const { guard } = useUpgradeGate();
   const tActions = useTranslations('readOnly.actions');
+  const tMarket = useTranslations('marketPicker');
+  const locale = useLocale();
   const [name, setName] = useState(brand.name);
   // Other names (00575), one comma-separated field.
   const [otherNames, setOtherNames] = useState((brand.aliases ?? []).join(', '));
@@ -249,9 +252,6 @@ function GeneralTab({
   // The language suggestions and content are written in (brands.language).
   // Set at setup only before: a brand saved in the wrong one had no way back.
   const [language, setLanguage] = useState(brand.language || 'en');
-  const languageItems = LANGUAGE_ITEMS.some((l) => l.value === language)
-    ? LANGUAGE_ITEMS
-    : [...LANGUAGE_ITEMS, { value: language, label: language }];
   // Null until someone picks one: the guess follows the industry meanwhile.
   const [siteType, setSiteType] = useState<SiteType | null>(
     isSiteType(brand.siteType) ? brand.siteType : null,
@@ -403,26 +403,17 @@ function GeneralTab({
 
           <div className="space-y-2">
             <Label>{t('settings.region')}</Label>
-            <Select
-              items={REGION_ITEMS}
+            <SearchSelect
+              options={countryOptions(locale, region)}
               value={region}
-              onValueChange={(v) => {
-                if (!v) return;
+              onChange={(v) => {
                 setRegion(v);
                 if (v !== 'US') setUsState('');
               }}
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {REGIONS.map((r) => (
-                  <SelectItem key={r.code} value={r.code}>
-                    {r.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              searchPlaceholder={tMarket('searchCountries')}
+              emptyText={tMarket('empty')}
+              aria-label={t('settings.region')}
+            />
           </div>
 
           {region === 'US' && (
@@ -451,24 +442,15 @@ function GeneralTab({
 
           <div className="space-y-2">
             <Label>{t('settings.contentLanguage')}</Label>
-            <Select
-              items={languageItems}
+            <SearchSelect
+              options={languageOptions(locale, language)}
               value={language}
-              onValueChange={(v) => {
-                if (v) setLanguage(v);
-              }}
-            >
-              <SelectTrigger data-slot="brand-language">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {languageItems.map((l) => (
-                  <SelectItem key={l.value} value={l.value}>
-                    {l.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              onChange={setLanguage}
+              searchPlaceholder={tMarket('searchLanguages')}
+              emptyText={tMarket('empty')}
+              slot="brand-language"
+              aria-label={t('settings.contentLanguage')}
+            />
             <p className="text-xs text-muted-foreground">{t('settings.contentLanguageHint')}</p>
           </div>
 
@@ -590,6 +572,9 @@ function PauseBrandCard({
 }) {
   const { canAdmin } = useUserRole();
   const paused = !brand.isActive;
+  // Ansvisor staff stopped the brand (00624): it stays paused, and only
+  // Ansvisor starts it again, so there is no Resume here.
+  const stopped = Boolean(brand.staffStoppedAt);
   const [saving, setSaving] = useState(false);
   // A read-only workspace (plan not active): Pause and Resume open the
   // upgrade dialog instead. Nothing runs for it meanwhile: there is no cost
@@ -615,7 +600,10 @@ function PauseBrandCard({
   }
 
   return (
-    <Card className={paused ? 'border-amber-500/40' : undefined}>
+    <Card
+      id="pause-tracking"
+      className={stopped ? 'border-red-500/40' : paused ? 'border-amber-500/40' : undefined}
+    >
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           {paused ? (
@@ -624,41 +612,57 @@ function PauseBrandCard({
             <Play className="h-4 w-4" />
           )}
           {tPause('title')}
-          {paused && (
+          {stopped ? (
             <Badge
               variant="secondary"
-              className="gap-1 border-amber-500/30 bg-amber-500/15 text-[10px] text-amber-700 dark:text-amber-400"
+              data-slot="brand-stopped"
+              className="gap-1 border-red-500/30 bg-red-500/10 text-[10px] text-red-700 dark:text-red-400"
             >
-              {tPause('paused')}
+              {tPause('stopped')}
             </Badge>
+          ) : (
+            paused && (
+              <Badge
+                variant="secondary"
+                className="gap-1 border-amber-500/30 bg-amber-500/15 text-[10px] text-amber-700 dark:text-amber-400"
+              >
+                {tPause('paused')}
+              </Badge>
+            )
           )}
         </CardTitle>
         <CardDescription>
-          {paused ? tPause('pausedDescription') : tPause('activeDescription')}
+          {stopped
+            ? tPause('stoppedDescription')
+            : paused
+              ? tPause('pausedDescription')
+              : tPause('activeDescription')}
         </CardDescription>
       </CardHeader>
-      <CardContent>
-        <div className="flex items-center gap-3">
-          <Button
-            variant={paused ? 'default' : 'outline'}
-            disabled={saving || !canAdmin}
-            onClick={guard(() => void handleToggle(paused), {
-              action: tActions(paused ? 'resumeBrands' : 'pauseBrands'),
-            })}
-            className="gap-2"
-          >
-            {saving ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : paused ? (
-              <Play className="h-4 w-4" />
-            ) : (
-              <Pause className="h-4 w-4" />
-            )}
-            {paused ? tPause('resume') : tPause('pause')}
-          </Button>
-          {!canAdmin && <p className="text-xs text-muted-foreground">{tPause('adminsOnly')}</p>}
-        </div>
-      </CardContent>
+      {!stopped && (
+        <CardContent>
+          <div className="flex items-center gap-3">
+            <Button
+              variant={paused ? 'default' : 'outline'}
+              disabled={saving || !canAdmin}
+              onClick={guard(() => void handleToggle(paused), {
+                action: tActions(paused ? 'resumeBrands' : 'pauseBrands'),
+              })}
+              className="gap-2"
+            >
+              {saving ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : paused ? (
+                <Play className="h-4 w-4" />
+              ) : (
+                <Pause className="h-4 w-4" />
+              )}
+              {paused ? tPause('resume') : tPause('pause')}
+            </Button>
+            {!canAdmin && <p className="text-xs text-muted-foreground">{tPause('adminsOnly')}</p>}
+          </div>
+        </CardContent>
+      )}
     </Card>
   );
 }
@@ -1154,12 +1158,14 @@ function TrackingTab({ brand }: { brand: Brand }) {
   const t = useTranslations('brands.settings.traffic');
   const [copied, setCopied] = useState<'code' | 'snippet' | null>(null);
   const apiUrl = getPublicApiBaseUrl();
-  // With conversions on, the tag that follows AI visitors to them (CE-017).
+  // With conversions on, the tag that follows AI visitors to them (CE-017),
+  // and asks the thank-you survey when that's on too (00613).
   const snippet =
     trackingSnippetTag(
       apiUrl,
       brand.trackingCode,
       brand.conversionsEnabled ? (brand.conversionsConsent ?? 'wait') : null,
+      brand.surveyEnabled === true,
     ) ?? '';
 
   const copyToClipboard = (text: string, key: 'code' | 'snippet') => {

@@ -1,5 +1,6 @@
 import type { CSSProperties } from 'react';
 import { ENGINE_NAMES, platformLabel } from '@/config/platform-labels';
+import { isGeminiAppModel } from '@/lib/gemini-app-models';
 import { cn } from '@/lib/utils';
 
 /** The engines with a mark of their own. */
@@ -89,6 +90,8 @@ function knownProvider(id: string): KnownAIProvider | null {
   if (key.startsWith('naver')) return 'naver';
   // Baidu's Wenxin app answers with its ERNIE models.
   if (key.startsWith('wenxin') || key.startsWith('ernie')) return 'wenxin';
+  // The Gemini app's own model names ("3.1 Flash-Lite").
+  if (isGeminiAppModel(key)) return 'google';
   return null;
 }
 
@@ -150,6 +153,7 @@ export function AIProviderAvatar({
   if (provider.startsWith(OTHER)) {
     return (
       <span
+        role="img"
         title={label}
         aria-label={label}
         className={cn(
@@ -165,6 +169,7 @@ export function AIProviderAvatar({
   const { icon } = AI_PROVIDER_META[provider as KnownAIProvider];
   return (
     <span
+      role="img"
       title={label}
       aria-label={label}
       className={cn(

@@ -96,6 +96,7 @@ const { TabError } = await import('./tab-error');
 const { CitationsSkeleton, MentionsSkeleton, OverviewSkeleton } = await import('./tab-skeleton');
 const { useBrandStore } = await import('@/stores/use-brand-store');
 const { MenuAccessProvider } = await import('@/components/providers/menu-access-provider');
+const { BrandFreshnessProvider } = await import('@/components/providers/brand-freshness-provider');
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT =
   true;
@@ -177,6 +178,7 @@ afterEach(() => {
 });
 
 describe('Visibility’s header and tabs', () => {
+  // Lost prompts left the tab bar (owner, 2026-12-21): the Overview's card leads there.
   it('show at once, named Visibility, with the three tabs and the current one marked', async () => {
     tracking.getTrackingWindow.mockReturnValue(new Promise(() => {}));
     await render('/dashboard/mentions');
@@ -188,7 +190,6 @@ describe('Visibility’s header and tabs', () => {
       ]),
     ).toEqual([
       ['Overview', null],
-      ['Lost prompts', null],
       ['Mentions', 'page'],
       ['Citations', null],
     ]);
@@ -206,7 +207,8 @@ describe('Visibility’s header and tabs', () => {
   it('mark the tab shown as current, on each tab', async () => {
     for (const [path, tab] of [
       ['/dashboard/insights', 'Overview'],
-      ['/dashboard/insights/lost', 'Lost prompts'],
+      // Lost prompts, under the Overview's address, marks the Overview.
+      ['/dashboard/insights/lost', 'Overview'],
       ['/dashboard/mentions', 'Mentions'],
       ['/dashboard/citations', 'Citations'],
     ] as const) {
@@ -224,17 +226,11 @@ describe('Visibility’s header and tabs', () => {
     await render('/dashboard/mentions', <Tab />, ['citations']);
     expect(
       [...container.querySelectorAll('nav[aria-label="Visibility"] a')].map((a) => a.textContent),
-    ).toEqual(['Overview', 'Lost prompts', 'Mentions']);
-    // Lost this week is a section of its own, though under the Overview's
-    // address: hiding one leaves the other.
+    ).toEqual(['Overview', 'Mentions']);
     await render('/dashboard/mentions', <Tab />, ['insights']);
     expect(
       [...container.querySelectorAll('nav[aria-label="Visibility"] a')].map((a) => a.textContent),
-    ).toEqual(['Lost prompts', 'Mentions', 'Citations']);
-    await render('/dashboard/mentions', <Tab />, ['insights-lost']);
-    expect(
-      [...container.querySelectorAll('nav[aria-label="Visibility"] a')].map((a) => a.textContent),
-    ).toEqual(['Overview', 'Mentions', 'Citations']);
+    ).toEqual(['Mentions', 'Citations']);
   });
 
   it('read the run line at once, beside the tab’s reads, and fill it in', async () => {
@@ -361,6 +357,85 @@ describe('Visibility’s header and tabs', () => {
     expect(container.querySelector('[aria-label="Test Single Prompt"]')).toBeNull();
     // Reports is for everyone.
     expect(container.querySelector('a[href="/dashboard/reports"]')).not.toBeNull();
+  });
+});
+
+/**
+ * A brand whose figures are old (lib/brand-freshness): paused, or no run in
+ * 36 hours. The run line says the day of its last data, never "11h ago",
+ * and the 24h range names that day.
+ */
+describe('a brand whose figures are old', () => {
+  const NOW = new Date('2026-12-12T12:00:00Z');
+  const old = {
+    anchored: null,
+    activeRun: null,
+    lastRunAt: '2026-10-08T03:00:00Z',
+    nextRunAt: '2026-12-13T03:00:00Z',
+  };
+
+  function Dated() {
+    const [range, setRange] = useState<'24h' | '7d'>('24h');
+    return (
+      <>
+        <TabDateRange value={range} presets={['24h', '7d'] as const} onChange={setRange} />
+        <Tab />
+      </>
+    );
+  }
+
+  async function renderFresh() {
+    nav.pathname = '/dashboard/insights';
+    window.history.replaceState(null, '', '/dashboard/insights');
+    await act(async () => {
+      root.render(
+        <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+          <BrandFreshnessProvider>
+            <MenuAccessProvider hidden={[]} canManageMenus={false}>
+              <BrandVisibilityShellView>
+                <Dated />
+              </BrandVisibilityShellView>
+            </MenuAccessProvider>
+          </BrandFreshnessProvider>
+        </NextIntlClientProvider>,
+      );
+    });
+  }
+
+  beforeEach(() => {
+    vi.setSystemTime(NOW);
+    tracking.getTrackingWindow.mockReset().mockResolvedValue(old);
+  });
+
+  it('dates a paused brand by its last data, with tracking paused and no next run', async () => {
+    useBrandStore.setState({ brands: [{ ...brand, isDemo: false, isActive: false } as never] });
+    await renderFresh();
+    expect(container.textContent).toContain('Last data Oct 8');
+    expect(container.textContent).toContain('tracking paused');
+    expect(container.textContent).not.toContain('Last run');
+    expect(container.textContent).not.toContain('next run in');
+    const day = container.querySelector('[data-preset="24h"]');
+    expect(day?.textContent).toBe('Last data: Oct 8');
+  });
+
+  it('dates a brand with no run in 36 hours, its next run still said', async () => {
+    useBrandStore.setState({ brands: [{ ...brand, isDemo: false, isActive: true } as never] });
+    await renderFresh();
+    expect(container.textContent).toContain('Last data Oct 8');
+    expect(container.textContent).toContain('next run in');
+    expect(container.textContent).not.toContain('tracking paused');
+  });
+
+  it('leaves a brand with a run last night as it is', async () => {
+    tracking.getTrackingWindow.mockResolvedValue({
+      ...old,
+      lastRunAt: '2026-12-12T01:00:00Z',
+    });
+    useBrandStore.setState({ brands: [{ ...brand, isDemo: false, isActive: true } as never] });
+    await renderFresh();
+    expect(container.textContent).toContain('Last run');
+    expect(container.textContent).not.toContain('Last data');
+    expect(container.querySelector('[data-preset="24h"]')?.textContent).toBe('24h');
   });
 });
 
@@ -528,7 +603,6 @@ describe('Product Visibility, the fourth tab', () => {
     await withBrand({ shoppingModeEnabled: true });
     expect(tabs()).toEqual([
       ['Overview', '/dashboard/insights', 'page'],
-      ['Lost prompts', '/dashboard/insights/lost', null],
       ['Mentions', '/dashboard/mentions', null],
       ['Citations', '/dashboard/citations', null],
       // Named Products on the tab (the redesign), as the menu's entry.
@@ -543,36 +617,20 @@ describe('Product Visibility, the fourth tab', () => {
 
   it('is not there when the member’s menu hides Product Visibility', async () => {
     await withBrand({ shoppingModeEnabled: true }, 'growth', '/dashboard/insights', ['shopping']);
-    expect(tabs().map(([name]) => name)).toEqual([
-      'Overview',
-      'Lost prompts',
-      'Mentions',
-      'Citations',
-    ]);
+    expect(tabs().map(([name]) => name)).toEqual(['Overview', 'Mentions', 'Citations']);
   });
 
   it('is not there for another brand, or on a plan without it', async () => {
     await withBrand({ shoppingModeEnabled: false, siteType: 'b2b' });
-    expect(tabs().map(([name]) => name)).toEqual([
-      'Overview',
-      'Lost prompts',
-      'Mentions',
-      'Citations',
-    ]);
+    expect(tabs().map(([name]) => name)).toEqual(['Overview', 'Mentions', 'Citations']);
     await withBrand({ shoppingModeEnabled: true }, 'starter');
-    expect(tabs().map(([name]) => name)).toEqual([
-      'Overview',
-      'Lost prompts',
-      'Mentions',
-      'Citations',
-    ]);
+    expect(tabs().map(([name]) => name)).toEqual(['Overview', 'Mentions', 'Citations']);
   });
 
   it('is the current tab on its address, keeps its view, and carries no filter to the others', async () => {
     await withBrand({ shoppingModeEnabled: true }, 'growth', '/dashboard/shopping?tab=readiness');
     expect(tabs()).toEqual([
       ['Overview', '/dashboard/insights', null],
-      ['Lost prompts', '/dashboard/insights/lost', null],
       ['Mentions', '/dashboard/mentions', null],
       ['Citations', '/dashboard/citations', null],
       ['Products', '/dashboard/shopping?tab=readiness', 'page'],

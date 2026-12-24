@@ -1,4 +1,12 @@
 {
+  "invite": {
+    "subject": "Ansvisor'da {workspace} çalışma alanına davet edildiniz",
+    "title": "Ansvisor'da {workspace} çalışma alanına katılın",
+    "bodyBy": "{inviter}, sizi Ansvisor'da {workspace} çalışma alanına davet etti. Kabul etmek için bu e-posta adresiyle giriş yapın.",
+    "body": "Ansvisor'da {workspace} çalışma alanına davet edildiniz. Kabul etmek için bu e-posta adresiyle giriş yapın.",
+    "button": "Daveti kabul et",
+    "footer": "Davet 7 gün geçerlidir. Beklemediğiniz bir davetse bu e-postayı yok sayabilirsiniz."
+  },
   "firstResults": {
     "subject": "İlk sonuçlarınız hazır: {brand}",
     "title": "İlk sonuçlarınız hazır",
@@ -84,6 +92,14 @@
       "more": "ve {count} tane daha",
       "button": "{count, plural, one {Denetimi aç} other {Site Denetimi'ni aç}}"
     },
+    "threshold": {
+      "subject": "{brand}: Görünürlük skoru {score}, {threshold} sınırınızın altında",
+      "title": "{brand} markasının Görünürlük skoru {threshold} altına düştü",
+      "line": "{brand} markasının son 7 günlük Görünürlük skoru {score}; bu marka için belirlenen {threshold} uyarı sınırının altında.",
+      "once": "Skor {threshold} altında kaldığı sürece bunu tekrar almayacaksınız. Skor yeniden {threshold} veya üzerine çıkınca, bir sonraki düşüş yine bildirilir.",
+      "button": "Marka Görünürlüğünü aç",
+      "why": "Bunu, {brand} için Görünürlük skoru uyarısı açık olduğu için alıyorsunuz."
+    },
     "runs": {
       "subjectOne": "{brand}: {agent} {status}",
       "subjectMany": "{brand}: {count, plural, one {# ajan çalıştırması sona erdi} other {# ajan çalıştırması sona erdi}}",
@@ -116,6 +132,49 @@
       "button": "Kütüphane › İncelemede bölümünü aç",
       "why": "Bunu, incelemenizi bekleyen taslaklardan haberdar olmayı seçtiğiniz için alıyorsunuz."
     },
+    "monthly": {
+      "eyebrow": "Yapay zekâda ayınız · {month}",
+      "titleUpPassed": "{brand}, {month} ayında {change} puan yükseldi ve {count, plural, one {#} other {#}} rakibi geçti",
+      "titleUp": "{brand}, {month} ayında yapay zekâ yanıtlarında {change} puan yükseldi",
+      "titleDown": "{brand} markasının görünürlüğü {month} ayında {change} puan düştü",
+      "titleSame": "{brand}, {month} ayında yapay zekâ yanıtlarındaki yerini korudu",
+      "titleFirst": "{brand}, {month} ayında yapay zekâ yanıtlarında {score} puan aldı",
+      "lead": "Yapay zekâ yanıtlarının geçen ay {brand} markasını nasıl andığı, {month} ayına göre.",
+      "leadFirst": "{brand} markasının ilk ayı: karşılaştırılacak önceki bir ay henüz yok.",
+      "visibility": "Görünürlük puanı",
+      "pointsUp": "▲ +{change} puan",
+      "pointsDown": "▼ −{change} puan",
+      "same": "{month} ayıyla aynı",
+      "rankLabel": "Rakipler arasında",
+      "rank": "#{rank} / {of}",
+      "rankUp": "▲ önceki: #{rank}",
+      "rankDown": "▼ önceki: #{rank}",
+      "rankSame": "Aynı sıra",
+      "connect": "Bağlayın",
+      "revenue": "Yapay zekâ geliri",
+      "pctUp": "▲ {pct}",
+      "pctDown": "▼ {pct}",
+      "moved": "Ne sağladı",
+      "provenOne": "İşe yaradığı kanıtlanan 1 değişiklik: {title}, benzer promptlara göre {effect} puan.",
+      "provenMany": "İşe yaradığı kanıtlanan {count, plural, one {#} other {#}} değişiklik, benzer promptlara göre ortalama {average} puan: {items}.",
+      "provenItem": "{title} {effect} puan",
+      "provenOpen": "Neyin işe yaradığını görün",
+      "shippedBoth": "{count, plural, one {#} other {#}} değişiklik yayına alındı: {automatic} otomatik, {team} ekibinizce.",
+      "shippedTeam": "Ekibiniz {count, plural, one {#} other {#}} değişikliği yayına aldı.",
+      "shippedAuto": "{count, plural, one {#} other {#}} değişiklik otomatik olarak yayına alındı.",
+      "measuring": "{count, plural, one {#} other {#}} tanesi hâlâ ölçülüyor.",
+      "rivals": "Rakipler",
+      "youPassed": "Geçtikleriniz: {names}.",
+      "passedYou": "Sizi geçenler: {names}.",
+      "nextTitle": "Sıradaki hedef",
+      "next": "{name} (#{rank}) markasını geçin: {gap} puan kaldı.",
+      "nextOpen": "Nerede kazandıklarını görün",
+      "keepLead": "1. sıradasınız. En yakın rakip {name}, {gap} puan geride.",
+      "keepLeadOpen": "Görün",
+      "button": "Tek sayfalık raporu açın",
+      "why": "Her ayın 1'inde, {brand} için geçen ay.",
+      "whyOutside": "Bu e-postayı her ayın 1'inde {brand} ekibi size gönderir."
+    },
     "summary": {
       "subject": "Ansvisor'da haftanız",
       "subjectWith": "Ansvisor'da haftanız: {title}",
@@ -145,6 +204,35 @@
       "lost": "Önceki haftaya göre AI yanıtlarında {prompts, plural, one {# Prompt'ta} other {# Prompt'ta}} {losses, plural, one {# yer} other {# yer}} kaybedildi.",
       "lostRival": "En çoğunu {rival} aldı.",
       "lostOpen": "Bunları görün",
+      "rivals": "Rakipler:",
+      "rivalsPassedOne": "{name} sizi geçti ({name} {theirs}, siz {yours}).",
+      "rivalsPassedMany": "{names} sizi geçti ({name} {theirs}, siz {yours}).",
+      "rivalsYouPassedOne": "{name} rakibini geçtiniz (siz {yours}, {name} {theirs}).",
+      "rivalsYouPassedMany": "{names} rakiplerini geçtiniz (siz {yours}, {name} {theirs}).",
+      "rivalsTwo": "{first} ve {second}",
+      "rivalsMore": "{first}, {second} ve {more} rakip daha",
+      "rivalsRecover": "Geri kazanın",
+      "rivalsSee": "Görün",
+      "provenVisibility": "Bu hafta kanıtlandı: “{title}” görünürlüğü dokunulmamış Prompt'lara göre {effect} puan artırdı.",
+      "provenCitations": "Bu hafta kanıtlandı: “{title}” atıfları dokunulmamış Prompt'lara göre {effect} puan artırdı.",
+      "provenInterval": "(%90 aralık {low} ile {high})",
+      "provenMore": "{count, plural, one {# değişiklik daha kanıtlandı.} other {# değişiklik daha kanıtlandı.}}",
+      "provenOpen": "Kanıtı görün",
+      "setup": "{count, plural, one {Bu hafta yapay zekâdan # ziyaret geldi.} other {Bu hafta yapay zekâdan # ziyaret geldi.}} Kaçının form doldurduğunu ya da sipariş verdiğini görmek için dönüşümleri açın",
+      "setupOpen": "Kurun (kodsuz, 3 dakika)",
+      "revenue": "Bu hafta AI'dan {facts}.",
+      "revenueOrders": "{count, plural, one {# sipariş} other {# sipariş}}",
+      "revenueOrdersMoney": "{count, plural, one {# sipariş} other {# sipariş}}, {amount}",
+      "revenueOrdersMore": "{count, plural, one {# sipariş} other {# sipariş}}, {amount} ve {more, plural, one {# para birimi daha} other {# para birimi daha}}",
+      "revenuePurchases": "Google Analytics'te {count, plural, one {# satın alma} other {# satın alma}}",
+      "revenuePurchasesMoney": "Google Analytics'te {count, plural, one {# satın alma} other {# satın alma}}, {amount} gelir",
+      "revenueForms": "{count, plural, one {# form} other {# form}}",
+      "revenueKeyEvents": "Google Analytics'te {count, plural, one {# önemli etkinlik} other {# önemli etkinlik}}",
+      "revenueWon": "{count, plural, one {# kazanılan fırsat} other {# kazanılan fırsat}}",
+      "revenueWonMoney": "{count, plural, one {# kazanılan fırsat} other {# kazanılan fırsat}} ({amount})",
+      "revenueOpened": "{count, plural, one {# yeni fırsat} other {# yeni fırsat}}",
+      "revenueBefore": "(geçen hafta {value})",
+      "revenueOpen": "Defteri görün",
       "actions": "Aksiyonlar",
       "dueOrLate": "süresi gelen veya geciken",
       "drafts": "Taslaklar",
@@ -278,6 +366,17 @@
       "competitorCrossed": "{competitor}, son 7 günde görünürlük skorunuzun üzerine çıktı ({competitorRate} - {brandRate})",
       "lostCitations": "Yüksek hacimli Prompt “{prompt}” art arda 3 çalıştırmadır size atıf yapmıyor"
     },
+    "rivals": {
+      "title": "⇄ Bu hafta rakipler",
+      "rank": "Sıralamada {of} marka içinde #{rank} sıradasınız (önceki hafta #{prevRank}).",
+      "rankSame": "Sıralamada {of} marka içinde #{rank} sıradasınız, önceki haftayla aynı.",
+      "passedYou": "Sizi geçen: {competitor}, onlar {theirs}, siz {yours}",
+      "youPassed": "Geçtiğiniz: {competitor}, siz {yours}, onlar {theirs}",
+      "next": "Sıradaki hedef: {competitor} (#{rank}), {gap} puan önde",
+      "lead": "Sıralamada öndesiniz. {competitor} {gap} puan geride.",
+      "recover": "{competitor} karşısında kaybedileni geri kazanın",
+      "see": "Karşılaştırmayı görün"
+    },
     "lost": {
       "title": "↘ Bu hafta kaybedilenler",
       "summary": "AI yanıtlarında {prompts, plural, one {# Prompt'ta} other {# Prompt'ta}} {losses, plural, one {# yer} other {# yer}} kaybettiniz. Yer, önceki 7 günde sizi anan ve son 7 günde anmayan ya da sizi 2 veya daha fazla sıra aşağıda anan, tek bir AI motorundaki bir Prompt'tur.",
@@ -371,8 +470,7 @@
       "eyebrow": "{brand} için {count} fikir",
       "title": "Alıcılarınızın AI'a sorduğu sorular. {brand} yanıtta yer alıyor mu?",
       "intro": "İnsanların sizinki gibi işletmeler hakkında ChatGPT, Gemini ve Google AI'a sorduğu {count} soruyu seçtik. İşte {shown} tanesi:",
-      "tableHead": "{count} fikirden ilk {shown} · tahmini aylık AI araması",
-      "perMonth": "/ay",
+      "tableHead": "{count} fikirden ilk {shown} · en yüksek talep önce",
       "more": "+ listenizde bekleyen {more} fikir daha",
       "button": "{count} fikrin tümünü görün →",
       "note": "İstediklerinizi tek tıkla ekleyin. Yeni büyüme fırsatları bulmak için listeyi istediğiniz zaman yenileyin."
@@ -495,5 +593,72 @@
       "button": "Planınızı seçin →",
       "offerNote": "Sınırlı teklif: aylık planlarda ilk ayınıza %{percent} indirim. Kod gerekmez."
     }
+  },
+  "answerExport": {
+    "subject": "{brand} cevap dışa aktarmanız hazır",
+    "title": "{brand} cevap dışa aktarmanız hazır",
+    "details": "{from} – {to} · {rows} cevap · {size} · {format}, sıkıştırılmış (.gz)",
+    "keep": "Görünürlük › Dışa aktar › Dışa aktarmalarım'dan indirin. Dosya {days} gün saklanır.",
+    "open": "Dışa aktarmalarımı aç",
+    "footer": "Bu e-postayı Ansvisor'da bu dışa aktarmayı başlattığınız için alıyorsunuz."
+  },
+  "accountExport": {
+    "subject": "{workspace} veri dışa aktarmanız hazır",
+    "title": "{workspace} veri dışa aktarmanız hazır",
+    "details": "{brands} marka · {rows} satır · {size}, .zip olarak",
+    "keep": "Ayarlar › Organizasyon › Verilerini dışa aktar'dan indirin. Dosya {days} gün saklanır.",
+    "open": "Ayarları aç",
+    "footer": "Bu e-postayı Ansvisor'da bu veri dışa aktarmasını başlattığınız için alıyorsunuz."
+  },
+  "trialBilling": {
+    "manage": "Yönet",
+    "billing": "Faturalandırma",
+    "extended": {
+      "subject": "Denemeniz artık {date} tarihine kadar sürüyor",
+      "preheader": "Bugün 0 $. Planınız başlamadan 3 gün önce hatırlatırız.",
+      "eyebrow": "Deneme uzatıldı",
+      "title": "{days} gün daha, bizden",
+      "limits": "Ücretsiz denemeniz artık {date} tarihine kadar sürüyor. Ansvisor {platforms, plural, one {#} other {#}} platformda en fazla {prompts} Prompt takip ediyor.",
+      "charge": "Bugün hiçbir ödeme yapmadınız. {plan} {date} tarihinde başlar ve kartınızdan {amount} çekilir.",
+      "chargeNoAmount": "Bugün hiçbir ödeme yapmadınız. {plan} {date} tarihinde kartınızla başlar.",
+      "cancel": "3 gün önce size e-posta göndeririz. Size göre değil mi? {date} tarihinden önce Ayarlar › Faturalandırma'dan iptal edin, hiçbir ücret alınmaz.",
+      "why": "Bu e-postayı Ansvisor ücretsiz denemenize bir kart eklendiği için alıyorsunuz."
+    },
+    "planStarts": {
+      "subject": "{plan} planınız {date} tarihinde başlıyor",
+      "preheader": "Takibe devam etmek için bir şey yapmanız gerekmiyor. Size göre değilse {date} tarihinden önce iptal edin.",
+      "eyebrow": "Plan 3 gün sonra başlıyor",
+      "title": "Planınız {date} tarihinde başlıyor",
+      "ends": "{total} günlük denemeniz {days, plural, one {#} other {#}} gün sonra bitiyor.",
+      "chargeCard": "Ardından {plan} başlar ve sonu {last4} ile biten karttan {amount} çekilir.",
+      "chargeAmount": "Ardından {plan} başlar ve kartınızdan {amount} çekilir.",
+      "chargePlain": "Ardından {plan} kartınızla başlar.",
+      "result": "Bu hafta yapay zekâ {brand} markasını {mentions, plural, one {#} other {#}} yanıtta andı.",
+      "resultMore": "Bu hafta yapay zekâ {brand} markasını {mentions, plural, one {#} other {#}} yanıtta andı; ilk haftanızdan {more} fazla.",
+      "see": "Sonuçları gör",
+      "cancel": "Size göre değil mi? {date} tarihinden önce Ayarlar › Faturalandırma'dan iptal edin.",
+      "why": "Bu e-postayı Ansvisor denemeniz yakında bittiği ve planınız kartınızla başlayacağı için alıyorsunuz."
+    }
+  },
+  "pitchProjects": {
+    "ending": {
+      "subject": "{brand} pitch projeniz {date} tarihinde bitiyor",
+      "title": "{brand} pitch projeniz {date} tarihinde bitiyor",
+      "body": "O gün takip durur. Yanıtları, raporları ve paylaşım linki 14 gün kalır, sonra proje silinir."
+    },
+    "ended": {
+      "subject": "{brand} pitch projeniz bitti",
+      "title": "{brand} pitch projeniz bitti",
+      "body": "Takip durdu. Yanıtları, raporları ve paylaşım linki {date} tarihine kadar kalır, sonra proje silinir."
+    },
+    "deleting": {
+      "subject": "{brand} pitch projeniz {date} tarihinde siliniyor",
+      "title": "{brand} pitch projeniz {date} tarihinde siliniyor",
+      "body": "O gün yanıtları, raporları ve paylaşım linki silinir ve geri getirilemez."
+    },
+    "convert": "Müşteriyi kazandınız mı? Her şeyi korumak ve takibe devam etmek için markaya dönüştürün. Planınızdaki markalardan birini kullanır.",
+    "button": "Ansvisor'ı aç",
+    "open": "Ansvisor'ı aç",
+    "why": "Bu e-postayı siz ya da ekibiniz bu pitch projesini başlattığı için alıyorsunuz."
   }
 }

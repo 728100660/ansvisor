@@ -1,11 +1,11 @@
 ---
 title: Use the Content plan
 route: /dashboard/content/plan
-keywords: [content plan, priority list, priority score, create optimize protect, losing ground, board view, draft status, shopping opportunities tab, filters]
+keywords: [content plan, priority list, priority score, create optimize protect, losing ground, board view, draft status, shopping opportunities tab, filters, preview]
 synonyms: [what to write next, content roadmap, content priorities, editorial plan, kanban]
 plan: all
-updated: 2026-12-10
-last_checked: 2026-12-10
+updated: 2026-12-11
+last_checked: 2026-12-11
 owner: Cihan
 app_version: 0.3.0
 approved: true
@@ -15,14 +15,14 @@ The **Content plan**, the **Plan** tab of **Content** in the sidebar, ranks what
 
 ## Filter by what to do
 
-Above the list, four small filters show how many rows each holds. The **(i)** beside them says what each means:
+At the top of the list's white card, under **Priority list** and the **List | Board** switch, four small filters show how many rows each holds. The **(i)** beside them says what each means:
 
 - **Create**: new pages AI needs, that is open opportunities with no page on your site yet.
 - **Optimize**: pages losing ground, and opportunities to improve a page you already have.
 - **Protect**: your top pages, cited at least five times in the period and not losing ground, up to five, and opportunities to defend a page.
 - **Priority**: rows your team marked as a priority.
 
-Click one to filter the list to it, and click it again to clear the filter.
+Click one to filter the list to it, and click it again to clear the filter. The rows scroll inside the card, so the tabs, the switch and these filters stay in view as you go down the list.
 
 ## When a page is losing ground
 
@@ -41,6 +41,10 @@ The **List | Board** switch, beside **Priority list**, opens **Board**: the same
 A card shows the row's Priority Score, page, action and why, who is on it and its button, **Create**, **Optimize**, **View** or **Open draft**. Its **…** menu is the row menu. A card moves by itself as its draft does: send it for review and mark it ready in the Editor.
 
 The four filters, the page-type mix and the period filter the board as they do the list. The address keeps the view.
+
+## In a new brand's first week
+
+While a new brand's opportunities are a **Preview**, ranked on demand before a week of AI answers is in, their rows carry the gray **Preview** mark, on the list and the board, and the note from **Opportunities**, such as **Preview · 2/7 days**, sits above the priority list. Once the ranking firms up with your own visibility, the note says **Firm · 7 days of answers** for a week and names the biggest move. You can start a preview row at any time.
 
 ## Dots on rows
 

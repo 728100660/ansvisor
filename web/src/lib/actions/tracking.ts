@@ -1,5 +1,6 @@
 'use server';
 
+import { DEFAULT_WEEKLY_DAY, isWeeklyDay } from '@/lib/weekly-tracking';
 import { unstable_cache } from 'next/cache';
 import { dbClient, withDbClient } from '@/lib/supabase/scoped';
 import { readAllRpcRows } from '@/lib/supabase/rpc-pages';
@@ -23,6 +24,7 @@ import {
   type SamePromptComparison,
 } from '@/lib/insights-same-prompts';
 import { computeAiVisibilityScore } from '@/lib/visibility-score';
+import { visibilityFigures } from '@/lib/prompt-summaries';
 import type {
   PromptResult,
   AIPlatform,
@@ -95,6 +97,7 @@ import { PLATFORM_LABELS } from '@/config/platform-labels';
 import { timed } from '@/lib/perf/read-timing';
 import { cachedVisibilityRead } from '@/lib/visibility-cache';
 import { insightsWindowKey } from '@/lib/visibility-cache/keys';
+import type { ToneCounts } from '@/lib/competitors/sentiment';
 import {
   answerScore,
   competitorScoreIn,
@@ -147,6 +150,7 @@ function mapResultRow(row: Record<string, unknown>): PromptResult {
     searchQueries: Array.isArray(row.search_queries)
       ? (row.search_queries as ObservedSearchQuery[])
       : [],
+    ...(typeof row.mention_position === 'number' ? { mentionPosition: row.mention_position } : {}),
     createdAt: row.created_at as string,
   };
 }
@@ -190,6 +194,10 @@ export interface PromptDetailData {
     topicName?: string;
     isActive: boolean;
     createdAt: string;
+    /** How many times a day it is asked (00638); 1 for most. */
+    dailyRuns: number;
+    /** A weekly prompt's ISO weekday (00659, 1 is Monday); null on a daily one. */
+    weeklyDay: number | null;
   };
   summary: {
     avgVisibilityScore: number;
@@ -225,6 +233,11 @@ export interface InsightsSummary {
     resultCount: number;
   }[];
   visibilityChange: number | null;
+  /**
+   * Tracked AI answers' percentage change vs the previous period (owner,
+   * 2026-12-14); null when the previous count is zero or unavailable.
+   */
+  answersChange: number | null;
   /** Percentage change vs the previous period; null when the previous count is zero or unavailable. */
   mentionsChange: number | null;
   /** Percentage change vs the previous period; null when the previous count is zero or unavailable. */
@@ -2047,6 +2060,64 @@ export async function getPromptResultById(resultId: string): Promise<PromptResul
   };
 }
 
+/** The answer before one answer, for its "What changed" card (#3462). */
+export interface PreviousPromptResult {
+  /** The latest earlier answer to the same prompt, platform and location; null for the first one. */
+  previous: PromptResult | null;
+  /** The answer's brand, named in the brands that entered or left. */
+  brandName: string;
+}
+
+/**
+ * The stored answer before `resultId`: the same prompt, brand, platform and
+ * location, asked earlier. Read with the caller's own client like
+ * getPromptResultById, so row-level security keeps it to the caller's
+ * organization and brands; an answer they can't see is "not found" (null).
+ */
+export async function getPreviousPromptResult(
+  resultId: string,
+): Promise<PreviousPromptResult | null> {
+  const supabase = await dbClient();
+
+  const { data, error } = await supabase
+    .from('prompt_results')
+    .select('prompt_id, brand_id, platform, region, created_at')
+    .eq('id', resultId)
+    .neq('platform', 'chatgpt-shopping')
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) return null;
+  const current = data as Record<string, unknown>;
+
+  let earlier = supabase
+    .from('prompt_results')
+    .select('*')
+    .eq('prompt_id', current.prompt_id as string)
+    .eq('brand_id', current.brand_id as string)
+    .eq('platform', current.platform as string)
+    .lt('created_at', current.created_at as string);
+  earlier =
+    current.region == null
+      ? earlier.is('region', null)
+      : earlier.eq('region', current.region as string);
+
+  const [{ data: rows, error: earlierError }, { data: brand }] = await Promise.all([
+    earlier.order('created_at', { ascending: false }).limit(1),
+    supabase
+      .from('brands')
+      .select('name')
+      .eq('id', current.brand_id as string)
+      .maybeSingle(),
+  ]);
+  if (earlierError) throw new Error(earlierError.message);
+
+  const row = (rows as Record<string, unknown>[] | null)?.[0];
+  return {
+    previous: row ? mapResultRow(row) : null,
+    brandName: ((brand as Record<string, unknown> | null)?.name as string | undefined) ?? '',
+  };
+}
+
 /**
  * Fetch one prompt and its recent tracking results for the prompt detail page.
  */
@@ -2058,7 +2129,9 @@ export async function getPromptDetail(
 
   const { data: promptData, error: promptError } = await supabase
     .from('prompts')
-    .select('id, prompt_set_id, text, category, topic_id, is_active, created_at')
+    .select(
+      'id, prompt_set_id, text, category, topic_id, is_active, created_at, daily_runs, tracking_frequency, weekly_day',
+    )
     .eq('id', promptId)
     .single();
 
@@ -2256,6 +2329,13 @@ export async function getPromptDetail(
       topicName,
       isActive: Boolean(prompt.is_active),
       createdAt: prompt.created_at as string,
+      dailyRuns: typeof prompt.daily_runs === 'number' ? prompt.daily_runs : 1,
+      weeklyDay:
+        prompt.tracking_frequency === 'weekly'
+          ? isWeeklyDay(prompt.weekly_day)
+            ? prompt.weekly_day
+            : DEFAULT_WEEKLY_DAY
+          : null,
     },
     summary: {
       avgVisibilityScore,
@@ -2398,6 +2478,7 @@ export async function getInsightsSummary(
       lastCheckedAt: null,
       platformBreakdown: [],
       visibilityChange: null,
+      answersChange: null,
       mentionsChange: null,
       citationsChange: null,
       prevMentions: null,
@@ -2444,6 +2525,7 @@ export async function getInsightsSummary(
 
   // --- Previous period comparison ---
   let visibilityChange: number | null = null;
+  let answersChange: number | null = null;
   let mentionsChange: number | null = null;
   let citationsChange: number | null = null;
   let prevMentions: number | null = null;
@@ -2478,6 +2560,7 @@ export async function getInsightsSummary(
       const prevSentimentPct = positivePctOf(prevWin);
 
       visibilityChange = roundTo1(curAvgVis - prevAvgVis);
+      answersChange = percentageChange(curWin.total_results, prevWin.total_results);
       mentionsChange = percentageChange(curMentions, prevMentions);
       citationsChange = percentageChange(curCitations, prevCitations);
       sentimentChange = curSentimentPct - prevSentimentPct;
@@ -2503,6 +2586,7 @@ export async function getInsightsSummary(
     lastCheckedAt,
     platformBreakdown,
     visibilityChange,
+    answersChange,
     mentionsChange,
     citationsChange,
     prevMentions,
@@ -2595,6 +2679,7 @@ function withoutChanges(
     summary: {
       ...summary,
       visibilityChange: null,
+      answersChange: null,
       mentionsChange: null,
       citationsChange: null,
       sentimentChange: null,
@@ -2822,6 +2907,13 @@ export interface PromptVisibilitySummary {
   /** Mean of 1/position over mentioning answers; null when never mentioned. */
   positionFactor: number | null;
   lastRunAt: string;
+  /**
+   * The score over the period just before, as long, for the Visibility
+   * column's change (Tracked Prompts). Absent (or null) when unknown or the
+   * prompt had no answers then: no change is shown. Only getPromptsPageData
+   * sets it.
+   */
+  previousScore?: number | null;
 }
 
 /**
@@ -2868,32 +2960,8 @@ export async function getPromptVisibilitySummaries(
   );
 
   const result: Record<string, PromptVisibilitySummary> = {};
-  for (const row of data) {
-    const runs = Number(row.runs ?? 0);
-    const visibleRuns = Number(row.visible_runs ?? 0);
-    const mentionAnswers = Number(row.mention_answers ?? 0);
-    const citationAnswers = Number(row.citation_answers ?? 0);
-    const positionFactor = row.position_factor ?? null;
-    result[row.prompt_id] = {
-      avgVisibility: row.avg_visibility ?? 0,
-      avgVisibilityVisible: row.avg_visibility_visible ?? null,
-      totalMentions: Number(row.total_mentions ?? 0),
-      totalCitations: Number(row.total_citations ?? 0),
-      runs,
-      visibleRuns,
-      visibilityRate: runs > 0 ? Math.round((visibleRuns / runs) * 1000) / 10 : 0,
-      score: computeAiVisibilityScore({
-        answers: runs,
-        mentionAnswers,
-        citationAnswers,
-        positionFactor,
-      }),
-      mentionAnswers,
-      citationAnswers,
-      positionFactor,
-      lastRunAt: row.last_run_at,
-    };
-  }
+  // The same reading as the stored 30 days' (lib/prompt-summaries.ts, 00630).
+  for (const row of data) result[row.prompt_id] = visibilityFigures(row);
   return result;
 }
 
@@ -3083,6 +3151,17 @@ export interface CompetitorComparisonEntry {
   isOwnBrand: boolean;
   /** The competitor's id; absent on the brand's own entry. */
   competitorId?: string;
+  /**
+   * Its share of every tracked brand's mentions now less in the previous
+   * window, in points, over the same windows as `change`; null without one.
+   */
+  shareChange?: number | null;
+  /**
+   * The prompts it leads on: whose answers name it more often than any
+   * other tracked brand (share_of_voice_leads_daily, 00650). Null when not read:
+   * the 24-hour view, or the read failed.
+   */
+  leadPrompts?: number | null;
 }
 
 export interface ProviderComparisonRow {
@@ -3140,6 +3219,45 @@ function resolveProvider(modelUsed: string | null | undefined, platform?: string
  * (supabase/migrations/00006). This function only does the resolveProvider
  * fold + final divide/round — the heavy `select(*) + reduce` loop is gone.
  */
+/** share_of_voice_leads_daily's jsonb (00650): the brand's count, and each competitor's by id. */
+function parseLeads(raw: unknown): { brand: number; competitors: Record<string, number> } | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as { brand?: unknown; competitors?: unknown };
+  const competitors: Record<string, number> = {};
+  if (r.competitors && typeof r.competitors === 'object') {
+    for (const [id, n] of Object.entries(r.competitors as Record<string, unknown>)) {
+      competitors[id] = Number(n) || 0;
+    }
+  }
+  return { brand: Number(r.brand) || 0, competitors };
+}
+
+/**
+ * Each brand's share of every tracked brand's mentions in the current window
+ * less in the previous one, in points (one decimal), by competitor id (null
+ * for the brand). Null without both windows, or with no mentions in either.
+ */
+function mentionShareChange(
+  cur: Pick<CompetitorAggregatesRow, 'brand_total_mentions' | 'by_competitor'> | null,
+  prev: Pick<CompetitorAggregatesRow, 'brand_total_mentions' | 'by_competitor'> | null,
+): (competitorId: string | null) => number | null {
+  const shares = (win: typeof cur) => {
+    if (!win) return null;
+    const total =
+      win.brand_total_mentions + win.by_competitor.reduce((sum, c) => sum + c.total_mentions, 0);
+    if (total <= 0) return null;
+    const map = new Map<string | null, number>([[null, (win.brand_total_mentions * 100) / total]]);
+    for (const c of win.by_competitor) map.set(c.competitor_id, (c.total_mentions * 100) / total);
+    return map;
+  };
+  const now = shares(cur);
+  const before = shares(prev);
+  return (id) => {
+    if (!now || !before) return null;
+    return Math.round(((now.get(id) ?? 0) - (before.get(id) ?? 0)) * 10) / 10;
+  };
+}
+
 export async function getCompetitorComparison(
   brandId: string,
   opts?: {
@@ -3208,6 +3326,24 @@ export async function getCompetitorComparison(
     deltaDays.cur.dayFrom === daily?.dayFrom &&
     deltaDays.cur.dayTo === daily?.dayTo;
   const prevDaily = deltaDays ? Promise.resolve(compRpc(deltaDays.prev)) : null;
+  // The prompts each brand leads on, beside the rest; on whole days only.
+  // A failed read costs the column, not the page.
+  const leadsRead = daily
+    ? Promise.resolve(
+        supabase.rpc('share_of_voice_leads_daily', {
+          p_brand_id: brandId,
+          p_models,
+          p_region: opts?.region ?? undefined,
+          p_day_from: daily.dayFrom,
+          p_day_to: daily.dayTo,
+          p_topic_id: opts?.topicId ?? undefined,
+          p_intents: stageIntents(opts?.stage),
+        }),
+      ).then(
+        (res) => (res.error ? null : parseLeads(res.data)),
+        () => null,
+      )
+    : Promise.resolve(null);
 
   // Brand name + the displayed-period aggregates fire in parallel — all
   // are needed before we can shape the response.
@@ -3265,6 +3401,10 @@ export async function getCompetitorComparison(
   // before it (none for All time); a previous-window failure only costs the
   // delta, not the page.
   const visPrev = visPrevRes.error ? null : foldAiVisibility(visPrevRes.data);
+  const leads = await leadsRead;
+  const curWinForShare = curRes.data as unknown as CompetitorAggregatesRow | null;
+  const prevWinForShare = prevRes.data as unknown as CompetitorAggregatesRow | null;
+  const shareChangeOf = mentionShareChange(curWinForShare, prevWinForShare);
   const scoreDiff = (cur: number | null, prev: number | null | undefined): number | null => {
     if (cur === null || prev === null || prev === undefined) return null;
     return Math.round((cur - prev) * 10) / 10;
@@ -3337,6 +3477,8 @@ export async function getCompetitorComparison(
       totalCitations: agg.brand_total_citations,
       resultCount: agg.brand_row_count,
       isOwnBrand: true,
+      shareChange: shareChangeOf(null),
+      leadPrompts: leads ? leads.brand : null,
     },
   ];
 
@@ -3368,6 +3510,8 @@ export async function getCompetitorComparison(
       resultCount: c.row_count,
       isOwnBrand: false,
       competitorId: c.competitor_id,
+      shareChange: shareChangeOf(c.competitor_id),
+      leadPrompts: leads ? (leads.competitors[c.competitor_id] ?? 0) : null,
     });
   }
 
@@ -3426,6 +3570,38 @@ export async function getCompetitorComparison(
   });
 
   return { brands: entries, providerRows };
+}
+
+/**
+ * The tone of the answers naming the brand and each tracked competitor over
+ * whole days (competitor_sentiment_daily, 00688), read in the answer's one
+ * sentiment analysis. The brand's from the answers naming it; a competitor's
+ * from its analysed answers, so one never read has none. Security invoker:
+ * row-level security keeps it to the brands the person can open.
+ */
+export async function getCompetitorSentiment(
+  brandId: string,
+  days: DayWindow,
+): Promise<{ brand: ToneCounts | null; competitors: Record<string, ToneCounts> }> {
+  const supabase = await dbClient();
+  const { data, error } = await supabase.rpc('competitor_sentiment_daily', {
+    p_brand_id: brandId,
+    p_day_from: days.dayFrom,
+    p_day_to: days.dayTo,
+  });
+  if (error) throw new Error(error.message);
+  let brand: ToneCounts | null = null;
+  const competitors: Record<string, ToneCounts> = {};
+  for (const row of data ?? []) {
+    const counts = {
+      positive: Number(row.positive) || 0,
+      neutral: Number(row.neutral) || 0,
+      negative: Number(row.negative) || 0,
+    };
+    if (row.competitor_id === null) brand = counts;
+    else competitors[row.competitor_id] = counts;
+  }
+  return { brand, competitors };
 }
 
 // ─── Share of Voice ─────────────────────────────────────────────────────────

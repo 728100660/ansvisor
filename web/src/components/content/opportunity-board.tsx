@@ -7,6 +7,8 @@ import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DOT_CLASS, DotBadge } from '@/components/ui/dot-badge';
+import { PreviewBadge } from '@/components/content/maturity-notice';
+import { OpportunityStageBadge } from '@/components/content/opportunity-stages';
 import { LoadingDots } from '@/components/ui/loading-dots';
 import { StatusBoard } from '@/components/board/status-board';
 import { IMPACT_DOT, STATUS_DOT } from '@/components/content/opportunity-badges';
@@ -256,6 +258,8 @@ function OpportunityCard({
         <DotBadge tone={IMPACT_DOT[opportunity.impact] ?? 'muted'}>
           {t(`impact.${impact}`)}
         </DotBadge>
+        {/* Its funnel stage beside its impact (owner, 12 Dec 2026). */}
+        <OpportunityStageBadge opportunity={opportunity} className="text-[10px]" />
         <span data-slot="opportunity-card-score" className="inline-flex items-center gap-1">
           <span className="text-muted-foreground">{tBoard('score')}</span>
           <span className="font-semibold tabular-nums">
@@ -265,6 +269,8 @@ function OpportunityCard({
         <Badge variant="outline" className="text-[10px]" title={t(`typeHint.${type}`)}>
           {t(`type.${type}`)}
         </Badge>
+        {/* Written from demand in the brand's first week (maturity.ts). */}
+        {opportunity.sourceData?.preview && <PreviewBadge />}
       </div>
 
       <button

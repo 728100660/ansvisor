@@ -4,7 +4,10 @@ const refreshBrandSuggestions = vi.fn();
 const quotaPeriodStart = vi.fn();
 let db;
 
-vi.mock('./prompt-suggestion-refresh.js', () => ({ refreshBrandSuggestions }));
+vi.mock('./prompt-suggestion-refresh.js', () => ({
+  LIST_FULL: 'list_full',
+  refreshBrandSuggestions,
+}));
 vi.mock('./plan-guard.js', () => ({ quotaPeriodStart }));
 
 /** A chain that records its filters and resolves to the table's canned read. */
@@ -115,7 +118,17 @@ describe('autoSuggestPrompts', () => {
       orgId: 'o1',
       log,
       plan,
+      stage: 'balanced',
+      append: true,
     });
+  });
+
+  it('writes nothing on a full list', async () => {
+    refreshBrandSuggestions.mockRejectedValue(
+      Object.assign(new Error('full'), { code: 'list_full' }),
+    );
+    await expect(run()).resolves.toEqual({ refreshed: false });
+    expect(log.error).not.toHaveBeenCalled();
   });
 
   it('writes a full list when the plan renewed since the last one, open needs or waiting ones aside', async () => {
@@ -179,6 +192,7 @@ describe('firstSuggestPrompts', () => {
       orgId: 'o1',
       log,
       plan,
+      stage: 'balanced',
     });
   });
 

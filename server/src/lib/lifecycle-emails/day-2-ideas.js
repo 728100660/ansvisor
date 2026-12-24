@@ -1,14 +1,20 @@
 import { appOrigin, escapeHtml } from '../notifications/email-shell.js';
-import { DEFAULT_LOCALE, formatLocale, translator } from '../i18n.js';
+import { DEFAULT_LOCALE, translator } from '../i18n.js';
 import { newSuggestions } from './reads.js';
 import { COLORS, button, eyebrow, heading, lifecycleHtml, paragraph } from './shell.js';
 
 /**
- * The trial's day-2 e-mail, "Your 100 AI prompt ideas are ready": the five
- * prompt suggestions of the workspace's first brand with the highest
- * estimated monthly AI searches, and a button to the rest in Prompts ›
- * Suggestions. Every trial gets a list of 100 (suggestionTarget); until the
- * brand has one (MIN_READY), it waits for a later sweep, up to day 4.
+ * The trial's prompt ideas, "Your 100 AI prompt ideas are ready". Since
+ * 2026-12-17 (owner: fewer mails in the first week) they are sent inside
+ * the day-3 mail (day-3-first-look.js), not on day 2 on their own; this
+ * module keeps their list and their part of the mail: the five
+ * prompt suggestions of the workspace's first brand with the most demand, and
+ * a button to the rest in Prompts › Suggestions. Every trial gets a list of
+ * 100 (suggestionTarget); until the brand has one (MIN_READY), it waits for a
+ * later sweep, up to day 4.
+ *
+ * The estimated AI searches only pick and order the five: the e-mail shows
+ * no number of them (owner, 2026-12-14: no AI search volume reaches a user).
  */
 
 /** Suggestions shown in the e-mail. */
@@ -20,8 +26,8 @@ export const MIN_READY = 20;
 export const suggestionsUrl = () => `${appOrigin()}/dashboard/prompts/suggestions`;
 
 /**
- * The `n` suggestions with the highest estimated volume, highest first; one
- * without an estimate after those with one, then in text order.
+ * The `n` suggestions with the most demand: the highest estimated volume
+ * first; one without an estimate after those with one, then in text order.
  * @param {Array<{ suggested_text: string, est_volume: number|null, topic_name?: string|null }>} rows
  */
 export function topIdeas(rows, n = TOP) {
@@ -35,22 +41,38 @@ export function topIdeas(rows, n = TOP) {
     .slice(0, n);
 }
 
-/** "2.4K": a volume as the e-mail shows it. */
-export function shortVolume(value, locale = DEFAULT_LOCALE) {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return '–';
-  return new Intl.NumberFormat(formatLocale(locale), {
-    notation: 'compact',
-    maximumFractionDigits: 1,
-  }).format(value);
-}
-
 /**
  * @param {{ brand: string, count: number, top: Array<{ suggested_text: string, est_volume: number|null, topic_name?: string|null }> }} data
  * @param {string} [locale]
  * @returns {{ subject: string, html: string }}
  */
-export function renderDay2Ideas({ brand, count, top }, locale = DEFAULT_LOCALE) {
+export function renderDay2Ideas(data, locale = DEFAULT_LOCALE) {
   const t = translator(locale);
+  const { brand, count, top } = data;
+  const body =
+    eyebrow(t('lifecycle.day2Ideas.eyebrow', { count, brand })) +
+    heading(t('lifecycle.day2Ideas.title', { brand })) +
+    ideasSection(data, t);
+  return {
+    subject: t('lifecycle.day2Ideas.subject', { count }),
+    html: lifecycleHtml({
+      preheader: t('lifecycle.day2Ideas.preheader', { count, shown: top.length }),
+      body,
+      why: t('lifecycle.why'),
+      change: t('notifications.change'),
+      unsubscribe: t('lifecycle.unsubscribe'),
+    }),
+  };
+}
+
+/**
+ * The ideas' part of a mail, after its heading: the intro, the five, how
+ * many more, and the button to the list. Also the second half of the
+ * day-3 mail (day-3-first-look.js).
+ * @param {{ count: number, top: Array<{ suggested_text: string, topic_name?: string|null }> }} data
+ * @param {(key: string, values?: object) => string} t
+ */
+export function ideasSection({ count, top }, t) {
   const shown = top.length;
   const cell = `padding:12px 14px;border-bottom:1px solid ${COLORS.line};`;
   const rows = top
@@ -60,14 +82,12 @@ export function renderDay2Ideas({ brand, count, top }, locale = DEFAULT_LOCALE) 
         (idea.topic_name
           ? `<div style="margin-top:4px;font-size:12px;color:${COLORS.muted};">${escapeHtml(idea.topic_name)}</div>`
           : '') +
-        `</td><td align="right" style="${cell}white-space:nowrap;"><span style="font-size:15px;font-weight:700;color:${COLORS.ink};">${escapeHtml(shortVolume(idea.est_volume, locale))}</span><span style="font-size:12px;color:${COLORS.muted};"> ${escapeHtml(t('lifecycle.day2Ideas.perMonth'))}</span></td></tr>`,
+        `</td></tr>`,
     )
     .join('');
-  const table = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid ${COLORS.line};border-radius:12px;border-collapse:separate;margin:0 0 8px;"><tr><td colspan="2" style="padding:10px 14px;background:${COLORS.stone};border-radius:12px 12px 0 0;font-size:12px;font-weight:700;color:${COLORS.muted};text-transform:uppercase;letter-spacing:.04em;">${escapeHtml(t('lifecycle.day2Ideas.tableHead', { shown, count }))}</td></tr>${rows}</table>`;
+  const table = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid ${COLORS.line};border-radius:12px;border-collapse:separate;margin:0 0 8px;"><tr><td style="padding:10px 14px;background:${COLORS.stone};border-radius:12px 12px 0 0;font-size:12px;font-weight:700;color:${COLORS.muted};text-transform:uppercase;letter-spacing:.04em;">${escapeHtml(t('lifecycle.day2Ideas.tableHead', { shown, count }))}</td></tr>${rows}</table>`;
   const more = count - shown;
-  const body =
-    eyebrow(t('lifecycle.day2Ideas.eyebrow', { count, brand })) +
-    heading(t('lifecycle.day2Ideas.title', { brand })) +
+  return (
     paragraph(t('lifecycle.day2Ideas.intro', { count, shown })) +
     table +
     (more > 0
@@ -78,17 +98,8 @@ export function renderDay2Ideas({ brand, count, top }, locale = DEFAULT_LOCALE) 
         })
       : '') +
     button(t('lifecycle.day2Ideas.button', { count }), suggestionsUrl()) +
-    paragraph(t('lifecycle.day2Ideas.note'), { size: 13, color: COLORS.muted, bottom: 0 });
-  return {
-    subject: t('lifecycle.day2Ideas.subject', { count }),
-    html: lifecycleHtml({
-      preheader: t('lifecycle.day2Ideas.preheader', { count, shown }),
-      body,
-      why: t('lifecycle.why'),
-      change: t('notifications.change'),
-      unsubscribe: t('lifecycle.unsubscribe'),
-    }),
-  };
+    paragraph(t('lifecycle.day2Ideas.note'), { size: 13, color: COLORS.muted, bottom: 0 })
+  );
 }
 
 /** The day-2 e-mail, as the sweep (index.js) runs each mail. */

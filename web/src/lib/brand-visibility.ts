@@ -3,6 +3,7 @@ import { MODEL_PROVIDER_LABELS, PLATFORM_LABELS } from '@/config/platform-labels
 import { PROMPT_RANGE_PRESETS } from '@/config/prompt-options';
 import { periodForRange } from '@/lib/lost-prompts';
 import { DEFAULT_MENTIONS_FILTERS } from '@/lib/mentions-filters';
+import { isGeminiAppModel } from '@/lib/gemini-app-models';
 import { modelLabel } from '@/lib/model-families';
 import { POSITION_PLATFORMS } from '@/lib/prompt-positions';
 import type { Brand } from '@/types';
@@ -18,7 +19,10 @@ import type { Brand } from '@/types';
  * under it changes.
  *
  * Lost this week (development plan, item 5) sits beside the Overview, under
- * its address, so a menu that hides the Overview hides it too.
+ * its address, so a menu that hides the Overview hides it too. It is no
+ * longer in the tab bar (owner, 2026-12-21: it read negative as the second
+ * tab): the Overview's Lost and won card and Tracked Prompts' Lost filter
+ * lead there, and its address keeps working (inTabBar).
  */
 export const BRAND_VISIBILITY_TABS = [
   { id: 'overview', href: '/dashboard/insights' },
@@ -29,6 +33,13 @@ export const BRAND_VISIBILITY_TABS = [
 ] as const;
 
 export type BrandVisibilityTab = (typeof BRAND_VISIBILITY_TABS)[number]['id'];
+
+/** The tabs the tab bar shows: all but Lost, which is reached from the Overview. */
+export const inTabBar = (tab: BrandVisibilityTab): boolean => tab !== 'lost';
+
+/** The tab shown selected: the Overview while Lost, under its address, is open. */
+export const tabBarTabOf = (tab: BrandVisibilityTab | null): BrandVisibilityTab | null =>
+  tab === 'lost' ? 'overview' : tab;
 
 /**
  * The tabs that share the date range, engine, country and topic: all but
@@ -153,8 +164,11 @@ export function mentionsPlatformOf(engine: string): string {
   const byId = POSITION_PLATFORMS.find((platform) => slugs.includes(platform.id));
   if (byId) return byId.id;
   // Only a slug with a name of its own names a platform, as in
-  // modelFamilyValue.
-  const name = MODEL_PROVIDER_LABELS[slugs[0]] ?? PLATFORM_LABELS[slugs[0]];
+  // modelFamilyValue; the Gemini app's model names are Gemini's.
+  const name =
+    MODEL_PROVIDER_LABELS[slugs[0]] ??
+    PLATFORM_LABELS[slugs[0]] ??
+    (isGeminiAppModel(slugs[0]) ? modelLabel(slugs[0]) : undefined);
   if (!name) return '';
   // Claude's API models answer under "claude", not the Claude app (claude-web).
   if (MODEL_PROVIDER_LABELS[slugs[0]] === 'Claude' && slugs[0] !== 'claude-web') return 'claude';

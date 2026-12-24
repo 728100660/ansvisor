@@ -145,7 +145,6 @@ export const PAGE_QUERY_KEYS: Readonly<Record<string, readonly string[]>> = {
   '/dashboard/prompts/suggestions': PROMPTS_KEYS,
   '/dashboard/prompts/topics': PROMPTS_KEYS,
   '/dashboard/prompts/fan-outs': PROMPTS_KEYS,
-  '/dashboard/prompts/insights': PROMPTS_KEYS,
   '/dashboard/mentions': [
     'tab',
     'range',
@@ -175,17 +174,6 @@ export const PAGE_QUERY_KEYS: Readonly<Record<string, readonly string[]>> = {
     'q',
     // The open drawer.
     'signal',
-  ],
-  '/dashboard/action-center/history': [
-    'view',
-    'range',
-    'status',
-    'type',
-    'priority',
-    'source',
-    'sort',
-    'by',
-    'q',
   ],
   // The open competitor (?competitor=) and the period.
   '/dashboard/competitors': ['preset', 'from', 'to', 'competitor'],

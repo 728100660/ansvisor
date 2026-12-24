@@ -1,5 +1,6 @@
 'use client';
 
+import { usePlatformConfirm } from '@/components/prompts/platform-confirm';
 import { useState, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
 import { Loader2, Plug } from 'lucide-react';
@@ -30,37 +31,6 @@ import { INTEGRATIONS_SETTINGS_PATH, type GoogleSourceStatus } from '@/lib/traff
 import { cn } from '@/lib/utils';
 
 const bold = (chunks: ReactNode) => <strong className="font-semibold">{chunks}</strong>;
-
-/**
- * "Measured": the demand level and its signals are read from real searches,
- * so they never carry the Estimate badge (PROMPT-013's rule).
- */
-export function MeasuredBadge({ className }: { className?: string }) {
-  const t = useTranslations('promptDemand');
-  return (
-    <span
-      title={t('measuredTitle')}
-      className={cn(
-        'inline-flex items-center rounded-md border px-1.5 text-[11px] font-medium leading-5 text-muted-foreground',
-        className,
-      )}
-    >
-      {t('measured')}
-    </span>
-  );
-}
-
-/** The KPI row's value: "High", measured. */
-export function DemandLevelValue({ demand }: { demand: PromptDemand }) {
-  const t = useTranslations('promptDemand');
-  if (!demand.level) return null;
-  return (
-    <span className="flex flex-col items-start gap-1">
-      <span>{t(`level.${demand.level}`)}</span>
-      <MeasuredBadge />
-    </span>
-  );
-}
 
 /** One of the four cards: title, what it covers, the data or its state, and its source and date. */
 function SignalCard({
@@ -97,19 +67,8 @@ function PaidState({ demand, signal }: { demand: PromptDemand; signal: PaidDeman
   const t = useTranslations('promptDemand.paid');
   const state = paidSignalState(demand, signal);
   if (state === 'data') return null;
-  if (state === 'noVolume') {
-    return (
-      <>
-        <StateText>{t('noVolume')}</StateText>
-        <Link
-          href="/dashboard/prompts/insights"
-          className="text-xs font-medium text-foreground underline underline-offset-2"
-        >
-          {t('noVolumeLink')}
-        </Link>
-      </>
-    );
-  }
+  // No keyword analysis yet: the nightly one reads it, with nothing to press.
+  if (state === 'noVolume') return <StateText>{t('noVolume')}</StateText>;
   return (
     <StateText>
       {state === 'pending' && <Loader2 className="me-1 inline h-3 w-3 animate-spin" />}
@@ -282,16 +241,22 @@ function PaaCard({
   // A brand with no topic yet: Track asks for one first.
   const topicFirst = useTopicFirstDialog();
   const showWaiting = useWaitingForSpotToast();
+  const { askPlatforms } = usePlatformConfirm();
   const paa = demand.paa;
 
   const track = async (question: string) => {
+    // The platforms first (owner, 2026-12-23): nothing starts until picked.
+    const engines = await askPlatforms(1);
+    if (!engines) return;
     setTracking(question);
-    const outcome = await trackDemandQuestion(brandId, question, topic).catch((err: Error) => ({
-      promptIds: [] as string[],
-      error: err.message,
-      code: undefined,
-      alreadyTracked: false,
-    }));
+    const outcome = await trackDemandQuestion(brandId, question, topic, engines).catch(
+      (err: Error) => ({
+        promptIds: [] as string[],
+        error: err.message,
+        code: undefined,
+        alreadyTracked: false,
+      }),
+    );
     setTracking(null);
     if (outcome.promptIds.length > 0 || outcome.alreadyTracked) {
       setTracked((prev) => new Set(prev).add(question));

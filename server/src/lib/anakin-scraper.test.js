@@ -8,9 +8,13 @@ const {
   answerPayload,
   buildTaskBody,
   parseScraperResponse,
+  MAX_ENTITIES,
+  MAX_FOLLOW_UPS,
   pollScraperResult,
+  pollsPerMinute,
   rateLimiter,
   submitPromptTask,
+  submitsPerMinute,
   wrongCountry,
 } = await import('./anakin-scraper.js');
 
@@ -303,13 +307,88 @@ describe('parseScraperResponse', () => {
         { url: 'https://b.example', title: 'B', startIndex: 100, endIndex: 150 },
       ],
       model: 'gpt-5',
+      entities: [],
       shopping_cards: [],
       search_queries: [
         { query: 'best crm 2026', source_platform: 'chatgpt-web' },
         { query: 'crm pricing', source_platform: 'chatgpt-web' },
         { query: 'crm reviews', source_platform: 'chatgpt-web' },
       ],
+      follow_up_questions: [],
     });
+  });
+
+  it('keeps the entities an answer names, from its list and its text tags, each once', () => {
+    const answer = parseScraperResponse(
+      job({
+        answer_text_markdown:
+          'Use <Entity category="software" value="Tesseract" disambig="Open-source OCR engine"/> ' +
+          'or <Entity category="company" value="Acme" disambig="CRM vendor"/>.',
+        entities: [
+          { name: 'Acme', type: 'company', website_url: 'https://acme.example', description: null },
+          { name: '  ', type: 'company' },
+          'not an entity',
+        ],
+      }),
+      'chatgpt-web',
+    );
+    expect(answer.text).toBe('Use Tesseract or Acme.');
+    expect(answer.entities).toEqual([
+      // The list's entry first, its missing description filled from the tag.
+      {
+        name: 'Acme',
+        type: 'company',
+        website_url: 'https://acme.example',
+        description: 'CRM vendor',
+      },
+      {
+        name: 'Tesseract',
+        type: 'software',
+        website_url: null,
+        description: 'Open-source OCR engine',
+      },
+    ]);
+  });
+
+  it('keeps at most MAX_ENTITIES entities, and none from an answer without any', () => {
+    const entities = Array.from({ length: 60 }, (_, i) => ({ name: `Entity ${i}` }));
+    expect(
+      parseScraperResponse(job({ answer_text: 'x', entities }), 'gemini-web').entities,
+    ).toHaveLength(MAX_ENTITIES);
+    expect(parseScraperResponse(job({ answer_text: 'x' }), 'gemini-web').entities).toEqual([]);
+  });
+
+  it("keeps ChatGPT's suggested follow-up questions: their text, each once, not other platforms'", () => {
+    const payload = {
+      answer_text: 'x',
+      follow_up_questions: [
+        'Would you like me to compare these tools?',
+        { text: 'Want a  checklist for setup?' },
+        'would you like me to compare these tools?',
+        '',
+        42,
+      ],
+      follow_up_forms: [
+        { questions: [{ question: 'Which budget fits your team?', type: 'single_choice' }] },
+        { label: 'What platform do you use?', type: 'text' },
+      ],
+    };
+    expect(parseScraperResponse(job(payload), 'chatgpt-web').follow_up_questions).toEqual([
+      'Would you like me to compare these tools?',
+      'Want a checklist for setup?',
+      'Which budget fits your team?',
+      'What platform do you use?',
+    ]);
+    expect(parseScraperResponse(job(payload), 'gemini-web').follow_up_questions).toEqual([]);
+  });
+
+  it('keeps at most MAX_FOLLOW_UPS follow-ups, and none too long to be a question', () => {
+    const many = Array.from({ length: 15 }, (_, i) => `Question number ${i}?`);
+    const answer = parseScraperResponse(
+      job({ answer_text: 'x', follow_up_questions: ['y'.repeat(301), ...many] }),
+      'chatgpt-web',
+    );
+    expect(answer.follow_up_questions).toEqual(many.slice(0, MAX_FOLLOW_UPS));
   });
 
   it("keeps ChatGPT Shopping's product cards raw on the answer", () => {
@@ -424,6 +503,20 @@ describe('parseScraperResponse', () => {
   });
 });
 
+describe('the limits a minute', () => {
+  it("send 100 tasks and 600 polls a minute when unset: room below Anakin's 200 and 1,000", () => {
+    vi.stubEnv('ANAKIN_SUBMIT_PER_MIN', '');
+    vi.stubEnv('ANAKIN_POLL_PER_MIN', '');
+    expect([submitsPerMinute(), pollsPerMinute()]).toEqual([100, 600]);
+  });
+
+  it("follow the account's own limits when set, and ignore a value that isn't one", () => {
+    vi.stubEnv('ANAKIN_SUBMIT_PER_MIN', '20');
+    vi.stubEnv('ANAKIN_POLL_PER_MIN', 'lots');
+    expect([submitsPerMinute(), pollsPerMinute()]).toEqual([20, 600]);
+  });
+});
+
 describe('rateLimiter', () => {
   it('lets `limit` calls a minute through and holds the next until a slot frees', async () => {
     let now = 0;
@@ -441,5 +534,53 @@ describe('rateLimiter', () => {
     await turn();
     expect(waits).toEqual([50_000]);
     expect(now).toBe(60_000);
+  });
+
+  /** One call a minute; `calls` are asked at once while the minute is used. */
+  async function order(calls) {
+    let now = 0;
+    const turn = rateLimiter(() => 1, {
+      now: () => now,
+      wait: async (ms) => {
+        now += ms;
+      },
+    });
+    await turn();
+    const served = [];
+    await Promise.all(calls.map(([name, lane]) => turn(lane).then(() => served.push(name))));
+    return served;
+  }
+
+  it("lets runs take turns, so one that queued many tasks doesn't hold back the next", async () => {
+    const big = { key: 'big-run' };
+    const small = { key: 'new-run' };
+    expect(
+      await order([
+        ['big 1', big],
+        ['big 2', big],
+        ['big 3', big],
+        ['big 4', big],
+        ['small 1', small],
+        ['small 2', small],
+      ]),
+    ).toEqual(['big 1', 'small 1', 'big 2', 'small 2', 'big 3', 'big 4']);
+  });
+
+  it('sends the first run after a payment before every other waiting task', async () => {
+    const night = { key: 'night' };
+    const first = { priority: true, key: 'first' };
+    expect(
+      await order([
+        ['night 1', night],
+        ['night 2', night],
+        ['first 1', first],
+        ['first 2', first],
+        ['night 3', night],
+      ]),
+    ).toEqual(['first 1', 'first 2', 'night 1', 'night 2', 'night 3']);
+  });
+
+  it('keeps the order asked for calls with no lane', async () => {
+    expect(await order([['a'], ['b'], ['c']])).toEqual(['a', 'b', 'c']);
   });
 });

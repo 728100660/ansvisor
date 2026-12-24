@@ -372,6 +372,7 @@ Visibility's Mentions tab figures, under the tab's filters: `date_from` / `date_
 | `get_mentions_summary` | The Overview: times named (the page's Total mentions), mentions, mention rate, prompts with mentions, average position and sentiment, now and in the window before, with each change taken on the prompts both windows answered (`changes.basis`), as the page's cards; the platform that moved net sentiment most, each platform and each day. | |
 | `list_mentions` | The responses naming the brand, 100 a page, with sentiment, position, competitors in the same response and an excerpt; filter by `sentiment` or `competitor_id` (`none` for no competitor) and sort. | |
 | `get_mention` | One response in full: text, citations, competitors named, sentiment and its latest correction. | |
+| `list_answers` | Every tracked answer in full, oldest first, 20 a page (up to 100): text, citations with URLs, competitors, the brand's mentions and positions, sentiment, the web searches the platform ran (`fan_outs`) and ChatGPT's follow-up questions. Filter by `date_from` / `date_to`, `platform` and `prompt_id`; pass `next_cursor` as `cursor`. Same as `GET /api/v1/answers`. | |
 | `get_mention_competitors` | How often AI names each competitor in the brand's responses, and how often in the same response as the brand. | |
 | `get_mentions_perception` | What AI associates with the brand: its terms, the attributes that set it apart from its top competitors, co-mentions and the biggest gap. | |
 | `override_mention_sentiment` | "Sentiment is wrong": correct one response's sentiment, with an optional note. The user the key or the app sign-in acts as must be an admin or manager. | **yes** (admin, manager) |
@@ -396,10 +397,10 @@ curl "https://app.ansvisor.com/api/mcp/mentions/summary?brand_id=<brand_id>&plat
 | `list_topic_suggestions` | Pending AI-generated topic suggestions awaiting accept or dismiss. | |
 | `accept_topic_suggestion` | Accept one pending suggestion: creates a topic and marks the suggestion added. | **yes** (admin, manager) |
 | `dismiss_topic_suggestion` | Dismiss one pending suggestion so it does not reappear in future batches. | **yes** (admin, manager) |
-| `list_prompt_suggestions` | Pending AI-generated prompt suggestions with source details, expiry and a stale flag. Does not generate new suggestions. | |
+| `list_prompt_suggestions` | Pending AI-generated prompt suggestions with source details, expiry and a stale flag, each with its `demand` (`high`, `medium` or `low` among the pending suggestions, from a rough AI guess). Does not generate new suggestions. | |
 | `accept_prompt_suggestion` | Create a tracked prompt from one pending suggestion using the brand's default engines and plan/location checks. | **yes** (admin, manager) |
 | `dismiss_prompt_suggestion` | Dismiss one pending prompt suggestion so it no longer appears in future lists. | **yes** (admin, manager, analyst) |
-| `get_prompt_volumes` | Per-prompt Google and estimated AI search demand and competition for prompts that already have analysis, with `measured_demand`: the real signs people ask it (Search Console, Google Trends, People Also Ask, YouTube) and their level, or `null` until any was read. | |
+| `get_prompt_volumes` | Per-prompt demand and competition for prompts that already have analysis: `demand` (`high`, `medium` or `low`, from the same bars as Tracked Prompts: its own keywords' monthly Google searches added up and ranked among the brand's active prompts in fifths, 4 or 5 bars `high`, 2 or 3 `medium`, fewer `low`; `null` without data yet), intent, `keywords` (its own first, then broader searches that feed it), `prompt_keywords` (its own, made of its words; `null` until the brand's prompts are analyzed with them, and until then `demand` counts every keyword), `competition`, and `measured_demand`: the real signs people ask it (Search Console, Google Trends, People Also Ask, YouTube) and their signal level, or `null` until any was read; it doesn't change `demand`. No AI search counts: AI assistants publish none. Most demand first. | |
 | `get_prompt_locations` | Each tracked prompt in each location side by side, as the **Locations** view shows it: AI Visibility Score, mentions, citations, average position and runs per prompt and country, US state or city, with each location's averages and the view's cards (weakest and strongest location, the prompt that differs most). Up to 12 `locations` (codes it can't compare come back in `ignored_locations`); paged by prompt, `limit` up to 100. REST: `GET /api/mcp/prompt-locations?brand_id=<brand_id>&locations=US,DE`. | |
 | `get_prompt_usage` | Tracked-prompt usage against the plan: the brand's active and paused prompts, and the account's active prompts, brands, prompt locations used and location limit. | |
 
@@ -538,6 +539,24 @@ The writes, each with its hints and the reason for them. **Destructive** is
 | `pause_prompts` | no | yes | no | Stops tracking the prompts and keeps their history; a person resumes them. Pausing paused prompts changes nothing. |
 
 New tools may ship between releases — see `server.ts` and the [project roadmap](https://github.com/ansvisor/ansvisor#whats-next).
+
+## Ready-made prompts
+
+The server also ships MCP **prompts**: guided workflows that Claude Desktop,
+Claude Code, Cursor, VS Code and other clients show as slash commands or in a
+prompt menu. Pick one, fill in the brand, and your client's model runs it.
+
+| Prompt | Arguments | What it does |
+| --- | --- | --- |
+| `weekly-visibility-review` | `brand` | Visibility and share of voice this week against last week, the biggest moves and three next steps. |
+| `competitor-check` | `brand`, `competitor`, `days` (optional) | Where a tracked competitor is mentioned or cited instead of the brand, prompt by prompt. |
+| `content-gaps` | `brand`, `days` (optional) | Prompts where the brand is missing, the sources AI cites instead, and where to start. |
+
+`brand` is the brand's name or id; `days` is 1 to 90, default 30, ending
+today. A prompt is only text for your model: getting one reads no data and
+makes no AI call on Ansvisor's side. It tells the model which read tools to
+call, never to invent a number, and never to call a write. Those tools keep
+your key's or sign-in's role, brand access and plan.
 
 ## Try it
 

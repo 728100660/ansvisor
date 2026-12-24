@@ -16,6 +16,7 @@ import {
 } from '@/lib/collection-platforms';
 import { platformLabel } from '@/config/platform-labels';
 import { dbClient } from '@/lib/supabase/scoped';
+import { readAllRpcRows } from '@/lib/supabase/rpc-pages';
 import { effectivePlanForBrand } from '@/lib/demo/demo-brand';
 import {
   activationDelta,
@@ -28,9 +29,18 @@ import {
   promptsThatFit,
   waitingPromptColumns,
 } from '@/lib/prompt-locations';
+import { brandPromptRoom } from '@/lib/pitch-usage';
 import { DEFAULT_PROMPT_RANGE_DAYS, PROMPT_SCRAPERS } from '@/config/prompt-options';
 import { PROMPT_DELETE_BATCH } from '@/lib/prompt-bulk-actions';
 import { isValidLocation } from '@/lib/region';
+import { effectiveMaxDailyRuns, isDailyRuns } from '@/lib/daily-runs';
+import {
+  DEFAULT_WEEKLY_DAY,
+  isWeeklyDay,
+  toWeeklyTrackingOverride,
+  weeklyTrackingAllowed,
+  type WeeklyTrackingOverride,
+} from '@/lib/weekly-tracking';
 import { createLimiter } from '@/lib/limiter';
 import {
   MATRIX_READS_AT_ONCE,
@@ -49,13 +59,29 @@ import {
   type PromptVisibilitySummary,
 } from '@/lib/actions/tracking';
 import { POSITION_PLATFORMS, platformAccess } from '@/lib/prompt-positions';
+import { citationPositionsByPrompt, type CitationPositionSummary } from '@/lib/citation-position';
+import { readCitationPositions } from '@/lib/citation-position-read';
 import {
   buildPositionCell,
   previousWindow,
   type PlatformPositionRow,
   type PromptPositionCell,
 } from '@/lib/prompt-position-summary';
+import type { PlatformFigureRows } from '@/lib/prompt-platform-filter';
+import {
+  LIVE_SUMMARY_PROMPTS,
+  positionRowsFromSummaries,
+  promptsAddedSince,
+  visibilityFigures,
+  visibilityRowsFromSummaries,
+  previousScoresFromSummaries,
+  withPreviousScores,
+  type PromptSummaryRow,
+  type StoredPromptSummaries,
+} from '@/lib/prompt-summaries';
 import { assertWritable } from '@/lib/subscription-guard';
+import { recordPromptChange, sessionActorId } from '@/lib/activity-log/record';
+import { cleanPickedEngines, type PickedPromptEngines } from '@/lib/prompt-engines';
 import { isManager } from '@/lib/session-role';
 import { pausePromptsWith, type PauseBrandPromptsResult } from '@/lib/prompt-pause';
 import { NO_TOPICS, NO_TOPICS_MESSAGE, brandHasTopics } from '@/lib/topics-required';
@@ -71,10 +97,13 @@ import {
 } from '@/lib/prompt-writes';
 import { captureForSessionUser } from '@/lib/posthog-server';
 import {
+  columnRefused,
   sourceDataRefused,
   validPromptSourceData,
   type PromptSourceData,
 } from '@/lib/prompt-suggestion-source';
+import { parseFunnelStage, type FunnelStage } from '@/lib/funnel-stages';
+import { askNewPromptVolumes } from '@/lib/new-prompt-volumes';
 
 // ─── Row Mappers ──────────────────────────────────────────────────────────────
 
@@ -99,7 +128,26 @@ function mapPromptRow(row: Record<string, unknown>): Prompt {
     createdAt: row.created_at as string,
     // Only a prompt waiting for a spot (00535) carries it.
     ...(row.waiting_since ? { waitingSince: row.waiting_since as string } : {}),
+    // Only one written for a stage (00610) carries it; none before 00610.
+    ...stageField(row.funnel_stage),
+    // Only one asked more than once a day (00638) carries it.
+    ...(typeof row.daily_runs === 'number' && row.daily_runs > 1
+      ? { dailyRuns: row.daily_runs }
+      : {}),
+    // Only a weekly one (00659) carries its frequency and day.
+    ...(row.tracking_frequency === 'weekly'
+      ? {
+          trackingFrequency: 'weekly' as const,
+          weeklyDay: isWeeklyDay(row.weekly_day) ? row.weekly_day : DEFAULT_WEEKLY_DAY,
+        }
+      : {}),
   };
+}
+
+/** A prompt's funnel stage, when its row names a known one. */
+function stageField(value: unknown): { funnelStage?: FunnelStage } {
+  const stage = parseFunnelStage(typeof value === 'string' ? value : null);
+  return stage ? { funnelStage: stage } : {};
 }
 
 function mapPromptSetRow(
@@ -149,25 +197,62 @@ export type PromptErrorCode =
   | 'prompts_unavailable'
   | 'text_required'
   | 'limit_check_failed'
-  | 'too_many_prompts';
+  | 'too_many_prompts'
+  // More runs a day than the workspace may have (00638).
+  | 'daily_runs_not_allowed'
+  // Weekly tracking on a workspace without it (00659).
+  | 'weekly_not_allowed';
 
 /** The figures and names a refusal's words carry. */
 export type PromptErrorValues = Record<string, string | number>;
 
+/**
+ * A brand's prompt sets with every prompt in them. The prompts are read on
+ * their own, a page at a time: embedded in the sets' read, PostgREST cut a
+ * set at 1000 prompts without an error, and accepted suggestions all go to
+ * the brand's first set, so a large brand's newer prompts never reached the
+ * table (they couldn't be found, edited, paused or deleted there).
+ */
 export async function getPromptSets(brandId: string): Promise<PromptSet[]> {
   const supabase = await createClient();
 
   const { data, error } = await supabase
     .from('prompt_sets')
-    .select('*, prompts(*, prompt_target_urls(cited_count))')
+    .select('*')
     .eq('brand_id', brandId)
     .order('created_at', { ascending: false });
 
   if (error) throw new Error(error.message);
+  const sets = (data ?? []) as Record<string, unknown>[];
+  if (sets.length === 0) return [];
 
-  return (data ?? []).map((ps) =>
-    mapPromptSetRow(ps as Record<string, unknown>, (ps.prompts as Record<string, unknown>[]) ?? []),
+  const prompts = await readAllRpcRows<Record<string, unknown>>((from, to) =>
+    supabase
+      .from('prompts')
+      .select('*, prompt_target_urls(cited_count)')
+      .in(
+        'prompt_set_id',
+        sets.map((ps) => ps.id as string),
+      )
+      .order('created_at', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, to),
   );
+  const bySet = new Map<string, Record<string, unknown>[]>();
+  for (const row of prompts) {
+    const setId = row.prompt_set_id as string;
+    const list = bySet.get(setId);
+    if (list) list.push(row);
+    else bySet.set(setId, [row]);
+  }
+
+  return sets.map((ps) => mapPromptSetRow(ps, bySet.get(ps.id as string) ?? []));
+}
+
+/** A prompt's funnel_stage column, when it was written for a known stage (00610). */
+function stageColumn(value: string | null | undefined): { funnel_stage?: FunnelStage } {
+  const stage = parseFunnelStage(value);
+  return stage ? { funnel_stage: stage } : {};
 }
 
 interface SavePromptSetInput {
@@ -179,6 +264,8 @@ interface SavePromptSetInput {
     platforms: string[];
     models?: string[];
     isActive?: boolean;
+    /** The funnel stage it was written for, in setup (prompts.funnel_stage, 00610). */
+    funnelStage?: FunnelStage | null;
   }[];
 }
 
@@ -205,8 +292,8 @@ export async function getPromptCapacity(
 ): Promise<{ maxPrompts: number; used: number }> {
   const supabase = await createClient();
   const { organizationId: orgId } = await getBrandContext(supabase, brandId);
-  const plan = await getOrgPlan(orgId);
-  const usage = await getOrgLocationUsage(supabase, orgId);
+  // A pitch project (00677) counts its own allowance, not the plan's.
+  const { plan, usage } = await brandPromptRoom(supabase, await getOrgPlan(orgId), orgId, brandId);
   return {
     maxPrompts: plan.limits.maxPrompts,
     used: usage.total - (usage.byBrand.get(brandId) ?? 0),
@@ -227,7 +314,13 @@ export async function savePromptSet(input: SavePromptSetInput): Promise<SaveProm
     supabase,
     input.brandId,
   );
-  const plan = await getOrgPlan(orgId);
+  // A pitch project (00677) is measured against its own allowance instead.
+  const { plan, usage } = await brandPromptRoom(
+    supabase,
+    await getOrgPlan(orgId),
+    orgId,
+    input.brandId,
+  );
   let collectionPlatforms: ReadonlySet<string>;
   try {
     collectionPlatforms = await checkPromptCollectionPlatforms(
@@ -247,7 +340,6 @@ export async function savePromptSet(input: SavePromptSetInput): Promise<SaveProm
   // paused ones take no room (00128). The cap is inclusive: landing exactly
   // on maxPrompts is allowed (onboarding generates 5 per topic, so hitting
   // the cap there is a normal, recoverable state).
-  const usage = await getOrgLocationUsage(supabase, orgId);
   const otherLocations = usage.total - (usage.byBrand.get(input.brandId) ?? 0);
   const adding = input.prompts.filter((p) => p.isActive ?? true).length;
   const limitError = locationLimitMessage(plan, otherLocations, adding);
@@ -307,6 +399,8 @@ export async function savePromptSet(input: SavePromptSetInput): Promise<SaveProm
     );
 
     const rows = [];
+    /** Each row's funnel stage, by place (00610). */
+    const stages: (FunnelStage | null | undefined)[] = [];
     let activeSeen = 0;
     for (const p of input.prompts) {
       const active = p.isActive ?? true;
@@ -329,12 +423,21 @@ export async function savePromptSet(input: SavePromptSetInput): Promise<SaveProm
         models: filtered.models,
         ...(waits ? waitingPromptColumns() : { is_active: active }),
       });
+      stages.push(p.funnelStage);
     }
 
-    const { data: prompts, error: promptError } = await supabase
+    let { data: prompts, error: promptError } = await supabase
       .from('prompts')
-      .insert(rows)
+      .insert(rows.map((row, i) => ({ ...row, ...stageColumn(stages[i]) })))
       .select();
+    // Before 00610 the stages aren't kept; the prompts are saved anyway.
+    if (columnRefused(promptError, 'funnel_stage')) {
+      console.warn('[prompts] funnel_stage not kept:', promptError?.message);
+      ({ data: prompts, error: promptError } = await supabase
+        .from('prompts')
+        .insert(rows)
+        .select());
+    }
 
     if (promptError) return { error: promptError.message };
     insertedPrompts = (prompts as Record<string, unknown>[]) ?? [];
@@ -349,6 +452,8 @@ export async function savePromptSet(input: SavePromptSetInput): Promise<SaveProm
       count: insertedPrompts.length,
       source: 'prompt_set',
     });
+    // Their keyword analysis (funnel stage, Demand) within minutes.
+    await askNewPromptVolumes(input.brandId);
   }
 
   await settleOrgSlots(orgId, plan);
@@ -387,6 +492,8 @@ export async function updatePrompt(
     platforms: string[];
     waiting: string[];
     regions: string[];
+    dailyRuns: number;
+    frequency: string;
     active: boolean;
   } | null = null;
   if (
@@ -397,7 +504,7 @@ export async function updatePrompt(
     const { data: promptRow } = await supabase
       .from('prompts')
       .select(
-        'platforms, waiting_platforms, regions, is_active, prompt_sets!inner(brand_id, brands!inner(organization_id, shopping_mode_enabled))',
+        'platforms, waiting_platforms, regions, daily_runs, tracking_frequency, is_active, prompt_sets!inner(brand_id, brands!inner(organization_id, shopping_mode_enabled))',
       )
       .eq('id', id)
       .single();
@@ -413,6 +520,8 @@ export async function updatePrompt(
       platforms: (promptRow?.platforms as string[] | null) ?? [],
       waiting: (promptRow?.waiting_platforms as string[] | null) ?? [],
       regions: (promptRow?.regions as string[] | null) ?? [],
+      dailyRuns: (promptRow?.daily_runs as number | null) ?? 1,
+      frequency: (promptRow?.tracking_frequency as string | null) ?? 'daily',
       active: Boolean(promptRow?.is_active),
     };
   }
@@ -443,7 +552,7 @@ export async function updatePrompt(
         );
         if (added.length) {
           const used = await getOrgSlotUsage(supabase, ctx.organizationId);
-          const need = promptLocationCount(ctx.regions);
+          const need = promptLocationCount(ctx.regions, ctx.dailyRuns, ctx.frequency);
           const full = added.find((p) => freeSlots(plan.slots!, used, p) < need);
           if (full) {
             throw new Error(
@@ -519,7 +628,9 @@ export async function updatePromptLocations(
 
   const { data: promptRow } = await supabase
     .from('prompts')
-    .select('regions, is_active, prompt_sets!inner(brands!inner(organization_id))')
+    .select(
+      'regions, daily_runs, tracking_frequency, is_active, prompt_sets!inner(brands!inner(organization_id))',
+    )
     .eq('id', id)
     .single();
   const orgId = (
@@ -528,7 +639,12 @@ export async function updatePromptLocations(
   if (!orgId) return { error: 'Prompt not found', code: 'not_found' };
 
   // A paused prompt takes no room; its locations are counted when resumed.
-  const delta = regions.length - promptLocationCount(promptRow?.regions as string[] | null);
+  // Each location counts once a run (00638), a weekly one a fifth (00659).
+  const runs = (promptRow?.daily_runs as number | null) ?? 1;
+  const frequency = promptRow?.tracking_frequency as string | null;
+  const delta =
+    promptLocationCount(regions, runs, frequency) -
+    promptLocationCount(promptRow?.regions as string[] | null, runs, frequency);
   if (delta > 0 && promptRow?.is_active !== false) {
     const plan = await getOrgPlan(orgId);
     const usage = await getOrgLocationUsage(supabase, orgId);
@@ -623,11 +739,20 @@ export async function bulkUpdatePromptLocations(
     };
   }
 
-  const rows: { id: string; regions: string[]; isActive: boolean; organizationId: string }[] = [];
+  const rows: {
+    id: string;
+    regions: string[];
+    dailyRuns: number;
+    trackingFrequency: string;
+    isActive: boolean;
+    organizationId: string;
+  }[] = [];
   for (let i = 0; i < ids.length; i += BULK_LOCATION_READ_CHUNK) {
     const { data, error } = await supabase
       .from('prompts')
-      .select('id, regions, is_active, prompt_sets!inner(brands!inner(organization_id))')
+      .select(
+        'id, regions, daily_runs, tracking_frequency, is_active, prompt_sets!inner(brands!inner(organization_id))',
+      )
       .in('id', ids.slice(i, i + BULK_LOCATION_READ_CHUNK));
     if (error) return { error: error.message };
     for (const row of data ?? []) {
@@ -637,6 +762,8 @@ export async function bulkUpdatePromptLocations(
       rows.push({
         id: row.id as string,
         regions: (row.regions as string[] | null) ?? [],
+        dailyRuns: (row.daily_runs as number | null) ?? 1,
+        trackingFrequency: (row.tracking_frequency as string | null) ?? 'daily',
         isActive: row.is_active !== false,
         organizationId: orgId,
       });
@@ -814,6 +941,8 @@ export async function bulkUpdatePromptPlatforms(
     waiting_platforms: string[];
     models: string[];
     regions: string[];
+    daily_runs: number;
+    tracking_frequency: string;
     is_active: boolean;
     organizationId: string;
     brandId: string;
@@ -822,7 +951,7 @@ export async function bulkUpdatePromptPlatforms(
     const { data, error } = await supabase
       .from('prompts')
       .select(
-        'id, platforms, waiting_platforms, models, regions, is_active, prompt_sets!inner(brand_id, brands!inner(organization_id))',
+        'id, platforms, waiting_platforms, models, regions, daily_runs, tracking_frequency, is_active, prompt_sets!inner(brand_id, brands!inner(organization_id))',
       )
       .in('id', ids.slice(i, i + BULK_LOCATION_READ_CHUNK));
     if (error) return { error: error.message };
@@ -839,6 +968,8 @@ export async function bulkUpdatePromptPlatforms(
         waiting_platforms: (row.waiting_platforms as string[] | null) ?? [],
         models: (row.models as string[] | null) ?? [],
         regions: (row.regions as string[] | null) ?? [],
+        daily_runs: (row.daily_runs as number | null) ?? 1,
+        tracking_frequency: (row.tracking_frequency as string | null) ?? 'daily',
         is_active: row.is_active !== false,
         organizationId: orgId,
         brandId: set!.brand_id,
@@ -965,21 +1096,38 @@ export interface LocationQuota {
    * set by getLocationQuota, absent where the quota comes from elsewhere.
    */
   region?: string;
+  /**
+   * The most runs a day the workspace's prompts may have (00638): 1 unless
+   * Ansvisor staff allowed more, on Growth or Enterprise. Set by
+   * getLocationQuota.
+   */
+  maxDailyRuns?: number;
+  /**
+   * Whether the workspace's prompts may run weekly (00659): its plan, or
+   * Ansvisor staff's override. Set by getLocationQuota.
+   */
+  weeklyTracking?: boolean;
 }
 
 export async function getLocationQuota(brandId: string): Promise<LocationQuota> {
   const supabase = await createClient();
   const { organizationId: orgId, region } = await getBrandContext(supabase, brandId);
-  const [plan, usage] = await Promise.all([
+  const [orgPlan, maxDailyRuns, weeklyOverride] = await Promise.all([
     getOrgPlan(orgId),
-    getOrgLocationUsage(supabase, orgId),
+    orgDailyRunsAllowance(supabase, orgId),
+    orgWeeklyOverride(supabase, orgId),
   ]);
+  // A pitch project (00677): its own allowance.
+  const { plan, usage, pitch } = await brandPromptRoom(supabase, orgPlan, orgId, brandId);
   return {
     maxPrompts: plan.limits.maxPrompts,
     used: usage.total,
     planId: plan.id,
     planName: plan.name,
     region,
+    // A pitch tracks once a day, never weekly (the 00677 guard).
+    maxDailyRuns: pitch ? 1 : effectiveMaxDailyRuns(plan.id, maxDailyRuns),
+    weeklyTracking: pitch ? false : weeklyTrackingAllowed(plan, weeklyOverride),
   };
 }
 
@@ -994,6 +1142,11 @@ interface AddPromptInput {
    * (prompts.source_data, 00525); kept only in its own shape.
    */
   sourceData?: PromptSourceData | null;
+  /**
+   * The funnel stage it was written for, for a prompt accepted from a staged
+   * suggestion (prompts.funnel_stage, 00610).
+   */
+  funnelStage?: FunnelStage | null;
 }
 
 /**
@@ -1047,13 +1200,15 @@ export async function addPromptToSet(input: AddPromptInput): Promise<AddPromptTo
     supabase,
     ps.brand_id as string,
   );
-  const plan = await getOrgPlan(orgId);
+  const orgPlan = await getOrgPlan(orgId);
 
   // A new prompt starts at exactly one location (the brand's region), so the
   // change adds one to the org's tracked-location total (#691), counted
-  // across every brand of the organization.
-  const usage = await getOrgLocationUsage(supabase, orgId);
-  const waiting = placeNewPrompt(plan, usage.total, 1) === 'wait';
+  // across every brand of the organization; in a pitch project (00677), one
+  // to its own allowance.
+  const room = await brandPromptRoom(supabase, orgPlan, orgId, ps.brand_id as string);
+  const waiting = placeNewPrompt(room.plan, room.usage.total, 1) === 'wait';
+  const plan = orgPlan;
   let approved: ReadonlySet<string>;
   try {
     approved = await checkPromptCollectionPlatforms(supabase, ps.brand_id, plan, input.platforms);
@@ -1061,6 +1216,7 @@ export async function addPromptToSet(input: AddPromptInput): Promise<AddPromptTo
     return { error: error instanceof Error ? error.message : 'Platform access could not be read.' };
   }
   const filtered = filterByPlan(plan, input.platforms, input.models ?? [], approved);
+
   if (filtered.platforms.length === 0 && filtered.models.length === 0) {
     return { error: 'At least one platform or model must be selected.', code: 'no_platform' };
   }
@@ -1093,18 +1249,32 @@ export async function addPromptToSet(input: AddPromptInput): Promise<AddPromptTo
     ...(waiting ? waitingPromptColumns() : { is_active: true }),
   };
   // Only a catalog suggestion's prompt names the column, so every other add
-  // works on a database without 00525 too.
+  // works on a database without 00525 too; a staged one's stage likewise
+  // (00610).
   const sourceData = validPromptSourceData(input.sourceData);
-  const insert = (withSource: boolean) =>
+  const stage = parseFunnelStage(input.funnelStage);
+  let withSource = !!sourceData;
+  let withStage = !!stage;
+  const insert = () =>
     supabase
       .from('prompts')
-      .insert(withSource && sourceData ? { ...row, source_data: sourceData } : row)
+      .insert({
+        ...row,
+        ...(withSource ? { source_data: sourceData } : {}),
+        ...(withStage ? { funnel_stage: stage } : {}),
+      })
       .select()
       .single();
-  let { data, error } = await insert(true);
-  if (sourceData && sourceDataRefused(error)) {
+  let { data, error } = await insert();
+  if (withSource && sourceDataRefused(error)) {
     console.warn('[prompts] source_data not kept:', error?.message);
-    ({ data, error } = await insert(false));
+    withSource = false;
+    ({ data, error } = await insert());
+  }
+  if (withStage && columnRefused(error, 'funnel_stage')) {
+    console.warn('[prompts] funnel_stage not kept:', error?.message);
+    withStage = false;
+    ({ data, error } = await insert());
   }
 
   if (error || !data) {
@@ -1113,11 +1283,19 @@ export async function addPromptToSet(input: AddPromptInput): Promise<AddPromptTo
 
   await settleOrgSlots(orgId, plan);
   revalidatePath('/dashboard/brands');
+  await recordPromptChange('added', {
+    organizationId: orgId,
+    brandId: ps.brand_id as string,
+    actorId: await sessionActorId(supabase),
+    prompts: [{ id: data.id as string, text: input.text }],
+  });
   await captureForSessionUser(supabase, 'prompt_tracked', {
     brand_id: ps.brand_id,
     count: 1,
     source: 'single',
   });
+  // Its keyword analysis (funnel stage, Demand) within minutes.
+  await askNewPromptVolumes(ps.brand_id as string);
   const prompt = mapPromptRow(data as Record<string, unknown>);
   return waiting || data.waiting_since ? { prompt, waiting: true } : { prompt };
 }
@@ -1193,6 +1371,8 @@ export type SetPromptActiveResult =
 
 type ResumeRow = {
   regions: unknown;
+  daily_runs?: number | null;
+  tracking_frequency?: string | null;
   is_active: boolean | null;
   prompt_sets: unknown;
 };
@@ -1215,6 +1395,8 @@ async function resumeLimitError(
     rows.map((row) => ({
       isActive: row.is_active !== false,
       regions: row.regions as string[] | null,
+      dailyRuns: row.daily_runs,
+      trackingFrequency: row.tracking_frequency,
     })),
   );
   if (adding <= 0) return null;
@@ -1228,12 +1410,18 @@ async function resumeLimitError(
   // One brand's prompts, so one organization's plan.
   const [orgId] = orgIds;
   if (orgIds.size !== 1 || !orgId) return { error: 'Prompt not found', code: 'not_found' };
+  const brandIds = new Set(
+    rows.map((row) => (row.prompt_sets as { brands: { id?: string } } | null)?.brands?.id),
+  );
+  const [brandId] = brandIds;
   let limitError: string | null;
   try {
-    const [plan, usage] = await Promise.all([
-      getOrgPlan(orgId),
-      getOrgLocationUsage(supabase, orgId),
-    ]);
+    const orgPlan = await getOrgPlan(orgId);
+    // One brand's: a pitch project (00677) resumes against its own allowance.
+    const { plan, usage } =
+      brandIds.size === 1 && brandId
+        ? await brandPromptRoom(supabase, orgPlan, orgId, brandId)
+        : { plan: orgPlan, usage: await getOrgLocationUsage(supabase, orgId) };
     limitError = locationLimitMessage(plan, usage.total, adding);
   } catch {
     return {
@@ -1262,7 +1450,9 @@ export async function setPromptActive(
   if (isActive) {
     const { data: row, error } = await supabase
       .from('prompts')
-      .select('regions, is_active, prompt_sets!inner(brands!inner(organization_id))')
+      .select(
+        'regions, daily_runs, tracking_frequency, is_active, prompt_sets!inner(brands!inner(id, organization_id))',
+      )
       .eq('id', id)
       .single();
     if (error || !row) return { error: 'Prompt not found', code: 'not_found' };
@@ -1306,6 +1496,8 @@ export type ImportPromptsResult =
        * absent when none waits.
        */
       waitingIdx?: number[];
+      /** Rows not saved because the brand already tracks the text (or an earlier row had it). */
+      duplicates?: number;
       analysisStarted: boolean;
     }
   | { error: string; code?: typeof NO_TOPICS | PromptErrorCode; values?: PromptErrorValues };
@@ -1329,6 +1521,7 @@ export async function importPrompts(
 ): Promise<ImportPromptsResult> {
   await assertWritable({ brandId });
   if (rows.length === 0) return { importedIdx: [], promptIds: [], analysisStarted: false };
+  // The dialog sends a long file in chunks of IMPORT_CHUNK_SIZE (lib/prompt-import).
   if (rows.length > 1000) {
     return {
       error: 'Import at most 1,000 prompts at a time.',
@@ -1336,18 +1529,24 @@ export async function importPrompts(
       values: { max: 1000 },
     };
   }
-  const result = await importPromptRowsWith(await createClient(), brandId, rows);
+  const supabase = await createClient();
+  const result = await importPromptRowsWith(supabase, brandId, rows);
   if ('error' in result) return result;
   const imported = result.imported;
   // Only the tracked ones get a first run: a waiting prompt isn't tracked.
   const tracked = imported.filter((r) => !r.waiting).map((r) => r.id);
   const { started } = await analyzeNewPrompts(brandId, tracked);
+  await logPromptChange(supabase, 'added', brandId, () => {
+    const textOf = new Map(rows.map((row) => [row.idx, row.text]));
+    return imported.map((r) => ({ id: r.id, text: textOf.get(r.idx) ?? null }));
+  });
   revalidatePath('/dashboard/prompts');
   const waitingIdx = imported.filter((r) => r.waiting).map((r) => r.idx);
   return {
     importedIdx: imported.map((r) => r.idx),
     promptIds: imported.map((r) => r.id),
     ...(waitingIdx.length > 0 && { waitingIdx }),
+    ...(result.duplicates > 0 && { duplicates: result.duplicates }),
     analysisStarted: started,
   };
 }
@@ -1358,8 +1557,8 @@ export type { AddTopicPromptsResult } from '@/lib/prompt-writes';
  * Add prompts to one of a brand's topics: Chat's add_prompts (CHAT-20 §9
  * row 20). Admins and Managers, checked here (isManager). The topic comes
  * first: one of the brand's active topics, by its id (a new one is
- * add_topic's). Each prompt is tracked as the brand's newest active prompt
- * is (its platforms and models, else ChatGPT) at the brand's location,
+ * add_topic's). Each prompt is tracked on the platforms picked (`engines`),
+ * else every platform the plan includes, at the brand's location,
  * through addTopicPromptsWith (lib/prompt-writes): the same checks and the
  * same locked write that stops at the plan's locations as importPrompts; the
  * first run is started here, with the person's session. A text the brand already
@@ -1369,10 +1568,11 @@ export async function addTopicPrompts(
   brandId: string,
   topicId: string,
   texts: string[],
+  engines?: PickedPromptEngines,
 ): Promise<AddTopicPromptsResult> {
   try {
     await assertWritable({ brandId });
-    return await addPromptsToTopic(brandId, topicId, texts);
+    return await addPromptsToTopic(brandId, topicId, texts, cleanPickedEngines(engines));
   } catch (err) {
     console.error('Failed to add prompts from Chat:', err);
     return { ok: false, reason: 'failed', message: 'The prompts couldn’t be added. Try again.' };
@@ -1383,6 +1583,7 @@ async function addPromptsToTopic(
   brandId: string,
   topicId: string,
   texts: string[],
+  engines?: PickedPromptEngines,
 ): Promise<AddTopicPromptsResult> {
   const supabase = await createClient();
   if (!(await isManager(supabase))) {
@@ -1392,11 +1593,24 @@ async function addPromptsToTopic(
       message: 'Only an admin or a manager can add prompts.',
     };
   }
-  const result = await addTopicPromptsWith(supabase, brandId, topicId, texts, async (ids) => {
-    const { started } = await analyzeNewPrompts(brandId, ids);
-    return started;
-  });
-  if (result.ok) revalidatePath('/dashboard/prompts');
+  const result = await addTopicPromptsWith(
+    supabase,
+    brandId,
+    topicId,
+    texts,
+    async (ids) => {
+      const { started } = await analyzeNewPrompts(brandId, ids);
+      return started;
+    },
+    engines,
+  );
+  if (result.ok) {
+    await logPromptChange(supabase, 'added', brandId, () => [
+      ...result.added,
+      ...(result.waiting ?? []),
+    ]);
+    revalidatePath('/dashboard/prompts');
+  }
   return result;
 }
 
@@ -1439,8 +1653,78 @@ export async function deletePrompt(id: string): Promise<void> {
   await assertWritable();
   const supabase = await createClient();
 
-  const { error } = await supabase.from('prompts').delete().eq('id', id);
+  const { data, error } = await supabase
+    .from('prompts')
+    .delete()
+    .eq('id', id)
+    .select('id, text, prompt_set_id');
   if (error) throw new Error(error.message);
+  await logPromptsDeleted(supabase, (data ?? []) as DeletedPromptRow[]);
+}
+
+/**
+ * Logs a change to a brand's prompts in the activity log (00602), in the
+ * brand's own workspace as the person reads it. Never throws: the change
+ * went through either way.
+ */
+async function logPromptChange(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  change: 'added' | 'deleted',
+  brandId: string,
+  prompts: () => { id: string; text: string | null }[],
+): Promise<void> {
+  try {
+    const { data: brand } = await supabase
+      .from('brands')
+      .select('organization_id')
+      .eq('id', brandId)
+      .maybeSingle();
+    if (!brand?.organization_id) return;
+    await recordPromptChange(change, {
+      organizationId: brand.organization_id as string,
+      brandId,
+      actorId: await sessionActorId(supabase),
+      prompts: prompts(),
+    });
+  } catch (err) {
+    console.error('Activity log: could not log a prompt change:', err);
+  }
+}
+
+interface DeletedPromptRow {
+  id: string;
+  text: string | null;
+  prompt_set_id: string | null;
+}
+
+/** Logs deleted prompts, one row per brand they were of. */
+async function logPromptsDeleted(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  rows: DeletedPromptRow[],
+): Promise<void> {
+  try {
+    const setIds = [
+      ...new Set(rows.map((r) => r.prompt_set_id).filter((id): id is string => !!id)),
+    ];
+    if (setIds.length === 0) return;
+    const { data: sets } = await supabase
+      .from('prompt_sets')
+      .select('id, brand_id')
+      .in('id', setIds);
+    const brandOf = new Map((sets ?? []).map((set) => [set.id as string, set.brand_id as string]));
+    const byBrand = new Map<string, DeletedPromptRow[]>();
+    for (const row of rows) {
+      const brandId = row.prompt_set_id ? brandOf.get(row.prompt_set_id) : undefined;
+      if (brandId) byBrand.set(brandId, [...(byBrand.get(brandId) ?? []), row]);
+    }
+    for (const [brandId, deleted] of byBrand) {
+      await logPromptChange(supabase, 'deleted', brandId, () =>
+        deleted.map((row) => ({ id: row.id, text: row.text })),
+      );
+    }
+  } catch (err) {
+    console.error('Activity log: could not log deleted prompts:', err);
+  }
 }
 
 export type SetPromptsActiveResult =
@@ -1454,7 +1738,8 @@ export type SetPromptsActiveResult =
 
 /**
  * Pause or resume several prompts in one write, from the prompts table's
- * bulk action bar (PROMPT-006). At most a page of rows; RLS keeps it to the
+ * bulk action bar (PROMPT-006), a page of rows or every one matching the
+ * filters, written 100 at a time; RLS keeps it to the
  * caller's prompts, so `updated` can be fewer than asked. Resuming is metered
  * as setPromptActive meters one: when the plan has no room for every paused
  * prompt's locations, nothing is written. Errors come back as values.
@@ -1467,13 +1752,24 @@ export async function setPromptsActive(
   if (ids.length === 0) return { updated: 0 };
   const supabase = await createClient();
 
+  // In chunks: "Select all matching" sends thousands, more than one URL holds.
+  const chunks: string[][] = [];
+  for (let i = 0; i < ids.length; i += BULK_LOCATION_READ_CHUNK) {
+    chunks.push(ids.slice(i, i + BULK_LOCATION_READ_CHUNK));
+  }
   if (isActive) {
-    const { data: rows, error } = await supabase
-      .from('prompts')
-      .select('regions, is_active, prompt_sets!inner(brands!inner(organization_id))')
-      .in('id', ids);
-    if (error) return { error: error.message };
-    const refused = await resumeLimitError(supabase, (rows ?? []) as ResumeRow[]);
+    const rows: ResumeRow[] = [];
+    for (const chunk of chunks) {
+      const { data, error } = await supabase
+        .from('prompts')
+        .select(
+          'regions, daily_runs, tracking_frequency, is_active, prompt_sets!inner(brands!inner(id, organization_id))',
+        )
+        .in('id', chunk);
+      if (error) return { error: error.message };
+      rows.push(...((data ?? []) as ResumeRow[]));
+    }
+    const refused = await resumeLimitError(supabase, rows);
     if (refused) return refused;
     const { data, error: resumeError } = await supabase.rpc('allocate_prompt_batch', {
       p_prompt_ids: ids,
@@ -1482,13 +1778,312 @@ export async function setPromptsActive(
     return { updated: (data ?? []).filter((row) => row.changed && row.is_active).length };
   }
 
-  const { data, error } = await supabase
-    .from('prompts')
-    .update({ is_active: false })
-    .in('id', ids)
-    .select('id, is_active');
-  if (error) return { error: error.message };
-  return { updated: (data ?? []).filter((row) => row.is_active === isActive).length };
+  let updated = 0;
+  for (const chunk of chunks) {
+    const { data, error } = await supabase
+      .from('prompts')
+      .update(activeColumns(isActive))
+      .in('id', chunk)
+      .select('id');
+    if (error) return updated > 0 ? { updated } : { error: error.message };
+    updated += data?.length ?? 0;
+  }
+  return { updated };
+}
+
+/** What staff allowed the workspace (organizations.max_daily_runs, 00638); 1 when unreadable. */
+async function orgDailyRunsAllowance(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  organizationId: string,
+): Promise<number> {
+  const { data } = await supabase
+    .from('organizations')
+    .select('max_daily_runs')
+    .eq('id', organizationId)
+    .maybeSingle();
+  const value = (data as { max_daily_runs?: unknown } | null)?.max_daily_runs;
+  return isDailyRuns(value) ? value : 1;
+}
+
+/** Staff's weekly tracking override (organizations.weekly_tracking, 00659); null when unreadable. */
+async function orgWeeklyOverride(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  organizationId: string,
+): Promise<WeeklyTrackingOverride> {
+  const { data } = await supabase
+    .from('organizations')
+    .select('weekly_tracking')
+    .eq('id', organizationId)
+    .maybeSingle();
+  return toWeeklyTrackingOverride((data as { weekly_tracking?: unknown } | null)?.weekly_tracking);
+}
+
+export type SetPromptsDailyRunsResult =
+  | { updated: number }
+  | {
+      error: string;
+      code?: 'plan_limit' | PromptErrorCode;
+      limit?: 'locations';
+      values?: PromptErrorValues;
+    };
+
+/**
+ * How many times a day these prompts are asked (00638), 1 to what Ansvisor
+ * staff allowed the workspace. Each run counts a prompt's locations once on
+ * the plan, so raising it is metered like adding locations: when the plan
+ * has no room for the active prompts' extra runs, nothing is written. Paused
+ * prompts take no room until resumed. The database refuses a prompt above
+ * the workspace's allowance too (guard_prompt_daily_runs). RLS decides which
+ * prompts the caller may change. Errors come back as values.
+ */
+export async function setPromptsDailyRuns(
+  promptIds: string[],
+  runs: number,
+): Promise<SetPromptsDailyRunsResult> {
+  await assertWritable();
+  const ids = [...new Set(promptIds)].filter(Boolean);
+  if (!isDailyRuns(runs)) {
+    return {
+      error: 'Runs a day must be 1 to 4.',
+      code: 'daily_runs_not_allowed',
+      values: { max: 4 },
+    };
+  }
+  if (ids.length === 0) return { error: 'Select at least one prompt.', code: 'no_prompt' };
+  const supabase = await createClient();
+
+  const rows: {
+    id: string;
+    regions: string[];
+    dailyRuns: number;
+    weekly: boolean;
+    isActive: boolean;
+    orgId: string;
+  }[] = [];
+  for (let i = 0; i < ids.length; i += BULK_LOCATION_READ_CHUNK) {
+    const { data, error } = await supabase
+      .from('prompts')
+      .select(
+        'id, regions, daily_runs, tracking_frequency, is_active, prompt_sets!inner(brands!inner(organization_id))',
+      )
+      .in('id', ids.slice(i, i + BULK_LOCATION_READ_CHUNK));
+    if (error) return { error: error.message };
+    for (const row of data ?? []) {
+      const orgId = (row.prompt_sets as unknown as { brands: { organization_id: string } } | null)
+        ?.brands?.organization_id;
+      if (!orgId) continue;
+      rows.push({
+        id: row.id as string,
+        regions: (row.regions as string[] | null) ?? [],
+        dailyRuns: (row.daily_runs as number | null) ?? 1,
+        weekly: row.tracking_frequency === 'weekly',
+        isActive: row.is_active !== false,
+        orgId,
+      });
+    }
+  }
+  const orgIds = new Set(rows.map((row) => row.orgId));
+  if (rows.length === 0 || orgIds.size !== 1) {
+    return { error: 'None of the selected prompts are available.', code: 'prompts_unavailable' };
+  }
+  const [orgId] = orgIds;
+  // A weekly prompt runs once on its day (00659): more runs leave it as it is.
+  const changing = rows.filter((row) => row.dailyRuns !== runs && !(row.weekly && runs > 1));
+  if (changing.length === 0) return { updated: 0 };
+
+  const [plan, allowance] = await Promise.all([
+    getOrgPlan(orgId),
+    orgDailyRunsAllowance(supabase, orgId),
+  ]);
+  const most = effectiveMaxDailyRuns(plan.id, allowance);
+  if (runs > most) {
+    return {
+      error: `Your workspace's prompts can run at most ${most} ${most === 1 ? 'time' : 'times'} a day.`,
+      code: 'daily_runs_not_allowed',
+      values: { max: most },
+    };
+  }
+
+  const adding = changing
+    .filter((row) => row.isActive)
+    .reduce(
+      (sum, row) =>
+        sum +
+        promptLocationCount(row.regions, runs) -
+        promptLocationCount(row.regions, row.dailyRuns),
+      0,
+    );
+  if (adding > 0) {
+    let limitError: string | null;
+    try {
+      const usage = await getOrgLocationUsage(supabase, orgId);
+      limitError = locationLimitMessage(plan, usage.total, adding);
+    } catch {
+      return { error: 'Could not check your plan. Try again.', code: 'limit_check_failed' };
+    }
+    if (limitError) return { error: limitError, code: 'plan_limit', limit: 'locations' };
+  }
+
+  let updated = 0;
+  for (let i = 0; i < changing.length; i += BULK_LOCATION_READ_CHUNK) {
+    const { data, error } = await supabase
+      .from('prompts')
+      .update({ daily_runs: runs })
+      .in(
+        'id',
+        changing.slice(i, i + BULK_LOCATION_READ_CHUNK).map((row) => row.id),
+      )
+      .select('id');
+    if (error) return { error: error.message };
+    updated += data?.length ?? 0;
+  }
+  return { updated };
+}
+
+/** How often prompts are asked (00638, 00659): daily (1 to 4 runs) or weekly on a day. */
+export type PromptFrequencyChoice =
+  | { frequency: 'daily'; runs?: number }
+  | { frequency: 'weekly'; weeklyDay: number };
+
+export type SetPromptsFrequencyResult = SetPromptsDailyRunsResult;
+
+/**
+ * How often these prompts are asked, from the Tracked Prompts Frequency
+ * dialog: daily, 1 to what staff allowed the workspace runs a day (00638),
+ * or weekly on one ISO weekday (00659), which only a workspace with weekly
+ * tracking may choose (its plan or staff's override). A weekly prompt runs
+ * once on its day and counts a fifth of its locations, so moving prompts to
+ * weekly frees room on the plan and moving them back takes it: that is
+ * metered like adding locations, and nothing is written when the plan has
+ * no room. Paused prompts take no room until resumed. One write per chunk
+ * sets frequency, runs and day together (prompts_weekly_one_run). RLS
+ * decides which prompts the caller may change. Errors come back as values.
+ */
+export async function setPromptsFrequency(
+  promptIds: string[],
+  choice: PromptFrequencyChoice,
+): Promise<SetPromptsFrequencyResult> {
+  await assertWritable();
+  const ids = [...new Set(promptIds)].filter(Boolean);
+  const weekly = choice?.frequency === 'weekly';
+  if (weekly ? !isWeeklyDay(choice.weeklyDay) : choice?.frequency !== 'daily') {
+    return { error: 'Choose daily or a day of the week.', code: 'weekly_not_allowed' };
+  }
+  const runs = weekly ? 1 : (choice.runs ?? 1);
+  if (!isDailyRuns(runs)) {
+    return {
+      error: 'Runs a day must be 1 to 4.',
+      code: 'daily_runs_not_allowed',
+      values: { max: 4 },
+    };
+  }
+  const day = weekly ? choice.weeklyDay : null;
+  if (ids.length === 0) return { error: 'Select at least one prompt.', code: 'no_prompt' };
+  const supabase = await createClient();
+
+  const rows: {
+    id: string;
+    regions: string[];
+    dailyRuns: number;
+    weekly: boolean;
+    weeklyDay: number;
+    isActive: boolean;
+    orgId: string;
+  }[] = [];
+  for (let i = 0; i < ids.length; i += BULK_LOCATION_READ_CHUNK) {
+    const { data, error } = await supabase
+      .from('prompts')
+      .select(
+        'id, regions, daily_runs, tracking_frequency, weekly_day, is_active, prompt_sets!inner(brands!inner(organization_id))',
+      )
+      .in('id', ids.slice(i, i + BULK_LOCATION_READ_CHUNK));
+    if (error) return { error: error.message };
+    for (const row of data ?? []) {
+      const orgId = (row.prompt_sets as unknown as { brands: { organization_id: string } } | null)
+        ?.brands?.organization_id;
+      if (!orgId) continue;
+      rows.push({
+        id: row.id as string,
+        regions: (row.regions as string[] | null) ?? [],
+        dailyRuns: (row.daily_runs as number | null) ?? 1,
+        weekly: row.tracking_frequency === 'weekly',
+        weeklyDay: isWeeklyDay(row.weekly_day) ? row.weekly_day : DEFAULT_WEEKLY_DAY,
+        isActive: row.is_active !== false,
+        orgId,
+      });
+    }
+  }
+  const orgIds = new Set(rows.map((row) => row.orgId));
+  if (rows.length === 0 || orgIds.size !== 1) {
+    return { error: 'None of the selected prompts are available.', code: 'prompts_unavailable' };
+  }
+  const [orgId] = orgIds;
+  const changing = rows.filter((row) =>
+    weekly ? !row.weekly || row.weeklyDay !== day : row.weekly || row.dailyRuns !== runs,
+  );
+  if (changing.length === 0) return { updated: 0 };
+
+  const [plan, allowance, override] = await Promise.all([
+    getOrgPlan(orgId),
+    orgDailyRunsAllowance(supabase, orgId),
+    orgWeeklyOverride(supabase, orgId),
+  ]);
+  const allowed = weeklyTrackingAllowed(plan, override);
+  if (weekly && !allowed) {
+    return {
+      error: "Your workspace's plan doesn't include weekly tracking.",
+      code: 'weekly_not_allowed',
+    };
+  }
+  const most = effectiveMaxDailyRuns(plan.id, allowance);
+  if (runs > most) {
+    return {
+      error: `Your workspace's prompts can run at most ${most} ${most === 1 ? 'time' : 'times'} a day.`,
+      code: 'daily_runs_not_allowed',
+      values: { max: most },
+    };
+  }
+
+  // A weekly prompt counts a fifth only where the workspace has weekly
+  // tracking; elsewhere it already counts as daily.
+  const nextFrequency = weekly ? 'weekly' : 'daily';
+  const adding = changing
+    .filter((row) => row.isActive)
+    .reduce(
+      (sum, row) =>
+        sum +
+        promptLocationCount(row.regions, runs, nextFrequency) -
+        promptLocationCount(row.regions, row.dailyRuns, row.weekly && allowed ? 'weekly' : 'daily'),
+      0,
+    );
+  if (adding > 0) {
+    let limitError: string | null;
+    try {
+      const usage = await getOrgLocationUsage(supabase, orgId);
+      limitError = locationLimitMessage(plan, usage.total, adding);
+    } catch {
+      return { error: 'Could not check your plan. Try again.', code: 'limit_check_failed' };
+    }
+    if (limitError) return { error: limitError, code: 'plan_limit', limit: 'locations' };
+  }
+
+  const columns = weekly
+    ? { tracking_frequency: 'weekly', daily_runs: 1, weekly_day: day as number }
+    : { tracking_frequency: 'daily', daily_runs: runs };
+  let updated = 0;
+  for (let i = 0; i < changing.length; i += BULK_LOCATION_READ_CHUNK) {
+    const { data, error } = await supabase
+      .from('prompts')
+      .update(columns)
+      .in(
+        'id',
+        changing.slice(i, i + BULK_LOCATION_READ_CHUNK).map((row) => row.id),
+      )
+      .select('id');
+    if (error) return { error: error.message };
+    updated += data?.length ?? 0;
+  }
+  return { updated };
 }
 
 /**
@@ -1509,8 +2104,13 @@ export async function deletePrompts(
   }
   const supabase = await createClient();
 
-  const { data, error } = await supabase.from('prompts').delete().in('id', ids).select('id');
+  const { data, error } = await supabase
+    .from('prompts')
+    .delete()
+    .in('id', ids)
+    .select('id, text, prompt_set_id');
   if (error) return { error: error.message };
+  await logPromptsDeleted(supabase, (data ?? []) as DeletedPromptRow[]);
   return { deletedIds: (data ?? []).map((row) => row.id as string) };
 }
 
@@ -1551,6 +2151,14 @@ export interface PromptsPageData {
    * (today's columns). Undefined when not asked for.
    */
   tableViews?: PromptTableViews | null;
+  /**
+   * A brand over the page's threshold (`serverOver`): the table pages on the
+   * server (tablePage), so the read answers this summary and no roster
+   * (promptSets, visibility, positions empty). Set by /api/prompts/read.
+   */
+  server?: import('@/lib/prompt-table-page').PromptRosterSummary;
+  /** With `server`: the table's first page, for the query the page sent. */
+  serverPage?: import('@/lib/prompt-table-page').PromptTablePage;
 }
 
 /** What the page asks of getPromptsPageData besides the rows. */
@@ -1611,38 +2219,69 @@ export async function getPromptsPageData(
   };
   // The plan-limit numbers aren't here: the usage cards read them from
   // GET /api/prompts/usage, which reads counters instead of counting prompts.
+  const promptSetsRead = getPromptSets(brandId);
+  // The table opens on the last 30 days, every location: a brand with many
+  // prompts has those figures stored once a day (00630), as its 30 days of
+  // answers are too many to read here. Any other window or location, and a
+  // brand without fresh rows, reads the answers.
+  const stored =
+    !opts?.from && !opts?.to && !opts?.region && days === DEFAULT_PROMPT_RANGE_DAYS
+      ? storedColumns(brandId, window, promptSetsRead).catch((err) => {
+          console.error('[prompts] stored 30 days read failed, reading the answers:', err);
+          return null;
+        })
+      : Promise.resolve(null);
   const [
     promptSets,
-    visibility,
-    positionRows,
+    [visibility, positionRows],
     volumesResult,
     improving,
     withoutAnswers,
     tableViews,
   ] = await Promise.all([
-    getPromptSets(brandId),
-    // The visibility columns scan the window's answers too: a timeout shows —
-    // in them, with a note, rather than blanking the table as if the brand
-    // had no prompts.
-    getPromptVisibilitySummaries(brandId, {
-      days,
-      from: opts?.from,
-      to: opts?.to,
-      region: opts?.region,
-    }).then(
-      (summaries) => ({ summaries, degraded: false }),
-      (err) => {
-        console.error('[prompts] visibility summaries fetch failed, rendering without them:', err);
-        return { summaries: {} as Record<string, PromptVisibilitySummary>, degraded: true };
-      },
+    promptSetsRead,
+    stored.then(
+      (columns) =>
+        columns ??
+        Promise.all([
+          // The visibility columns scan the window's answers too: a timeout
+          // shows — in them, with a note, rather than blanking the table as if
+          // the brand had no prompts.
+          // With the period before, read beside it, for the Visibility
+          // column's change; that read failing only leaves the change out.
+          Promise.all([
+            getPromptVisibilitySummaries(brandId, {
+              days,
+              from: opts?.from,
+              to: opts?.to,
+              region: opts?.region,
+            }),
+            previousVisibilityScores(brandId, window, opts?.region),
+          ]).then(
+            ([summaries, previous]) => ({
+              summaries: withPreviousScores(summaries, previous),
+              degraded: false,
+            }),
+            (err) => {
+              console.error(
+                '[prompts] visibility summaries fetch failed, rendering without them:',
+                err,
+              );
+              return { summaries: {} as Record<string, PromptVisibilitySummary>, degraded: true };
+            },
+          ),
+          // The Positions column scans every answer in the window and the one
+          // before it. A timeout shows — in that column instead of failing the
+          // table; the web deploying before 00153 falls back to 00123's rows.
+          getPositionRows(brandId, window, opts?.region).catch((err) => {
+            console.error(
+              '[prompts] position summaries fetch failed, rendering without them:',
+              err,
+            );
+            return noPositionRows();
+          }),
+        ] as const),
     ),
-    // The Positions column scans every answer in the window and the one
-    // before it. A timeout shows — in that column instead of failing the
-    // table; the web deploying before 00153 falls back to 00123's rows.
-    getPositionRows(brandId, window, opts?.region).catch((err) => {
-      console.error('[prompts] position summaries fetch failed, rendering without them:', err);
-      return noPositionRows();
-    }),
     opts?.volumes === false
       ? { volumes: [] as PromptVolume[], quota: null, degraded: false }
       : getPromptVolumes(brandId).then(
@@ -1705,6 +2344,244 @@ export async function getPromptsPageData(
     ...(withoutAnswers !== undefined ? { withoutAnswers } : {}),
     ...(tableViews !== undefined ? { tableViews } : {}),
   };
+}
+
+/**
+ * The table's columns from the stored 30 days (00630): the visibility
+ * figures and position sums as the two reads below give them, the rows of
+ * the prompts added since they were stored read from those prompts' own
+ * answers. Null when the brand has no rows from the last 36 hours (a brand
+ * with few prompts never has), or more prompts were added since than one
+ * read takes: the page then reads every answer, as before.
+ */
+async function storedColumns(
+  brandId: string,
+  window: { from: string; to?: string },
+  promptSetsRead: Promise<PromptSet[]>,
+): Promise<
+  | readonly [
+      { summaries: Record<string, PromptVisibilitySummary>; degraded: boolean },
+      PositionRows,
+    ]
+  | null
+> {
+  const rows = await storedSummaryRows(
+    brandId,
+    window,
+    promptSetsRead.then((sets) => sets.flatMap((ps) => ps.prompts)),
+  );
+  if (!rows) return null;
+
+  const included = await includedPositionPlatforms(brandId);
+  const summaries: Record<string, PromptVisibilitySummary> = {};
+  for (const row of visibilityRowsFromSummaries(rows)) {
+    summaries[row.prompt_id] = visibilityFigures(row);
+  }
+  // The 30 days before's scores, kept with the rows (00654), for the change.
+  withPreviousScores(summaries, previousScoresFromSummaries(rows));
+  const { current, previous } = positionRowsFromSummaries(rows);
+  return [
+    { summaries, degraded: false },
+    included ? { included, current, previous } : noPositionRows(),
+  ] as const;
+}
+
+/**
+ * The stored 30 days' rows per prompt and platform (00630), with the rows
+ * of the prompts added since read from their own answers. Null when the
+ * brand has no rows from the last 36 hours, or more prompts were added
+ * since than one read takes.
+ */
+async function storedSummaryRows(
+  brandId: string,
+  window: { from: string; to?: string },
+  promptsRead: Promise<{ id: string; createdAt: string }[]>,
+): Promise<PromptSummaryRow[] | null> {
+  const supabase = await dbClient();
+  const { data, error } = await supabase.rpc('prompt_summaries_30d_read', { p_brand_id: brandId });
+  // A database before 00630 has no rows to read.
+  if (error?.code === 'PGRST202') return null;
+  if (error) throw new Error(error.message);
+  const stored = data as unknown as StoredPromptSummaries | null;
+  if (!stored) return null;
+
+  const added = promptsAddedSince(await promptsRead, stored.computed_at);
+  if (added === null) return null;
+  if (added.length === 0) return stored.rows;
+  const ids = new Set(added);
+  return [
+    ...stored.rows.filter((r) => !ids.has(r.prompt_id)),
+    ...(await liveSummaryRows(brandId, added, window)),
+  ];
+}
+
+/** The same sums from the answers, for at most 500 prompts (prompt_summaries_live). */
+async function liveSummaryRows(
+  brandId: string,
+  promptIds: string[],
+  window: { from: string; to?: string },
+): Promise<PromptSummaryRow[]> {
+  const supabase = await dbClient();
+  const before = previousWindow(window);
+  const live = await supabase.rpc('prompt_summaries_live', {
+    p_brand_id: brandId,
+    p_prompt_ids: promptIds,
+    p_prev_from: before.from,
+    p_from: window.from,
+    p_to: window.to ?? new Date().toISOString(),
+  });
+  if (live.error) throw new Error(live.error.message);
+  return (live.data ?? []) as unknown as PromptSummaryRow[];
+}
+
+/** prompt_summaries_live calls the platform filter's read runs side by side. */
+const PLATFORM_READS_AT_ONCE = 3;
+
+/**
+ * Tracked Prompts' platform filter: each prompt and platform's sums over
+ * the table's window, from which the page shows one platform's Visibility,
+ * Mentions, Citations, Positions and Performance places
+ * (lib/prompt-platform-filter.ts). Read once, when a platform is first
+ * picked, for every platform: picking another reads nothing more.
+ *
+ * The same sources as getPromptsPageData's, kept per platform: the stored
+ * 30 days where the page would read them, else the answers through
+ * prompt_summaries_live, 500 prompts a call. With a location picked only
+ * the Positions sums are kept per platform and location
+ * (prompt_position_summaries_json): the visibility sums come back null and
+ * their columns read —. Reads only, through the member's session: RLS and
+ * the functions' brand checks keep it to the member's organization.
+ */
+export async function getPromptPlatformFigures(
+  brandId: string,
+  opts?: { days?: number; from?: string; to?: string; region?: string },
+): Promise<PlatformFigureRows> {
+  if (!z.guid().safeParse(brandId).success) throw new Error('invalid');
+  const days = opts?.days ?? DEFAULT_PROMPT_RANGE_DAYS;
+  const window = {
+    from: opts?.from ?? new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString(),
+    to: opts?.to,
+  };
+  const record = (map: Map<string, PlatformPositionRow[]>) => Object.fromEntries(map);
+
+  if (opts?.region) {
+    const positions = await getPositionRows(brandId, window, opts.region);
+    return {
+      included: positions.included,
+      visibility: null,
+      current: record(positions.current),
+      previous: record(positions.previous),
+    };
+  }
+
+  const promptsRead = (async () => {
+    const supabase = await createClient();
+    const { data, error } = await supabase
+      .from('prompt_sets')
+      .select('prompts(id, created_at)')
+      .eq('brand_id', brandId);
+    if (error) throw new Error(error.message);
+    return (data ?? []).flatMap((ps) =>
+      ((ps.prompts ?? []) as { id: string; created_at: string }[]).map((p) => ({
+        id: p.id,
+        createdAt: p.created_at,
+      })),
+    );
+  })();
+  // Where getPromptsPageData reads the stored 30 days, so do these.
+  const storedRead =
+    !opts?.from && !opts?.to && days === DEFAULT_PROMPT_RANGE_DAYS
+      ? storedSummaryRows(brandId, window, promptsRead).catch((err) => {
+          console.error('[prompts] stored 30 days read failed, reading the answers:', err);
+          return null;
+        })
+      : Promise.resolve(null);
+  const [included, stored] = await Promise.all([includedPositionPlatforms(brandId), storedRead]);
+  let rows = stored;
+  if (!rows) {
+    const ids = (await promptsRead).map((p) => p.id);
+    const chunks: string[][] = [];
+    for (let i = 0; i < ids.length; i += LIVE_SUMMARY_PROMPTS) {
+      chunks.push(ids.slice(i, i + LIVE_SUMMARY_PROMPTS));
+    }
+    rows = [];
+    for (let i = 0; i < chunks.length; i += PLATFORM_READS_AT_ONCE) {
+      const reads = await Promise.all(
+        chunks
+          .slice(i, i + PLATFORM_READS_AT_ONCE)
+          .map((chunk) => liveSummaryRows(brandId, chunk, window)),
+      );
+      rows.push(...reads.flat());
+    }
+  }
+  const { current, previous } = positionRowsFromSummaries(rows);
+  return {
+    included: included ?? [],
+    visibility: rows,
+    current: record(current),
+    previous: record(previous),
+  };
+}
+
+/**
+ * Tracked Prompts' Citation position column (#3646): each prompt's average
+ * rank of the brand's first source among its answers' sources, over the
+ * table's window and location, with the change against the period of the
+ * same length before, and per platform. Only the platforms the plan
+ * includes count, as in Positions. Read when the column shows, through the
+ * member's session: the function checks brand access.
+ */
+export async function getPromptCitationPositions(
+  brandId: string,
+  opts?: { days?: number; from?: string; to?: string; region?: string },
+): Promise<Record<string, CitationPositionSummary>> {
+  if (!z.guid().safeParse(brandId).success) throw new Error('invalid');
+  const days = opts?.days ?? DEFAULT_PROMPT_RANGE_DAYS;
+  const window = {
+    from: opts?.from ?? new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString(),
+    to: opts?.to,
+  };
+  const before = previousWindow(window);
+  const supabase = await dbClient();
+  const [included, rows] = await Promise.all([
+    includedPositionPlatforms(brandId),
+    readCitationPositions(supabase, {
+      brandId,
+      from: window.from,
+      to: window.to ?? new Date().toISOString(),
+      prevFrom: before.from,
+      regions: opts?.region ? [opts.region] : null,
+      byPrompt: true,
+    }),
+  ]);
+  if (!included) return {};
+  return citationPositionsByPrompt(rows, new Set(included.map((p) => p.id)));
+}
+
+/**
+ * Each prompt's AI Visibility Score over the period just before the window,
+ * as long, for the Visibility column's change (owner, 22 Dec 2026): the
+ * same read as the window's, over that period. Null when the read fails,
+ * so the column shows no change rather than failing the table.
+ */
+async function previousVisibilityScores(
+  brandId: string,
+  window: { from: string; to?: string },
+  region?: string,
+): Promise<Map<string, number | null> | null> {
+  const before = previousWindow(window);
+  try {
+    const summaries = await getPromptVisibilitySummaries(brandId, {
+      from: before.from,
+      to: before.to,
+      region,
+    });
+    // A prompt with no answers then is absent: it shows no change.
+    return new Map(Object.entries(summaries).map(([id, s]) => [id, s.score]));
+  } catch (err) {
+    console.error('[prompts] previous visibility read failed, no change shown:', err);
+    return null;
+  }
 }
 
 interface PositionRows {

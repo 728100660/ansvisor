@@ -7,7 +7,8 @@
  *
  * Given a parsed Cloro AI response and the prompt/brand context, this:
  *   1. Counts brand mentions in the response text
- *   2. Runs sentiment analysis (only if brand was mentioned)
+ *   2. Runs sentiment analysis: one call for the brand and the competitors
+ *      the answer names (answer-sentiment.js)
  *   3. Computes visibility metrics + competitor mentions via parseResponse
  *   4. Inserts a `prompt_results` row
  *   5. Normalizes any captured shopping_cards, then ChatGPT's inline products,
@@ -17,8 +18,8 @@
  */
 
 import supabaseAdmin from '../config/supabase.js';
-import { analyzeSentimentAI } from './ai-tracker.js';
 import { parseResponse, countBrandMentions } from './response-parser.js';
+import { answerSentiment } from './answer-sentiment.js';
 import {
   normalizeShoppingCards,
   normalizeInlineProducts,
@@ -57,17 +58,25 @@ export async function handleScraperResult({
   competitors,
 }) {
   const mentionCount = countBrandMentions(aiResponse.text, brandInfo);
-  const sentimentResult =
-    mentionCount > 0
-      ? await analyzeSentimentAI(
-          aiResponse.text,
-          brandInfo.brandName,
-          brandInfo.domains,
-          brandInfo.aliases,
-        )
-      : { sentiment: 'neutral', confidence: 0, reason: 'Brand not mentioned' };
+  // Our brand's sentiment and each named competitor's, in one model call;
+  // neutral with no model asked when the answer names none of them or staff
+  // turned the brand's sentiment off. A failed analysis is saved neutral, and
+  // counted (answer-sentiment.js).
+  const { sentimentResult, rivalSentiments } = await answerSentiment({
+    text: aiResponse.text,
+    brandId,
+    brandInfo,
+    competitors,
+    mentionCount,
+  });
 
-  const metrics = parseResponse(aiResponse, brandInfo, sentimentResult.sentiment, competitors);
+  const metrics = parseResponse(
+    aiResponse,
+    brandInfo,
+    sentimentResult.sentiment,
+    competitors,
+    rivalSentiments,
+  );
 
   const { data: inserted, error } = await supabaseAdmin
     .from('prompt_results')
@@ -128,7 +137,7 @@ export async function handleScraperResult({
  * (lib/demo) are stored in exactly the shape tracking stores.
  *
  * @param {object} args
- * @param {{ text: string, citations: Array, model: string, shopping_cards?: Array, inline_products?: Array, search_queries?: Array }} args.aiResponse
+ * @param {{ text: string, citations: Array, model: string, shopping_cards?: Array, inline_products?: Array, search_queries?: Array, follow_up_questions?: string[] }} args.aiResponse
  * @param {string} args.scraperId
  * @param {string} args.promptId
  * @param {string} args.brandId
@@ -145,9 +154,15 @@ export function resultRow({ aiResponse, scraperId, promptId, brandId, region, tr
     citations: aiResponse.citations,
     mention_count: metrics.mentionCount,
     citation_count: metrics.citationCount,
+    citation_position: metrics.citationPosition ?? null,
     sentiment: metrics.sentiment,
     visibility_score: metrics.visibilityScore,
     model_used: aiResponse.model,
+    // The entities the answer names (#3533); null when it named none.
+    answer_entities:
+      Array.isArray(aiResponse.entities) && aiResponse.entities.length > 0
+        ? aiResponse.entities
+        : null,
     region: region ?? null,
     tracking_run_id: trackingRunId,
     competitor_mentions: metrics.competitorMentions,
@@ -156,6 +171,11 @@ export function resultRow({ aiResponse, scraperId, promptId, brandId, region, tr
     shopping_cards: aiResponse.shopping_cards ?? [],
     inline_products: aiResponse.inline_products ?? [],
     search_queries: Array.isArray(aiResponse.search_queries) ? aiResponse.search_queries : [],
+    // ChatGPT's suggested follow-up questions (#3530); null when it gave none.
+    follow_up_questions:
+      Array.isArray(aiResponse.follow_up_questions) && aiResponse.follow_up_questions.length > 0
+        ? aiResponse.follow_up_questions
+        : null,
   };
 }
 

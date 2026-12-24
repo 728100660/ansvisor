@@ -7,7 +7,7 @@ import { UpgradeDialogContext } from '@/components/providers/upgrade-gate';
 
 /**
  * A new brand on a read-only workspace (plan not active), also when the page
- * is opened directly: the second step's Continue, which creates the brand,
+ * is opened directly: the first step's Continue, which creates the brand,
  * opens the upgrade dialog and creates nothing. On an active plan it creates
  * the brand.
  */
@@ -18,6 +18,12 @@ const brandActions = vi.hoisted(() => ({
   updateBrand: vi.fn(),
 }));
 vi.mock('@/lib/actions/brand', () => brandActions);
+// Pitch projects (00677): none offered unless a test says so.
+const pitchRoom = vi.hoisted(() => ({ get: vi.fn(async () => null as unknown) }));
+vi.mock('@/lib/actions/pitch-projects', () => ({ getPitchRoom: pitchRoom.get }));
+// The page's address: ?pitch=1 is New pitch project.
+const search = vi.hoisted(() => ({ params: new URLSearchParams() }));
+vi.mock('next/navigation', () => ({ useSearchParams: () => search.params }));
 vi.mock('@/lib/actions/brand-domain', () => ({ syncDomains: vi.fn() }));
 vi.mock('@/lib/actions/topic', () => ({ createTopics: vi.fn() }));
 const promptActions = vi.hoisted(() => ({ getPromptCapacity: vi.fn(), savePromptSet: vi.fn() }));
@@ -119,11 +125,10 @@ const clickButton = (label: string) =>
   );
 const clickContinue = () => clickButton('Continue');
 
-/** Fills the first step and goes on to the second, which creates the brand. */
+/** Fills the first step, whose Continue creates the brand. */
 async function reachCreate() {
   await type('brandName', 'Acme');
   await type('website', 'acme.com');
-  await clickContinue();
 }
 
 describe('the new brand page', () => {
@@ -175,6 +180,8 @@ describe('the new brand page', () => {
     expect(suggestTopics.mock.calls[0][0].siteType).toBeUndefined();
     await clickButton('Looks good');
     expect(generatePromptsFromTopics.mock.calls[0][0]).toMatchObject({ siteType: 'ecommerce' });
+    // Mixed, as on sign-up: a third of each funnel stage (owner, 11 Dec 2026).
+    expect(generatePromptsFromTopics.mock.calls[0][2]).toEqual({ stage: 'balanced' });
   });
 
   it('goes on to the topics when the detection fails', async () => {
@@ -191,16 +198,36 @@ describe('the new brand page', () => {
   });
 });
 
-describe("the new brand page's market step", () => {
-  async function reachMarket(website: string) {
+describe("the new brand page's market, on its first step", () => {
+  async function fill(website: string) {
     await type('brandName', 'Acme');
     await type('website', website);
-    await clickContinue();
   }
+  const tabs = () => [...container.querySelectorAll('[data-slot="setup-steps"] > li')];
+  const currentTab = () => tabs().findIndex((li) => li.getAttribute('aria-current') === 'step');
+
+  it('asks for it between the website and the description, one step of four', async () => {
+    await render(false);
+    const fields = [...container.querySelectorAll('label[for]')].map((l) => l.getAttribute('for'));
+    expect(fields).toEqual(['brandName', 'website', 'region', 'language', 'description']);
+    // The named step tabs, as on the first brand's setup.
+    expect(tabs().map((li) => li.textContent)).toEqual([
+      '1Brand',
+      '2Topics',
+      '3Prompts',
+      '4Competitors',
+    ]);
+    // Continue waits for the name and the website.
+    const cont = () =>
+      [...container.querySelectorAll('button')].find((b) => b.textContent === 'Continue')!;
+    expect(cont().disabled).toBe(true);
+    await fill('acme.com');
+    expect(cont().disabled).toBe(false);
+  });
 
   it("starts on the region and language of the website's country ending", async () => {
     await render(false);
-    await reachMarket('www.lacoste.com.tr');
+    await fill('www.lacoste.com.tr');
     expect(container.textContent).toContain('Türkiye');
     expect(container.textContent).toContain('Turkish (tr)');
     await clickContinue();
@@ -211,23 +238,37 @@ describe("the new brand page's market step", () => {
 
   it('keeps the United States and English for a generic ending', async () => {
     await render(false);
-    await reachMarket('acme.com');
+    await fill('acme.com');
     expect(container.textContent).toContain('United States');
     expect(container.textContent).toContain('English (en)');
+    // Under Language: the prompts' language, not the app's (owner, 12 Dec 2026).
+    expect(container.textContent).toContain(
+      'The language your prompts are asked in. Pick the one your customers use with AI.',
+    );
     await clickContinue();
     expect(brandActions.createBrand).toHaveBeenCalledWith(
       expect.objectContaining({ region: 'US', language: 'en' }),
     );
   });
 
-  it('follows a website changed on the way back', async () => {
+  it('follows the website as it changes', async () => {
     await render(false);
-    await reachMarket('www.lacoste.com.tr');
-    await clickButton('Back');
+    await fill('www.lacoste.com.tr');
     await type('website', 'acme.de');
-    await clickContinue();
     expect(container.textContent).toContain('Germany');
     expect(container.textContent).toContain('German (de)');
+  });
+
+  it('comes back to it from the topics, the tabs following', async () => {
+    suggestTopics.mockResolvedValue({ topics: ['Coffee'] });
+    await render(false);
+    await fill('acme.com');
+    await clickContinue();
+    expect(container.textContent).toContain('Looks good');
+    expect(currentTab()).toBe(1);
+    await clickButton('Back');
+    expect(container.querySelector('#region')).not.toBeNull();
+    expect(currentTab()).toBe(0);
   });
 });
 
@@ -291,6 +332,18 @@ describe("the new brand page's prompts step", () => {
     await clickContinue();
     const { prompts } = promptActions.savePromptSet.mock.calls[0][0];
     expect(prompts.map((p: { text: string }) => p.text)).toEqual(['best coffee beans']);
+  });
+
+  it('keeps the prompts on Back → Looks good with the same topics, writing none again (owner, 12 Dec 2026)', async () => {
+    const { createTopics } = await import('@/lib/actions/topic');
+    await reachPrompts();
+    await act(async () => boxes()[1].click());
+    await clickButton('Back');
+    await clickButton('Looks good');
+    expect(generatePromptsFromTopics).toHaveBeenCalledOnce();
+    expect(createTopics).toHaveBeenCalledOnce();
+    expect(container.textContent).toContain('1 of 2 prompts ticked');
+    expect([...boxes()].map((b) => b.getAttribute('aria-checked'))).toEqual(['true', 'false']);
   });
 
   it('cannot continue with nothing ticked', async () => {
@@ -391,6 +444,16 @@ describe("an online store's product feed step", () => {
     expect(container.textContent).toContain(
       'Prices, stock and your products in AI shopping answers from day one.',
     );
+    // The feed is a fifth named step, the current one.
+    const tabs = [...container.querySelectorAll('[data-slot="setup-steps"] > li')];
+    expect(tabs.map((li) => li.textContent?.replace(/^\d/, ''))).toEqual([
+      'Brand',
+      'Topics',
+      'Prompts',
+      'Competitors',
+      'Product feed',
+    ]);
+    expect(tabs[4].getAttribute('aria-current')).toBe('step');
     expect(tracking.triggerTrackingCheck).not.toHaveBeenCalled();
     await type('feedUrl', feedUrl);
     await clickButton('Add feed & start tracking');
@@ -455,5 +518,67 @@ describe("the new brand page's landing", () => {
     triggerTrackingCheck.mockRejectedValue(new Error('queue down'));
     await finish();
     expect(push).toHaveBeenCalledWith('/dashboard');
+  });
+});
+
+describe('the new brand page as a pitch project (00677)', () => {
+  beforeEach(() => {
+    search.params = new URLSearchParams('pitch=1');
+    pitchRoom.get.mockReset().mockResolvedValue({
+      limits: { atOnce: 3, perMonth: 10 },
+      usage: { running: 2, startedThisMonth: 7 },
+      refusal: null,
+    });
+  });
+  afterEach(() => {
+    search.params = new URLSearchParams();
+  });
+
+  it('says what a pitch is and what is left, and creates it as one', async () => {
+    await render(false);
+    expect(container.querySelector('h1')?.textContent).toBe('New pitch project');
+    expect(container.querySelector('[data-slot="pitch-info"]')?.textContent).toContain(
+      "Runs for 7 days and doesn't use your plan's brands or prompts.",
+    );
+    expect(container.querySelector('[data-slot="pitch-room"]')?.textContent).toBe(
+      '2 of 3 pitch projects running · 7 of 10 started this month',
+    );
+    await reachCreate();
+    await clickContinue();
+    expect(brandActions.createBrand).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'Acme', pitch: true }),
+    );
+  });
+
+  it('says a website pitched in the last 90 days under the field, and keeps Continue off', async () => {
+    brandActions.createBrand.mockResolvedValueOnce({
+      error: 'refused',
+      code: 'pitch_refused',
+      reason: 'pitched_recently',
+    });
+    await render(false);
+    await reachCreate();
+    await clickContinue();
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+      'acme.com had a pitch project in the last 90 days. Convert that one, or add it as a brand.',
+    );
+    const next = [...container.querySelectorAll('button')].find(
+      (b) => b.textContent === 'Continue',
+    );
+    expect(next?.disabled).toBe(true);
+  });
+
+  it('keeps Continue off when all pitches are running', async () => {
+    pitchRoom.get.mockResolvedValue({
+      limits: { atOnce: 3, perMonth: 10 },
+      usage: { running: 3, startedThisMonth: 7 },
+      refusal: 'running_full',
+    });
+    await render(false);
+    await reachCreate();
+    const next = [...container.querySelectorAll('button')].find(
+      (b) => b.textContent === 'Continue',
+    );
+    expect(next?.disabled).toBe(true);
   });
 });

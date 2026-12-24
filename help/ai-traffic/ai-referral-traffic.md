@@ -1,17 +1,17 @@
 ---
-title: AI Referral Traffic page
+title: AI Traffic & Revenue page
 route: /dashboard/traffic
-keywords: [ai referral traffic, ai traffic analytics, ai visits, chatgpt visits, referral trend, ai revenue, revenue from ai, demand from ai]
+keywords: [provisional google clicks, search console 24 hours, hubspot deals won, deals on the revenue card, ai traffic and revenue, traffic metric row arrows, card stripe colour, ai referral traffic, ai traffic analytics, ai visits, chatgpt visits, referral trend, ai revenue, revenue from ai, demand from ai]
 synonyms: [traffic from ai, visitors from chatgpt, ai referrals, ai sessions, sales from ai, orders from ai, purchase revenue from ai]
 plan: all
-updated: 2026-12-08
+updated: 2026-12-23
 last_checked: 2026-11-30
 owner: Cihan
 app_version: 0.3.0
 approved: true
 sources: [docs/guides/ai-traffic-analytics.mdx]
 ---
-**AI Referral Traffic** in the sidebar opens the **AI Traffic Analytics** page. It measures real visits to your site from AI assistants, what those visits are worth, and whether AI is changing your Google traffic. Most analytics tools count these visits as direct or referral traffic; Ansvisor tells each assistant apart.
+**AI Traffic & Revenue** in the sidebar (called AI Referral Traffic until December 2026) opens the page that measures real visits to your site from AI assistants, what those visits are worth, and whether AI is changing your Google traffic. Most analytics tools count these visits as direct or referral traffic; Ansvisor tells each assistant apart.
 
 ## The tabs
 
@@ -19,7 +19,7 @@ The page has six tabs under its header. The one open is kept in the page's addre
 
 - **Overview**: the Data sources strip, the summary line, the cards, the trend, **Platform Breakdown** and **Referrals by Platform**.
 - **Pages**: **Top Landing Pages** and the pages by status.
-- **Conversions**: where AI visitors convert, and the AI-sourced pipeline.
+- **Revenue ledger**: every order, form and deal from AI visits, then where AI visitors convert and the AI-sourced pipeline.
 - **Google Search**: the Search Console tables.
 - **AI bots**: which AI bots read your site.
 - **Visits**: **Recent AI Referral Visits**.
@@ -36,7 +36,7 @@ Each figure is compared with the period of the same length just before. Below 30
 
 - **One visit per session**: a reload, or a further link from the same answer, continues the visit. The visits card gives the pageviews beside the visits.
 - **Snippet or Google Analytics, never both**: on days the tracking snippet sent any visit, the page counts the snippet's; on other days, Google Analytics'. The visits card says how many days came from Google Analytics.
-- **Recent AI Referral Visits**, on the **Visits** tab, shows only the snippet's visits, one row per visit. Search it by address and filter by platform.
+- **Recent AI Referral Visits**, on the **Visits** tab, shows only the snippet's visits, one row per visit. Its search button (**Search by URL or path**) opens a box to search it by address; filter it by platform.
 - **No snippet, no zero**: until the tracking snippet is seen on your site, the page says **Tracking code not detected** and how to add it, rather than showing 0 visits. Chat and the MCP tools say the same.
 
 ## Summary line and cards
@@ -47,7 +47,9 @@ One or two sentences above the cards sum up the range. Each fact appears only wh
 - **AI-referred visits**, with the change on the previous period;
 - **Top platform** and **Platforms**;
 - **AI share of traffic**, **Engaged visits** and **Key events from AI**, which need Google Analytics;
-- **Google clicks**, which needs Search Console. Google reports about two days late, so 24h and 7d show its latest reported days.
+- **Google clicks**, from Search Console: 24h shows Google's latest 24 hours, 7d its latest days. Ones Google is still counting say **provisional** and refresh every three hours.
+
+The cards sit on one row, as on **Visibility**. As many as fit show at once; the round black arrows at the row's ends slide to the rest. A thin line on each card's top shows its change: green better, orange worse, yellow held. A card with no comparison, or a **Low sample**, has a blue-grey line.
 
 ## AI revenue or Demand from AI
 
@@ -58,6 +60,10 @@ The first card shows what AI visits are worth, from one source at a time:
 3. **Demand from AI**, with no revenue anywhere: your conversions from AI visits by type when conversions are on, otherwise Google Analytics key events. The rate is compared with Google organic.
 
 A range with no purchases says so; it isn't a missing number. Below 30 AI sessions (or 5 orders) in either period, the change is left out.
+
+## HubSpot deals on the first card
+
+With HubSpot connected (on plans with CRM integrations), the first card adds a line for the deals of AI-sourced contacts won in the range, with their amounts: **HubSpot: 3 deals won · $12,400**. Deals are never added to the revenue above it.
 
 ## Revenue from AI
 
@@ -86,10 +92,10 @@ AI Overviews and AI Mode clicks are part of Google organic clicks, and Google do
 
 ## Where AI visitors convert
 
-On the **Conversions** tab, with Google Analytics connected, two tables show what AI visits bring:
+On the **Revenue ledger** tab, below the ledger, with Google Analytics connected, two tables show what AI visits bring. The tag beside the title says **From Google Analytics**, or **Needs Google Analytics** until it's connected; Search Console sections do the same.
 
 - **Top converting pages from AI**: landing pages ranked by key events from AI visits, or by revenue when the property reports it, with the best platform.
-- **Which answers bring buyers**: the topics of your tracked prompts whose answers cite those converting pages, by AI platform.
+- **Topics citing converting pages**: the topics of your tracked prompts whose answers cite those converting pages, by AI platform. A page's key events count in every topic that cites it, so the rows don't add up: the totals are in the pages table.
 
 A range with fewer than 30 AI visits uses the last 30 days here, and says so.
 
@@ -105,4 +111,4 @@ ChatGPT, Perplexity, Claude, Gemini, Copilot, Grok, DeepSeek, Meta AI, You.com, 
 
 Every Monday, your weekly summary shows each brand's AI visits for the week before and the change, if the brand had AI visits that week or the one before. It's one e-mail with all your brands and your other weekly e-mails.
 
-Each person picks **Every Monday** or **Off** for it under **Your e-mails** in **Settings › Notifications**, for all their brands or one brand apart. People outside the workspace get an e-mail of its own: AI visits with the change, the top platform, the summary line, visits by day and platform, and the top changes. An Admin sets it for people outside the workspace under the brand; they don't get it while the brand's Daily Pulse is **Off**. The e-mail is on Ansvisor Cloud only.
+Each person picks **Every Monday** or **Off** for it under **Your e-mails** in **Settings › Notifications**, for all their brands or one brand apart. People outside the workspace get an e-mail of its own: AI visits with the change, the top platform, the summary line, visits by day and platform, and the top changes. An Admin sets it for people outside the workspace under the brand; they don't get it while the brand's Daily Pulse is **Off**. The e-mail is on Ansvisor Cloud only, for paying workspaces, not during a free trial.

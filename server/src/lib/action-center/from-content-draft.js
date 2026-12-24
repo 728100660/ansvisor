@@ -17,8 +17,9 @@ import { resolveBrandSources } from './sources.js';
 import { planTasks } from './tasks/plan.js';
 import { brandLanguage } from './brand-language.js';
 import { brandNoOf } from './action-code.js';
+import { acceptedOnCreate } from './accepted.js';
 
-export const CONTENT_DRAFT_ACTION_KIND = 'content_draft';
+const CONTENT_DRAFT_ACTION_KIND = 'content_draft';
 
 const ACTIVE = ['new', 'in_progress', 'on_hold'];
 const KPI_KEYS = ['ai_visibility', 'citations', 'mentions'];
@@ -32,7 +33,7 @@ function httpError(message, status) {
 }
 
 /** One action per draft: sending it again finds the one still open. */
-export function contentDraftDedupKey(draftId) {
+function contentDraftDedupKey(draftId) {
   return `${CONTENT_DRAFT_ACTION_KIND}:${draftId}`;
 }
 
@@ -109,6 +110,7 @@ export async function sendContentDraftToActionCenter(brandId, { draftId, userId 
   const { data: action, error } = await supabaseAdmin
     .from('actions')
     .insert({
+      ...acceptedOnCreate(userId),
       brand_id: brandId,
       category,
       kind: CONTENT_DRAFT_ACTION_KIND,

@@ -21,6 +21,10 @@ let removedTopics: string[] = [];
 let categories: (string | undefined)[] = [];
 /** Each added prompt's source (prompts.source_data, 00525), in order. */
 let sources: unknown[] = [];
+/** Each added prompt's funnel stage (prompts.funnel_stage, 00610), in order. */
+let stages: unknown[] = [];
+/** Suggestions written for a funnel stage (00608), by id: their stage. */
+let stagedRows: Record<string, string> = {};
 /** Suggestions drawn from the catalog, by id: their source_data. */
 let catalogRows: Record<string, unknown> = {};
 /** ChatGPT Business Hub suggestions (00527), by id: their topic name. */
@@ -34,6 +38,15 @@ let links: { topicId: string; ids: string[] }[] = [];
 const GENERATED_AT = '2026-11-09T08:00:00+00:00';
 
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
+// Without a pick, a prompt is tracked on every platform the plan includes.
+vi.mock('@/lib/guards/plan-guard', () => ({ getOrgPlan: vi.fn(async () => PLANS_GROWTH) }));
+vi.mock('@/lib/prompt-writes', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/prompt-writes')>()),
+  getBrandContext: vi.fn(async () => ({ organizationId: 'o1', region: 'US' })),
+}));
+const PLANS_GROWTH = vi.hoisted(() => ({
+  limits: { allowedScrapers: ['chatgpt-web'], allowedModels: [] },
+}));
 vi.mock('@/config/api', () => ({ API_BASE_URL: 'http://server' }));
 
 vi.mock('@/lib/supabase/server', () => ({
@@ -53,6 +66,7 @@ vi.mock('@/lib/supabase/server', () => ({
           ? { topic: hubRows[id], periodEnd: null, enteredAt: GENERATED_AT }
           : (catalogRows[id] ?? null),
         generated_at: GENERATED_AT,
+        funnel_stage: stagedRows[id] ?? null,
       });
       const row = () =>
         table === 'prompt_sets' ? { id: 'ps1' } : { platforms: ['chatgpt-web'], models: [] };
@@ -120,12 +134,15 @@ vi.mock('@/lib/actions/prompt', () => ({
       text,
       category,
       sourceData,
+      funnelStage,
     }: {
       text: string;
       category?: string;
       sourceData?: unknown;
+      funnelStage?: unknown;
     }) => {
       categories.push(category);
+      stages.push(funnelStage);
       if (slotsLeft <= 0 && waitWhenFull) {
         added.push(text);
         sources.push(sourceData);
@@ -159,8 +176,10 @@ const {
   acceptSuggestion,
   dismissSuggestions,
   getPromptSuggestions,
+  keepTopicPrompts,
   refreshPromptSuggestions,
   suggestPromptsFromBusinessHub,
+  topUpPromptSuggestions,
   trackPagePrompts,
   trackSuggestions,
 } = await import('./prompt-suggestions');
@@ -176,6 +195,8 @@ beforeEach(() => {
   removedTopics = [];
   categories = [];
   sources = [];
+  stages = [];
+  stagedRows = {};
   catalogRows = {};
   hubRows = {};
   topicNames = {};
@@ -194,8 +215,22 @@ describe('trackSuggestions', () => {
     });
     expect(added).toEqual(['prompt s1', 'prompt s2', 'prompt s3']);
     expect(fetchMock).toHaveBeenCalledTimes(3);
-    // The suggestions, the prompt set, its defaults and the topics are read once, not per prompt.
-    expect(reads).toEqual(['prompt_suggestions', 'prompt_sets', 'prompts', 'topics']);
+    // The suggestions, the prompt set and the topics are read once, not per prompt; the
+    // platforms are the plan's, never another prompt's (no read of prompts).
+    expect(reads).toEqual(['prompt_suggestions', 'prompt_sets', 'topics']);
+  });
+
+  it("tracks on the platforms picked, else the plan's (owner, 23 Dec 2026)", async () => {
+    const { addPromptToSet } = await import('@/lib/actions/prompt');
+    await trackSuggestions(['s1'], { platforms: ['gemini-web'], models: [] });
+    expect(vi.mocked(addPromptToSet).mock.calls.at(-1)![0]).toMatchObject({
+      platforms: ['gemini-web'],
+    });
+    await trackSuggestions(['s2']);
+    expect(vi.mocked(addPromptToSet).mock.calls.at(-1)![0]).toMatchObject({
+      platforms: ['chatgpt-web'],
+      models: [],
+    });
   });
 
   it('stops where the plan’s prompt locations run out', async () => {
@@ -250,6 +285,20 @@ describe('trackSuggestions', () => {
     expect((await trackSuggestions(many)).error).toBeDefined();
     expect((await trackSuggestions('s1' as unknown as string[])).error).toBeDefined();
     expect(added).toEqual([]);
+  });
+});
+
+/**
+ * A prompt added from a suggestion written for a funnel stage keeps that
+ * stage (prompts.funnel_stage, 00610), with + and with Add All; one
+ * written without a stage, or with one the app doesn't know, keeps none.
+ */
+describe('adding a staged suggestion', () => {
+  it('keeps the stage it was written for, with + and with Add All', async () => {
+    stagedRows = { s1: 'choose', s2: 'learn', s3: 'bogus' };
+    await acceptSuggestion('s1');
+    await trackSuggestions(['s2', 's3', 's4']);
+    expect(stages).toEqual(['choose', 'learn', undefined, undefined]);
   });
 });
 
@@ -637,6 +686,31 @@ describe('refreshPromptSuggestions', () => {
     expect(bodies).toEqual([{ language: 'tr' }, {}]);
   });
 
+  it('asks for the funnel stage picked, and reads each suggestion’s stage', async () => {
+    fetchMock.mockResolvedValueOnce(
+      json({
+        suggestions: [
+          {
+            id: 's1',
+            brand_id: 'b1',
+            suggested_text: 'How do I pick a CRM?',
+            funnel_stage: 'learn',
+          },
+          { id: 's2', brand_id: 'b1', suggested_text: 'Best CRM tools?', funnel_stage: 'tofu' },
+          { id: 's3', brand_id: 'b1', suggested_text: 'CRM for startups' },
+        ],
+      }),
+    );
+    const result = await refreshPromptSuggestions('b1', undefined, 'balanced');
+    const calls = fetchMock.mock.calls as unknown as [string, RequestInit][];
+    expect(JSON.parse(String(calls.at(-1)![1].body))).toEqual({ stage: 'balanced' });
+    expect(result.ok && result.suggestions.map((x) => x.funnelStage)).toEqual([
+      'learn',
+      null,
+      null,
+    ]);
+  });
+
   it('says the brand needs a topic first', async () => {
     fetchMock.mockResolvedValueOnce(
       json(
@@ -677,6 +751,110 @@ describe('refreshPromptSuggestions', () => {
     });
     fetchMock.mockRejectedValueOnce(new TypeError('fetch failed'));
     expect(await refreshPromptSuggestions('b1')).toEqual({
+      ok: false,
+      failure: 'failed',
+      retryable: true,
+    });
+  });
+});
+
+/**
+ * topUpPromptSuggestions (owner, 2026-12-14): the list filled up again as it
+ * runs low. Not due comes back as `refreshed: false`; a failure as a value.
+ */
+describe('topUpPromptSuggestions', () => {
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { 'Content-Type': 'application/json' },
+    });
+
+  it('returns the list filled up, in the language picked', async () => {
+    fetchMock.mockResolvedValueOnce(
+      json({
+        refreshed: true,
+        suggestions: [{ id: 's9', brand_id: 'b1', suggested_text: 'Best GEO tools?' }],
+      }),
+    );
+    const result = await topUpPromptSuggestions('b1', 'tr');
+    const calls = fetchMock.mock.calls as unknown as [string, RequestInit][];
+    expect(calls.at(-1)![0]).toBe('http://server/api/prompts/suggestions/b1/top-up');
+    expect(JSON.parse(String(calls.at(-1)![1].body))).toEqual({ language: 'tr' });
+    expect(result.ok && result.refreshed && result.suggestions.map((x) => x.id)).toEqual(['s9']);
+  });
+
+  it('sends the stage the list last asked for was written for', async () => {
+    fetchMock.mockResolvedValueOnce(json({ refreshed: false }));
+    await topUpPromptSuggestions('b1', undefined, 'choose');
+    const calls = fetchMock.mock.calls as unknown as [string, RequestInit][];
+    expect(JSON.parse(String(calls.at(-1)![1].body))).toEqual({ stage: 'choose' });
+  });
+
+  it('says when the list was not due', async () => {
+    fetchMock.mockResolvedValueOnce(json({ refreshed: false }));
+    expect(await topUpPromptSuggestions('b1')).toEqual({ ok: true, refreshed: false });
+  });
+
+  it('returns a failure as a value, never throwing', async () => {
+    fetchMock.mockResolvedValueOnce(json({ error: 'Failed to generate suggestions' }, 500));
+    expect(await topUpPromptSuggestions('b1')).toMatchObject({ ok: false, failure: 'failed' });
+    fetchMock.mockRejectedValueOnce(new TypeError('fetch failed'));
+    expect(await topUpPromptSuggestions('b1')).toEqual({
+      ok: false,
+      failure: 'failed',
+      retryable: true,
+    });
+  });
+});
+
+/**
+ * keepTopicPrompts (owner, 2026-12-14): By topic's unticked prompts kept as
+ * suggestions. A failure comes back as a value.
+ */
+describe('keepTopicPrompts', () => {
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { 'Content-Type': 'application/json' },
+    });
+
+  it('sends the prompts and returns the suggestions kept', async () => {
+    fetchMock.mockResolvedValueOnce(
+      json({
+        added: 1,
+        alreadyTracked: 0,
+        alreadySuggested: 0,
+        suggestions: [
+          {
+            id: 'k1',
+            brand_id: 'b1',
+            suggested_text: 'Best GEO tools?',
+            topic_id: 't1',
+            funnel_stage: 'compare',
+          },
+        ],
+      }),
+    );
+    const prompts = [
+      { text: 'Best GEO tools?', topicId: 't1', topic: 'GEO', stage: 'compare' as const },
+    ];
+    const result = await keepTopicPrompts('b1', prompts);
+    const calls = fetchMock.mock.calls as unknown as [string, RequestInit][];
+    expect(calls.at(-1)![0]).toBe('http://server/api/prompts/suggestions/b1/keep');
+    expect(JSON.parse(String(calls.at(-1)![1].body))).toEqual({ prompts });
+    expect(result).toMatchObject({ ok: true, added: 1 });
+    expect(result.ok && result.suggestions[0]).toMatchObject({
+      id: 'k1',
+      suggestedText: 'Best GEO tools?',
+      funnelStage: 'compare',
+    });
+  });
+
+  it('returns a failure as a value, never throwing', async () => {
+    fetchMock.mockResolvedValueOnce(json({ error: 'Invalid request', code: 'invalid' }, 400));
+    expect(await keepTopicPrompts('b1', [{ text: 'x' }])).toMatchObject({ ok: false });
+    fetchMock.mockRejectedValueOnce(new TypeError('fetch failed'));
+    expect(await keepTopicPrompts('b1', [{ text: 'x' }])).toEqual({
       ok: false,
       failure: 'failed',
       retryable: true,

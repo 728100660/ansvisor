@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect, useCallback, useMemo, type ReactNode } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from 'react';
+import { ChartDownload } from '@/components/chart-download';
 import { getPlatformFilterItems } from './_charts';
 import { getPlatformName, movedPlatformOf, platformTableRows } from '@/lib/traffic-platforms';
 import dynamic from 'next/dynamic';
@@ -39,6 +40,11 @@ import {
 import { PagesCard } from './_pages-card';
 import { ConversionsSection } from './_conversions';
 import { AiPipelineSection } from './_ai-pipeline';
+import { RevenueLedgerSection } from './_revenue-ledger';
+import { LedgerSetupMenu } from './_ledger-setup';
+import { useLedgerSetupHidden } from './_use-ledger-setup-hidden';
+import { ChangeRevenueCard } from './_change-revenue';
+import { SurveyCard } from './_survey-card';
 import { TrafficKpis } from './_kpis';
 import { VisitListSourceNote } from './_visit-list-note';
 import { EngagedCell, KeyEventsCell, PlatformValueNote } from './_platform-value';
@@ -82,7 +88,7 @@ import { formatNumber } from '@/lib/format';
 import { visitChange } from '@/lib/traffic-change';
 import { browserStorage, readTrafficRange, writeTrafficRange } from '@/lib/traffic-range';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { CollapsedSearch } from '@/components/ui/collapsed-search';
 import {
   Select,
   SelectContent,
@@ -177,21 +183,20 @@ function TrafficFilterBar({
   isLoading: boolean;
 }) {
   const t = useTranslations('traffic');
+  const tCommon = useTranslations('common');
   const hasActiveFilters = filters.platform || filters.search;
   const platformItems = getPlatformFilterItems(platforms, t('allPlatforms'));
 
   return (
     <div className="flex flex-wrap items-center gap-3">
-      <div className="relative flex-1 min-w-[240px]">
-        <Search className="absolute start-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
-        <Input
-          type="text"
-          placeholder={t('searchPlaceholder')}
-          value={searchInput}
-          onChange={(e) => onSearchInputChange(e.target.value)}
-          className="ps-9 h-9 text-sm"
-        />
-      </div>
+      {/* A small search button that opens the field (owner, 22 Dec 2026). */}
+      <CollapsedSearch
+        label={t('searchLabel')}
+        closeLabel={tCommon('closeSearch')}
+        placeholder={t('searchPlaceholder')}
+        value={searchInput}
+        onChange={onSearchInputChange}
+      />
 
       <Select
         value={filters.platform || ''}
@@ -454,6 +459,7 @@ function TrafficPageContent({ brand }: { brand: Brand }) {
   const tCommon = useTranslations('common');
   const tVisits = useTranslations('traffic.visits');
   const tTrend = useTranslations('traffic.trend');
+  const trendChartRef = useRef<HTMLDivElement>(null);
   const tChat = useTranslations('chatPanel.suggest');
   const tChatRange = useTranslations('chatPanel.range');
   // The page opens on the member's last range, or the last 24 hours (AT-017,
@@ -537,6 +543,8 @@ function TrafficPageContent({ brand }: { brand: Brand }) {
   const [filters, setFilters] = useState<TrafficFilters>({ platform: '', search: '' });
   const [searchInput, setSearchInput] = useState(filters.search);
   const [page, setPage] = useState(0);
+  // The Revenue ledger's ways to track revenue, hidden or not for the person on the brand.
+  const ledgerSetup = useLedgerSetupHidden(brand.id);
   // The page as files (AT-015): the same range, and the visit list's filters.
   const exporter = useTrafficExport({
     brandId: brand.id,
@@ -711,14 +719,27 @@ function TrafficPageContent({ brand }: { brand: Brand }) {
     />
   );
 
-  // HubSpot's AI-sourced contacts, deals and revenue (#2140), after the conversions.
-  const pipelineSection = (
-    <AiPipelineSection
+  // The Revenue ledger (00612): what AI visitors brought, at the top of its
+  // tab, above the two cards the tab held before, which stay as they were.
+  const ledgerSection = (
+    <RevenueLedgerSection
       brandId={brand.id}
-      brandName={brand.name}
       dateWindow={dateWindow}
       rangeLabel={rangeSubLabel}
+      summary={summary}
+      ga={sourcesFailed ? null : (sources?.ga ?? null)}
+      canConnect={canManage}
+      onConnected={refreshSources}
+      conversionsEnabled={conversions !== null}
+      setupHidden={ledgerSetup.hidden}
+      onHideSetup={ledgerSetup.hide}
+      exportActions={<TableExport exporter={exporter} section="ledger" />}
     />
+  );
+
+  // HubSpot's AI-sourced contacts, deals and revenue (#2140), after the conversions.
+  const pipelineSection = (
+    <AiPipelineSection brandId={brand.id} dateWindow={dateWindow} rangeLabel={rangeSubLabel} />
   );
 
   // Pages: which answers send visitors (AT-006), in the page's range. It
@@ -875,6 +896,14 @@ function TrafficPageContent({ brand }: { brand: Brand }) {
               labelHidden
             />
             <ExportMenu exporter={exporter} />
+            {/* The Revenue ledger's … menu: shows its ways to track revenue again. */}
+            {tab === 'conversions' && (
+              <LedgerSetupMenu
+                hidden={ledgerSetup.hidden}
+                onShow={ledgerSetup.show}
+                onHide={ledgerSetup.hide}
+              />
+            )}
           </div>
         </div>
       </Tabs>
@@ -892,6 +921,7 @@ function TrafficPageContent({ brand }: { brand: Brand }) {
           <SnippetDialog
             trackingCode={brand.trackingCode}
             conversions={conversions}
+            survey={brand.surveyEnabled}
             domain={primaryDomain}
             open={codeOpen}
             onOpenChange={setCodeOpen}
@@ -918,6 +948,7 @@ function TrafficPageContent({ brand }: { brand: Brand }) {
                 <SnippetBanner
                   trackingCode={brand.trackingCode}
                   conversions={conversions}
+                  survey={brand.surveyEnabled}
                   check={
                     sources
                       ? {
@@ -960,8 +991,18 @@ function TrafficPageContent({ brand }: { brand: Brand }) {
                         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                           <div className="flex items-center gap-2">
                             <CardTitle className="font-medium text-sm">{trendTitle}</CardTitle>
+                            <ChartDownload
+                              chart={trendView === 'google' ? 'ai-vs-google' : 'ai-traffic-trend'}
+                              targetRef={trendChartRef}
+                            />
                             {trendView === 'google' && (
-                              <NeedsTag provider="google-search-console" />
+                              <NeedsTag
+                                provider="google-search-console"
+                                connected={
+                                  sources !== null &&
+                                  googleSourceStatus(sources.gsc) === 'connected'
+                                }
+                              />
                             )}
                           </div>
                           {/* By platform, or AI visits against Google clicks (AT-008, spec §3.3). */}
@@ -978,7 +1019,7 @@ function TrafficPageContent({ brand }: { brand: Brand }) {
                           </Tabs>
                         </div>
                       </CardHeader>
-                      <CardContent>
+                      <CardContent ref={trendChartRef}>
                         {trendView === 'google' ? (
                           <GoogleTrendView
                             brandId={brand.id}
@@ -1171,8 +1212,12 @@ function TrafficPageContent({ brand }: { brand: Brand }) {
 
           {tab === 'conversions' && (
             <TrafficTabPanel id="conversions">
+              {ledgerSection}
+              {/* Under the ledger: each changed page's AI revenue, 30 days before and after (00620). */}
+              <ChangeRevenueCard brandId={brand.id} />
               {conversionsSection}
               {pipelineSection}
+              <SurveyCard brand={brand} dateWindow={dateWindow} rangeLabel={rangeSubLabel} />
             </TrafficTabPanel>
           )}
 

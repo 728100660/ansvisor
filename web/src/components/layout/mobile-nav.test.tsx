@@ -38,7 +38,9 @@ const useAgentKeyStatus = vi.hoisted(() =>
 vi.mock('@/hooks/use-agent-key-status', () => ({ useAgentKeyStatus }));
 vi.mock('@/components/layout/brand-switcher', () => ({ BrandSwitcher: () => null }));
 vi.mock('@/components/layout/user-profile-nav-item', () => ({ UserProfileNavItem: () => null }));
-vi.mock('@/components/layout/theme-toggle', () => ({ ThemeToggle: () => null }));
+vi.mock('@/components/layout/theme-toggle', () => ({
+  ThemeToggle: () => <button type="button" data-testid="theme-toggle" />,
+}));
 const navConfig = vi.hoisted(() => ({ dashboardNav: [] as unknown[] }));
 vi.mock('@/config/dashboard', () => {
   const Icon = () => <svg />;
@@ -161,6 +163,19 @@ describe('MobileNav', () => {
     expect(prompts.map((a) => a.getAttribute('href'))).toEqual(['/dashboard/prompts']);
   });
 
+  it('keeps the theme at the foot of the menu, as the sidebar does, not at its top', async () => {
+    await open([]);
+    const toggles = document.querySelectorAll('[data-testid="theme-toggle"]');
+    expect(toggles).toHaveLength(1);
+    expect(toggles[0].closest('[data-slot="mobile-nav-foot-buttons"]')).not.toBeNull();
+    // After every link of the menu.
+    const links = [...document.querySelectorAll('a')];
+    const last = links[links.length - 1];
+    expect(
+      last.compareDocumentPosition(toggles[0]) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
   it('leaves hidden sections off', async () => {
     await open(['prompts', 'mentions']);
     expect(link('/dashboard/action-center')).not.toBeNull();
@@ -191,7 +206,9 @@ describe('MobileNav', () => {
       expect(mode('chat')?.getAttribute('href')).toBe('/dashboard/chat');
       expect(mode('workspace')?.getAttribute('aria-current')).toBe('true');
       expect(document.querySelector('nav a[href="/dashboard/chat"]')).toBeNull();
-      expect(document.querySelector('[data-nav-group="Analytics"]')?.textContent).toBe('Analytics');
+      expect(document.querySelector('[data-nav-group="Analytics"]')?.textContent).toBe(
+        'Analytics & Data',
+      );
       expect(document.querySelector('[data-nav-group-hint="Analytics"]')?.textContent).toBe(
         'Track · measure · discover',
       );

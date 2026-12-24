@@ -26,6 +26,8 @@ import {
 import { RemovedNote } from '@/components/action-center/removed-note';
 import { LowConfidenceTag } from '@/components/action-center/low-confidence-tag';
 import { useUpgradeGate } from '@/components/providers/upgrade-gate';
+import { WentLiveDialog, useMarkLive } from '@/components/action-center/went-live-dialog';
+import { liveChangeTypeOf, livePageOf, liveTargetPrompts } from '@/lib/action-center/went-live';
 import { Badge } from '@/components/ui/badge';
 import {
   DropdownMenu,
@@ -68,7 +70,7 @@ import {
   type ActionTask,
 } from '@/lib/actions/action-center';
 import type { TeamMember } from '@/lib/actions/team';
-import type { VolumeEstimate } from '@/lib/volume-estimate';
+import type { DemandLevel } from '@/lib/prompt-demand';
 import { DismissReasonDialog } from './dismiss-reason-dialog';
 import {
   ACTION_STATUSES,
@@ -101,10 +103,14 @@ import {
 import { OpportunityContext } from './opportunity-context';
 import { useActionExport } from './action-export-buttons';
 import { RunAgentPopover, useCanRunAgent } from './run-agent-button';
+import { DoItForMeButton } from './do-it-for-me';
 import { SupportingSignals } from './supporting-signals';
 import { AffectedTab } from './affected-tab';
+import { TopicTargetsSummary, useActionTargets } from './topic-targets';
+import { ProofCard } from './proof-card';
+import { ActionResultSection } from './action-result-section';
 import { affectedCounts, affectedTotal, type Affected } from '@/lib/action-center/affected';
-import { useActionStory } from './use-action-story';
+import { useActionStory, useAffectedDemand } from './use-action-story';
 import { goalDatePassed, type ActionStory } from '@/lib/action-center/story';
 import { ImproveContext } from './improve-context';
 import { TopicGapContext } from './topic-gap-context';
@@ -127,7 +133,9 @@ import {
   type TaskSendOptions,
   useMissingText,
 } from './task-detail';
-import { hasActiveWebhook, sendActionTask } from '@/lib/actions/action-task-send';
+import { getTaskWebhook, sendActionTask } from '@/lib/actions/action-task-send';
+import type { WorkflowDestination } from '@/lib/content/workflow-destination';
+import { TaskWebhookDialog } from './task-webhook-dialog';
 import { useUserRole } from '@/hooks/use-user-role';
 import { checkActionTask } from '@/lib/actions/action-task-check';
 import { getActionDrafts, startDraftFromAction } from '@/lib/actions/content-drafts';
@@ -232,18 +240,22 @@ export function ActionDrawer({
   const [checking, setChecking] = useState<string | null>(null);
   // Dismissed from the status select: why, first (learning A5).
   const [dismissing, setDismissing] = useState(false);
+  // Completing asks when its change went live (Proof Engine PR 2).
+  const [goingLive, setGoingLive] = useState(false);
+  const [liveBusy, setLiveBusy] = useState(false);
+  const markLive = useMarkLive(brandId);
   // The drafts written for the action's writing tasks (CE-022), once read.
   const [drafts, setDrafts] = useState<ActionDraft[]>([]);
 
-  // Whether a task can go to the brand's webhook (AC-004). Best effort: no
-  // answer is no button.
-  const [webhookReady, setWebhookReady] = useState(false);
+  // Whether a task can go to the brand's webhook (AC-004), and its host for
+  // the question first (UX-02). Best effort: no answer is no button.
+  const [webhook, setWebhook] = useState<WorkflowDestination | null>(null);
   const { canManage } = useUserRole();
   useEffect(() => {
     let cancelled = false;
-    hasActiveWebhook(brandId).then(
-      (ready) => {
-        if (!cancelled) setWebhookReady(ready);
+    getTaskWebhook(brandId).then(
+      (destination) => {
+        if (!cancelled) setWebhook(destination);
       },
       () => undefined,
     );
@@ -251,6 +263,8 @@ export function ActionDrawer({
       cancelled = true;
     };
   }, [brandId]);
+  // The task Send to webhook asks about: it goes only on Send.
+  const [askingSend, setAskingSend] = useState<{ taskId: string; text: string } | null>(null);
 
   // Traceability: a signal card jumps to the Signals page with that signal's
   // drawer open — the evidence must be one click from the action it created.
@@ -320,12 +334,17 @@ export function ActionDrawer({
   // Its written title, "why" and goal in the reader's language (LOC-010).
   const shownAction = useActionAiText([action]);
 
-  const { affected, volumes, story, ready } = useActionStory(
-    brandId,
-    action,
-    detail?.signals ?? null,
-    detail?.entities ?? null,
-  );
+  // A topic action's prompts per topic, their visibility and pages (AC maturity PR 1).
+  const targets = useActionTargets(brandId, action);
+
+  const {
+    affected,
+    story,
+    ready: storyReady,
+  } = useActionStory(action, detail?.signals ?? null, detail?.entities ?? null);
+  // Each affected prompt's Demand level; the exports wait for it.
+  const { demand, details: demandDetails, read: demandRead } = useAffectedDemand(brandId, affected);
+  const ready = storyReady && demandRead;
 
   if (!action) return null;
   const texts = actionTexts(shownAction(action), tTexts);
@@ -542,14 +561,14 @@ export function ActionDrawer({
                 // A content task, unless the action itself came from Content.
                 content: task.details?.type === 'content' && !opportunityId,
                 // The webhook is for admins and managers, as the server allows it.
-                webhook: canManage && webhookReady,
+                webhook: canManage && webhook?.ready === true,
+                // The webhook sets off an outside workflow: it asks first (UX-02).
                 onSend: guard(
-                  (to: 'content' | 'webhook') =>
-                    void sendTask(
-                      task.id,
-                      taskText(task, tTasks, singleTargetName(action.payload)),
-                      to,
-                    ),
+                  (to: 'content' | 'webhook') => {
+                    const text = taskText(task, tTasks, singleTargetName(action.payload));
+                    if (to === 'webhook') setAskingSend({ taskId: task.id, text });
+                    else void sendTask(task.id, text, to);
+                  },
                   { action: tActions('sendTasks') },
                 ),
               }}
@@ -613,6 +632,53 @@ export function ActionDrawer({
           }
         />
       )}
+      {action && (
+        <WentLiveDialog
+          open={goingLive}
+          onOpenChange={setGoingLive}
+          busy={liveBusy}
+          defaults={{
+            changeType: liveChangeTypeOf(
+              (detail?.tasks ?? []).map((task) => task.details?.type ?? null),
+            ),
+            url: livePageOf(
+              detail?.entities,
+              (detail?.tasks ?? []).map((task) => task.details?.url ?? null),
+            ),
+            targetPrompts: liveTargetPrompts(
+              action.payload,
+              detail?.entities,
+              targets?.promptCount,
+            ),
+          }}
+          onSkip={() => {
+            setGoingLive(false);
+            void changeField({ status: 'completed' }, () =>
+              updateActionStatus(brandId, action.id, 'completed'),
+            );
+          }}
+          onStart={async (input) => {
+            setLiveBusy(true);
+            const measured = await markLive(action.id, input);
+            setLiveBusy(false);
+            if (!measured) return;
+            setGoingLive(false);
+            void changeField({ status: 'completed' }, () =>
+              updateActionStatus(brandId, action.id, 'completed'),
+            );
+          }}
+        />
+      )}
+      <TaskWebhookDialog
+        open={askingSend !== null}
+        host={webhook?.host ?? null}
+        onCancel={() => setAskingSend(null)}
+        onConfirm={() => {
+          const asked = askingSend;
+          setAskingSend(null);
+          if (asked) void sendTask(asked.taskId, asked.text, 'webhook');
+        }}
+      />
       <SheetContent
         style={sheetSize.style}
         className={cn(
@@ -625,7 +691,8 @@ export function ActionDrawer({
         <SheetHeader className="border-b px-6 pt-3 pb-4 pe-12 min-[760px]:pe-36">
           {/* One quiet line (UX: drawer mockup 1): kind, priority and the
               action's number; Run agent, Copy Data, Export and its previous
-              number sit in the ⋯ menu, so the title comes first. */}
+              number sit in the ⋯ menu, so the title comes first. Do it for me
+              sits beside it, on an action a ready-made agent fits. */}
           <div className="flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
             <Badge variant="outline" className="text-[10px]">
               {tCategories(action.category)}
@@ -661,7 +728,7 @@ export function ActionDrawer({
               title={texts.title}
               detail={ready ? detail : null}
               affected={affected}
-              volumes={volumes}
+              demand={demand}
               story={story}
             />
           </div>
@@ -733,12 +800,15 @@ export function ActionDrawer({
               value={action.status}
               onValueChange={guard(
                 (value: string | null) =>
-                  // Dismissing asks why first (learning A5).
+                  // Dismissing asks why first (learning A5); completing, when
+                  // its change went live, so it can be measured.
                   value === 'dismissed'
                     ? setDismissing(true)
-                    : void changeField({ status: value as ActionStatus }, () =>
-                        updateActionStatus(brandId, action.id, value as ActionStatus),
-                      ),
+                    : value === 'completed' && action.status !== 'completed'
+                      ? setGoingLive(true)
+                      : void changeField({ status: value as ActionStatus }, () =>
+                          updateActionStatus(brandId, action.id, value as ActionStatus),
+                        ),
                 { action: tActions('changeActionStatus') },
               )}
               items={ACTION_STATUSES.map((status) => ({
@@ -902,6 +972,20 @@ export function ActionDrawer({
               </div>
             ) : tab === 'overview' || (tab === 'tasks' && tasksBeside) ? (
               <>
+                {/* What its shipped change did (Proof Engine PR 3): the outcome first. */}
+                {detail.proof && (
+                  <>
+                    <ProofCard proof={detail.proof} revenue={detail.proofRevenue ?? null} />
+                    <Separator />
+                  </>
+                )}
+                {/* A closed action's result, as History's drawer showed it (unified work). */}
+                {(action.status === 'completed' || action.status === 'dismissed') && (
+                  <>
+                    <ActionResultSection brandId={brandId} actionId={action.id} />
+                    <Separator />
+                  </>
+                )}
                 {(play || startNow) && (
                   <>
                     {play ? <PlaySection play={play}>{startNowBlock}</PlaySection> : startNowBlock}
@@ -940,6 +1024,12 @@ export function ActionDrawer({
                         />
                       ) : null}
                     </section>
+                    <Separator />
+                  </>
+                )}
+                {targets && targets.topics.length > 0 && (
+                  <>
+                    <TopicTargetsSummary targets={targets} onShowAll={() => setTab('affected')} />
                     <Separator />
                   </>
                 )}
@@ -1096,7 +1186,7 @@ export function ActionDrawer({
                 ) : null}
               </>
             ) : tab === 'affected' && affected ? (
-              <AffectedTab affected={affected} volumes={volumes} />
+              <AffectedTab affected={affected} demand={demandDetails} targets={targets} />
             ) : tab === 'tasks' && !tasksBeside ? (
               tasksSection(detail)
             ) : tab === 'signals' ? (
@@ -1518,14 +1608,14 @@ function ActionMoreMenu({
   title,
   detail,
   affected,
-  volumes,
+  demand,
   story,
 }: {
   action: ActionItem;
   title: string;
   detail: ActionDetail | null;
   affected: Affected | null;
-  volumes: Map<string, VolumeEstimate> | null;
+  demand: Map<string, DemandLevel> | null;
   story: ActionStory | null;
 }) {
   const t = useTranslations('actionCenter.actionsPage');
@@ -1535,12 +1625,15 @@ function ActionMoreMenu({
   const { isLocked, openUpgrade } = useUpgradeGate();
   const canRunAgent = useCanRunAgent(action);
   const [picking, setPicking] = useState(false);
+  const pick = useCallback(() => setPicking(true), []);
   const anchor = useRef<HTMLButtonElement>(null);
-  const exports = useActionExport({ action, detail, affected, volumes, story });
+  const exports = useActionExport({ action, detail, affected, demand, story });
   const previous = previousActionCode(action);
 
   return (
-    <div className="ms-auto">
+    <div className="ms-auto flex items-center gap-1.5">
+      {/* One click for a ready-made agent; with none for the action's type, Run agent below. */}
+      <DoItForMeButton action={action} title={title} onNoFit={pick} />
       <DropdownMenu>
         <DropdownMenuTrigger
           ref={anchor}

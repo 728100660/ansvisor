@@ -18,6 +18,9 @@ const PENDING = {
 };
 /** The pending row the delivery finds; a test may swap it. */
 let pending = PENDING;
+/** The brand row it reads; a test may swap it. */
+const BRAND = { id: 'brand-1', name: 'Acme' };
+let brandRow = BRAND;
 
 // What happened, in order: the tables read, the pending rows deleted, the
 // answers handled.
@@ -48,7 +51,7 @@ vi.mock('../config/supabase.js', () => ({
                 ? { text: 'best crm for startups' }
                 : null,
         }),
-        single: async () => ({ data: { id: 'brand-1', name: 'Acme' } }),
+        single: async () => ({ data: brandRow }),
         then: (resolve, reject) => Promise.resolve({ data: [], error: null }).then(resolve, reject),
       };
       return chain;
@@ -63,6 +66,13 @@ vi.mock('../lib/cloro-scraper.js', async (importOriginal) => ({
   submitPromptTask: (...a) => submitPromptTask(...a),
 }));
 const handleScraperResult = vi.fn();
+// The empty cells kept for the same-day catch-up (00692).
+const recordMiss = vi.fn(async () => {});
+vi.mock('../lib/tracking-misses.js', async (importOriginal) => ({
+  ...(await importOriginal()),
+  recordMiss: (...a) => recordMiss(...a),
+}));
+const missReasons = () => recordMiss.mock.calls.map(([cell]) => [cell.platform, cell.reason]);
 vi.mock('../lib/cloro-result-handler.js', () => ({
   handleScraperResult: (...a) => handleScraperResult(...a),
 }));
@@ -104,6 +114,7 @@ afterAll(() => {
 beforeEach(() => {
   events.length = 0;
   pending = PENDING;
+  brandRow = BRAND;
   submitPromptTask.mockReset().mockResolvedValue({
     taskId: 'task-2',
     scraperId: 'chatgpt-web',
@@ -171,7 +182,19 @@ describe('POST /cloro/callback once the plan has ended', () => {
 
     expect(handleScraperResult).toHaveBeenCalledWith(
       expect.objectContaining({
-        brandInfo: { brandName: 'Acme', domains: [], aliases: ['Acme Co'] },
+        brandInfo: { brandName: 'Acme', domains: [], aliases: ['Acme Co'], sentimentEnabled: true },
+      }),
+    );
+  });
+
+  it('says when staff turned the brand’s sentiment off (00622)', async () => {
+    brandRow = { ...BRAND, sentiment_enabled: false };
+    await deliver();
+    await settled();
+
+    expect(handleScraperResult).toHaveBeenCalledWith(
+      expect.objectContaining({
+        brandInfo: expect.objectContaining({ sentimentEnabled: false }),
       }),
     );
   });
@@ -260,7 +283,8 @@ describe('POST /cloro/callback for a failed task', () => {
     }
   });
 
-  it('only drops any other failed task', async () => {
+  it('only drops any other failed task, keeping its cell to ask again', async () => {
+    recordMiss.mockClear();
     for (const row of [PENDING, { ...PENDING, scraper_id: 'copilot-web', legacy: true }]) {
       pending = row;
       events.length = 0;
@@ -273,12 +297,17 @@ describe('POST /cloro/callback for a failed task', () => {
       ]);
     }
     expect(submitPromptTask).not.toHaveBeenCalled();
+    expect(missReasons()).toEqual([
+      [PENDING.scraper_id, 'failed'],
+      ['copilot-web', 'failed'],
+    ]);
   });
 
   // Logged out, Meta AI ends some "best X" prompts without an answer and
   // Cloro fails the task; asking again doesn't help (#2779).
   it("reads a failed Meta AI task as that prompt's no answer: dropped, not an error, not asked again", async () => {
     pending = { ...PENDING, scraper_id: 'meta-ai-web' };
+    recordMiss.mockClear();
 
     await deliver('FAILED');
     await settled();
@@ -293,6 +322,7 @@ describe('POST /cloro/callback for a failed task', () => {
       expect.objectContaining({ taskId: 'task-1', scraperId: 'meta-ai-web' }),
       'cloro callback: no answer for this prompt',
     );
+    expect(missReasons()).toEqual([['meta-ai-web', 'no_overview']]);
   });
 
   it('spends nothing more once the plan has ended', async () => {

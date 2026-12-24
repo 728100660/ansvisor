@@ -6,6 +6,7 @@ import {
   isSubscriptionActive,
 } from '@/config/plans';
 import { includedSlots, slotPlatform } from '@/config/tracking-slots';
+import { contractPlanOf, withAgencyFeatures } from '@/lib/agency-plans';
 
 /**
  * Reading an organization row's plan, with no database client: plan-guard.ts
@@ -21,7 +22,7 @@ import { includedSlots, slotPlatform } from '@/config/tracking-slots';
  * slots it bought per platform.
  */
 export const ORG_PLAN_COLUMNS =
-  'plan, subscription_status, plan_overrides, add_on_prompts, add_on_brands, add_on_slots, trial_without_card, no_card_trial_plan, tobeseen_enabled';
+  'plan, subscription_status, plan_overrides, add_on_prompts, add_on_brands, add_on_slots, trial_without_card, no_card_trial_plan, no_card_trial_extended_at, contract_plan, tobeseen_enabled';
 
 /** An organization row as {@link ORG_PLAN_COLUMNS} reads it. */
 export interface OrgPlanRow {
@@ -36,6 +37,10 @@ export interface OrgPlanRow {
   /** The plan that trial was started from: Growth's also tracks Google AI Overviews. */
   no_card_trial_plan?: unknown;
   tobeseen_enabled?: unknown;
+  /** That trial extended once with a card (00655): 50 prompts on the plan's platforms. */
+  no_card_trial_extended_at?: unknown;
+  /** An agency contract plan (00618): its name, with plan 'enterprise'. */
+  contract_plan?: unknown;
 }
 
 /**
@@ -157,20 +162,34 @@ export function promptPlatformsAllowed(plan: Plan): ReadonlySet<string> | null {
   return plan.limits.allowedScrapers ? new Set(plan.limits.allowedScrapers) : null;
 }
 
-/** The plan the organization's row names, Enterprise's overrides merged. */
-function ownPlan(data: { plan?: unknown; plan_overrides?: unknown } | null): Plan {
+/**
+ * The plan the organization's row names, Enterprise's overrides merged, and
+ * the agency contract plan it names (00618).
+ */
+function ownPlan(
+  data: { plan?: unknown; plan_overrides?: unknown; contract_plan?: unknown } | null,
+): Plan {
   const plan = getPlan(data?.plan as string | null | undefined);
+  // Off the cloud the plan is self-hosted's, whatever the row says.
+  const contractPlan = plan.id === 'enterprise' ? contractPlanOf(data) : null;
+  const named = contractPlan ? { ...plan, contractPlan } : plan;
 
   // Enterprise orgs can have custom limit overrides
   if (data?.plan === 'enterprise' && data.plan_overrides) {
     const overrides = data.plan_overrides as Record<string, unknown>;
+    const limits = { ...plan.limits, ...overrides } as typeof plan.limits;
+    // An agency preset stored before an agency extra existed (custom roles,
+    // 00670) gets it here, so stored presets never need rewriting.
     return {
-      ...plan,
-      limits: { ...plan.limits, ...overrides } as typeof plan.limits,
+      ...named,
+      limits:
+        contractPlan && Array.isArray(limits.features)
+          ? { ...limits, features: withAgencyFeatures(limits.features) }
+          : limits,
     };
   }
 
-  return plan;
+  return named;
 }
 
 /**

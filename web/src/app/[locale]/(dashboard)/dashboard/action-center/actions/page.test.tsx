@@ -54,6 +54,7 @@ const action: ActionItem = {
 
 const {
   getActions,
+  getActionProofTags,
   getActionsAffected,
   updateActionStatus,
   role,
@@ -63,6 +64,7 @@ const {
   closedCount,
 } = vi.hoisted(() => ({
   getActions: vi.fn(),
+  getActionProofTags: vi.fn(),
   updateActionStatus: vi.fn(async () => undefined),
   closedCount: vi.fn(),
   getActionsAffected: vi.fn(),
@@ -105,6 +107,7 @@ vi.mock('@/stores/use-brand-store', () => ({
 vi.mock('@/lib/actions/action-center', () => ({
   getActions,
   getActionsAffected,
+  getActionProofTags,
   updateActionStatus,
 }));
 const refreshedCount = vi.hoisted(() => vi.fn(async () => 0));
@@ -159,6 +162,8 @@ const table = vi.hoisted(() => ({
     newIds?: Set<string>;
     sort?: string;
     onSortChange?: (sort: string) => void;
+    proofs?: Record<string, unknown>;
+    showResult?: boolean;
   } | null,
 }));
 vi.mock('@/components/action-center/action-table', () => ({
@@ -234,6 +239,7 @@ async function render(isLocked = false) {
 beforeEach(() => {
   window.history.replaceState(null, '', '/');
   getActions.mockReset().mockResolvedValue([action]);
+  getActionProofTags.mockReset().mockResolvedValue({});
   closedCount.mockReset().mockResolvedValue(0);
   refreshedCount.mockReset().mockResolvedValue(0);
   visits.clear();
@@ -267,6 +273,33 @@ describe('the Stale filter (00432)', () => {
     await render();
     await act(async () => exportButton().click());
     expect(getActionsAffected).toHaveBeenLastCalledWith('brand-id', ['a2']);
+  });
+});
+
+describe('closed actions (History moved into Actions, PR 6b)', () => {
+  it('lists the completed ones closed in the range picked, with the Result column', async () => {
+    const day = 86_400_000;
+    const recent = new Date(Date.now() - 3 * day).toISOString();
+    const old = new Date(Date.now() - 60 * day).toISOString();
+    window.history.replaceState(null, '', '/?status=completed&closed=7d');
+    getActions.mockResolvedValue([
+      action,
+      { ...action, id: 'c1', status: 'completed', completedAt: recent },
+      { ...action, id: 'c2', status: 'completed', completedAt: old },
+    ]);
+    getActionsAffected.mockResolvedValue({});
+    await render();
+    expect(table.props!.actions.map((a) => a.id)).toEqual(['c1']);
+    expect(table.props!.showResult).toBe(true);
+    expect(container.textContent).toContain('filters.closed');
+  });
+
+  it('shows no Closed filter and no Result column on the open ones', async () => {
+    window.history.replaceState(null, '', '/');
+    getActions.mockResolvedValue([action]);
+    await render();
+    expect(table.props!.showResult).toBe(false);
+    expect(container.textContent).not.toContain('filters.closed');
   });
 });
 
@@ -410,10 +443,10 @@ describe('the From Products chip (ECOM-013)', () => {
 describe('New action', () => {
   const newAction = () =>
     container.querySelector<HTMLButtonElement>(
-      '[data-testid="tabs-row"] [data-action="actions.newAction"]',
+      '[data-slot="actions-toolbar"] [data-action="actions.newAction"]',
     );
 
-  it('opens its panel from the tabs row for an admin or a manager, and reads the list again once one is made', async () => {
+  it('opens its panel from the list’s filter row for an admin or a manager, and reads the list again once one is made', async () => {
     await render();
     expect(newAction()?.textContent).toBe('newAction.button');
     expect(sheet.props?.open).toBe(false);
@@ -492,6 +525,23 @@ describe('the actions list Export CSV', () => {
 const text = () => container.textContent ?? '';
 
 describe('the actions list', () => {
+  it('tags an action whose change is proven or still being measured (Proof Engine PR 3)', async () => {
+    const measured = { ...action, id: 'a2', actionNo: 36, status: 'completed' as const };
+    getActions.mockResolvedValue([action, measured]);
+    getActionProofTags.mockResolvedValue({
+      a1: { kind: 'measuring' },
+      a2: { kind: 'proven', effect: 6.2 },
+    });
+    window.history.replaceState(null, '', '/?status=all');
+    await render();
+    expect(getActionProofTags).toHaveBeenCalledWith('brand-id', ['a1', 'a2']);
+    // The table, mocked here, gets each one by its action's id (action-table.test.tsx draws them).
+    expect(table.props?.proofs).toEqual({
+      a1: { kind: 'measuring' },
+      a2: { kind: 'proven', effect: 6.2 },
+    });
+  });
+
   it('lists the actions only, with the four summary cards and the filters', async () => {
     await render();
     expect(container.querySelector('[data-actions-summary]')).not.toBeNull();
@@ -502,6 +552,27 @@ describe('the actions list', () => {
     ).toEqual(['top', 'atRisk', 'opportunities']);
     expect(text()).not.toContain('card.title');
     expect(exportButton()).not.toBeNull();
+  });
+
+  it("holds its categories, view, sort, filters and search on the list's card, above the rows (owner, 11 Dec 2026)", async () => {
+    await render();
+    const card = container.querySelector('[data-slot="actions-list"]')!;
+    expect(card).not.toBeNull();
+    const toolbar = card.querySelector('[data-slot="actions-toolbar"]')!;
+    expect(toolbar).not.toBeNull();
+    // The category chips, and ＋ New action where List / Board were.
+    expect(toolbar.querySelectorAll('button[aria-pressed]').length).toBeGreaterThanOrEqual(2);
+    expect(toolbar.querySelector('[data-action="actions.newAction"]')).not.toBeNull();
+    // List / Board at the tabs' right, as on Today and the Playbook.
+    expect(toolbar.querySelector('[data-action="actions.view.board"]')).toBeNull();
+    expect(
+      container.querySelector('[data-testid="tabs-row"] [data-action="actions.view.board"]'),
+    ).not.toBeNull();
+    // The search, on the card too.
+    expect(toolbar.querySelector('input')).not.toBeNull();
+    // The toolbar comes first, the rows after it, in the same card.
+    expect(card.firstElementChild).toBe(toolbar);
+    expect(table.props).not.toBeNull();
   });
 
   it('reads the list again when the first run finishes, and once more for the first actions', async () => {

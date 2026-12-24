@@ -153,6 +153,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import { LoadingDots } from '@/components/ui/loading-dots';
 import { PAGE_SIZE, TablePager, usePagination } from '@/components/table-pager';
+import { GoogleSheetsExport } from '@/components/google-sheets-export';
 import { BoardViewToggle } from '@/components/board/view-toggle';
 import { OpportunityBoard } from '@/components/content/opportunity-board';
 import { OPPORTUNITY_VIEWS, type OpportunityView } from '@/lib/content/opportunity-board';
@@ -162,6 +163,18 @@ import { exportFileName } from '@/lib/white-label/export-name';
 import { actionCode } from '@/lib/action-center/action-ref';
 import { ContentHeader } from '@/components/content/content-header';
 import { FirstRunEmptyState } from '@/components/first-run/first-run-empty-state';
+import { MaturityNotice, PreviewBadge } from '@/components/content/maturity-notice';
+import {
+  OpportunityStageBadge,
+  OpportunityStageRow,
+} from '@/components/content/opportunity-stages';
+import {
+  OPPORTUNITY_STAGES,
+  opportunityStage,
+  type OpportunityStage,
+  type OpportunityStageCounts,
+} from '@/lib/content/opportunity-stage';
+import type { OpportunityMaturity } from '@/lib/content/maturity';
 import { useFirstRun } from '@/hooks/use-first-run';
 
 const GENERATION_STORAGE_KEY = 'aeo:content-generation';
@@ -182,11 +195,13 @@ const TYPE_VALUES = ['all', 'owned', 'earned'] as const;
 const SOURCE_VALUES = ['all', 'system', 'manual', 'prompt', 'action'] as const;
 const SUGGESTED_VALUES = ['all', 'month', 'last30', 'custom'] as const;
 const ON_SITE_VALUES = ['show', 'hide'] as const;
+const STAGE_VALUES = ['all', ...OPPORTUNITY_STAGES] as const;
 const URL_DEFAULTS = {
   status: 'all',
   impact: 'all',
   type: 'all',
   source: 'all',
+  stage: 'all',
   suggested: 'all',
   onSite: 'show',
   from: '',
@@ -350,6 +365,14 @@ function OpportunityTextCell({
   const t = useTranslations('content');
   const [titleRef, titleCut] = useTextCut<HTMLParagraphElement>();
   const [descriptionRef, descriptionCut] = useTextCut<HTMLParagraphElement>();
+  // Its funnel stage leads the line under the title (owner, 12 Dec 2026): a
+  // column of its own would leave the title too little room at 1024px.
+  const stageBadge = (
+    <OpportunityStageBadge
+      opportunity={opp}
+      className="me-1.5 h-4 px-1.5 align-middle text-[11px]"
+    />
+  );
   return (
     <div className="flex items-start gap-1">
       <button
@@ -367,6 +390,8 @@ function OpportunityTextCell({
             />
           }
         >
+          {/* Written from demand in the brand's first week (maturity.ts). */}
+          {opp.sourceData?.preview && <PreviewBadge className="me-1.5" />}
           {opp.sourceData?.reopened && opp.status === 'new' && (
             <Badge
               variant="outline"
@@ -408,9 +433,12 @@ function OpportunityTextCell({
               />
             }
           >
+            {stageBadge}
             <OpportunityScope opp={opp} />
             {opp.description}
           </ClampedText>
+        ) : opportunityStage(opp) ? (
+          <p className="mt-0.5 leading-4">{stageBadge}</p>
         ) : null}
       </button>
       {titleCut || descriptionCut ? (
@@ -446,6 +474,7 @@ export default function ContentPage() {
   const tActions = useTranslations('readOnly.actions');
   const tManagers = useTranslations('managersOnly');
   const tChat = useTranslations('chatPanel.suggest');
+  const tFunnel = useTranslations('insights.funnel');
   const serverError = useServerErrorText();
   const caughtError = useCaughtErrorText();
   /** A webhook send's refusal in the person's language (LOC-008). */
@@ -463,6 +492,9 @@ export default function ContentPage() {
 
   const [opportunities, setOpportunities] = useState<ContentOpportunity[]>([]);
   const [total, setTotal] = useState(0);
+  // How many each stage holds under the other filters, read with the list
+  // for the stage row; null hides it.
+  const [stageCounts, setStageCounts] = useState<OpportunityStageCounts | null>(null);
   // The open ones among them: "Available" (Content test 2026-11-19, item 10).
   const [openCount, setOpenCount] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -480,6 +512,8 @@ export default function ContentPage() {
   const [impactFilter, setImpactFilter] = useState<string>('all');
   const [typeFilter, setTypeFilter] = useState<string>('all');
   const [sourceFilter, setSourceFilter] = useState<string>('all');
+  // The funnel stage of its question (opportunity-stage.ts), or none.
+  const [stageFilter, setStageFilter] = useState<OpportunityStage | 'all'>('all');
   // "Hide topics my site has" (item 10): new pages the site has pages like.
   const [hideOnSite, setHideOnSite] = useState(false);
   // When it was suggested (CONTENT-002); custom takes YYYY-MM-DD bounds.
@@ -534,7 +568,7 @@ export default function ContentPage() {
   // pager instead of the length of whatever page happens to be loaded.
   const pager = usePagination(
     total,
-    `${listStatus}|${impactFilter}|${typeFilter}|${sourceFilter}|${hideOnSite}|${suggestedRange}|${customFrom}|${customTo}|${promptFilter}|${topicFilter}|${debouncedSearch}|${sortOrder}`,
+    `${listStatus}|${impactFilter}|${typeFilter}|${sourceFilter}|${stageFilter}|${hideOnSite}|${suggestedRange}|${customFrom}|${customTo}|${promptFilter}|${topicFilter}|${debouncedSearch}|${sortOrder}`,
   );
 
   // The list's filters and search, shared by the page load and the CSV export.
@@ -544,6 +578,7 @@ export default function ContentPage() {
     if (impactFilter !== 'all') filters.impact = impactFilter;
     if (typeFilter !== 'all') filters.type = typeFilter;
     if (sourceFilter !== 'all') filters.source = sourceFilter;
+    if (stageFilter !== 'all') filters.stage = stageFilter;
     if (hideOnSite) filters.hideOnSite = '1';
     const bounds = suggestedBounds(suggestedRange, { from: customFrom, to: customTo });
     if (bounds.from) filters.createdFrom = bounds.from;
@@ -558,6 +593,7 @@ export default function ContentPage() {
     impactFilter,
     typeFilter,
     sourceFilter,
+    stageFilter,
     hideOnSite,
     suggestedRange,
     customFrom,
@@ -580,6 +616,8 @@ export default function ContentPage() {
     filters: {},
     version: 0,
   });
+  // Preview → Firm (maturity.ts), read with the list so its notice comes in with the rows.
+  const [maturity, setMaturity] = useState<OpportunityMaturity | null>(null);
 
   const loadData = useCallback(
     async (silent = false, isCancelled?: () => boolean) => {
@@ -588,6 +626,8 @@ export default function ContentPage() {
         setOpportunities([]);
         setTotal(0);
         setOpenCount(0);
+        setMaturity(null);
+        setStageCounts(null);
         setLoading(false);
         return;
       }
@@ -597,6 +637,8 @@ export default function ContentPage() {
       try {
         const data = await getOpportunities(activeBrandId, {
           ...listFilters,
+          // The stage row's counts, with this read only: not the Board's or the export's.
+          withStages: '1',
           limit: PAGE_SIZE,
           offset: pager.start,
         });
@@ -604,6 +646,8 @@ export default function ContentPage() {
         setOpportunities(data.opportunities);
         setTotal(data.total);
         setOpenCount(data.open ?? data.total);
+        setMaturity(data.maturity ?? null);
+        setStageCounts(data.stages ?? null);
         setListRead((read) => ({ filters: listFilters, version: read.version + 1 }));
         return data.total;
       } catch (err) {
@@ -708,6 +752,7 @@ export default function ContentPage() {
     setImpactFilter(readUrlChoice('impact', IMPACT_VALUES, 'all'));
     setTypeFilter(readUrlChoice('type', TYPE_VALUES, 'all'));
     setSourceFilter(readUrlChoice('source', SOURCE_VALUES, 'all'));
+    setStageFilter(readUrlChoice('stage', STAGE_VALUES, 'all'));
     setHideOnSite(readUrlChoice('onSite', ON_SITE_VALUES, 'show') === 'hide');
     setSuggestedRange(readUrlChoice('suggested', SUGGESTED_VALUES, 'all'));
     setCustomFrom(params.get('from') ?? '');
@@ -726,6 +771,7 @@ export default function ContentPage() {
         impact: impactFilter,
         type: typeFilter,
         source: sourceFilter,
+        stage: stageFilter,
         onSite: hideOnSite ? 'hide' : 'show',
         suggested: suggestedRange,
         from: suggestedRange === 'custom' ? customFrom : '',
@@ -742,6 +788,7 @@ export default function ContentPage() {
     impactFilter,
     typeFilter,
     sourceFilter,
+    stageFilter,
     hideOnSite,
     suggestedRange,
     customFrom,
@@ -945,34 +992,38 @@ export default function ContentPage() {
   }, [activeBrandId, pollJob]);
 
   // Every opportunity matching the filters and search, not just this page (#915).
+  const exportTable = async () => {
+    if (!activeBrandId) throw new Error();
+    const rows: ContentOpportunity[] = [];
+    for (let offset = 0; offset < EXPORT_MAX_ROWS; offset += EXPORT_PAGE_SIZE) {
+      const page = await getOpportunities(activeBrandId, {
+        ...listFilters,
+        limit: EXPORT_PAGE_SIZE,
+        offset,
+      });
+      rows.push(...page.opportunities);
+      if (page.opportunities.length < EXPORT_PAGE_SIZE) break;
+    }
+
+    return {
+      headers: OPPORTUNITY_EXPORT_HEADERS,
+      rows: rows.map((o) => ({
+        title: o.title,
+        type: o.type,
+        impact: o.impact,
+        score: Math.round(o.opportunityScore),
+        status: o.status,
+        related_prompt: o.sourceData.promptText ?? (o.sourceData.prompts ?? []).join(' | '),
+        // ISO 8601, whatever the UI language (CONTENT-002).
+        suggested_at: new Date(o.createdAt).toISOString(),
+      })),
+    };
+  };
   const handleExportCsv = async () => {
-    if (!activeBrandId) return;
     setExporting(true);
     try {
-      const rows: ContentOpportunity[] = [];
-      for (let offset = 0; offset < EXPORT_MAX_ROWS; offset += EXPORT_PAGE_SIZE) {
-        const page = await getOpportunities(activeBrandId, {
-          ...listFilters,
-          limit: EXPORT_PAGE_SIZE,
-          offset,
-        });
-        rows.push(...page.opportunities);
-        if (page.opportunities.length < EXPORT_PAGE_SIZE) break;
-      }
-
-      const csv = toCsv(
-        rows.map((o) => ({
-          title: o.title,
-          type: o.type,
-          impact: o.impact,
-          score: Math.round(o.opportunityScore),
-          status: o.status,
-          related_prompt: o.sourceData.promptText ?? (o.sourceData.prompts ?? []).join(' | '),
-          // ISO 8601, whatever the UI language (CONTENT-002).
-          suggested_at: new Date(o.createdAt).toISOString(),
-        })),
-        OPPORTUNITY_EXPORT_HEADERS,
-      );
+      const { rows, headers } = await exportTable();
+      const csv = toCsv(rows, headers);
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
@@ -1251,6 +1302,7 @@ export default function ContentPage() {
     impactFilter !== 'all' ||
     typeFilter !== 'all' ||
     sourceFilter !== 'all' ||
+    stageFilter !== 'all' ||
     hideOnSite ||
     suggestedRange !== 'all' ||
     promptFilter !== '' ||
@@ -1262,6 +1314,7 @@ export default function ContentPage() {
     setImpactFilter('all');
     setTypeFilter('all');
     setSourceFilter('all');
+    setStageFilter('all');
     setHideOnSite(false);
     setSuggestedRange('all');
     setCustomFrom('');
@@ -1270,6 +1323,14 @@ export default function ContentPage() {
     setTopicFilter('');
     setSearch('');
   };
+
+  /** A stage filter's name: All stages, a stage, or No stage. */
+  const stageName = (value: OpportunityStage | 'all') =>
+    value === 'all'
+      ? t('stage.all')
+      : value === 'none'
+        ? t('stage.none')
+        : tFunnel(`stage.${value}.name`);
 
   // Chat's side panel sees the page (W1-08): its filters, and the
   // high-impact opportunity on top of the list.
@@ -1282,6 +1343,9 @@ export default function ContentPage() {
   }
   if (listStatus !== 'all') {
     pageFilters.push({ key: 'status', label: t(`status.${listStatus}`), value: listStatus });
+  }
+  if (stageFilter !== 'all') {
+    pageFilters.push({ key: 'stage', label: stageName(stageFilter), value: stageFilter });
   }
   const topOpportunity = opportunities.find((o) => o.impact === 'high');
   useChatPageContext(
@@ -1340,6 +1404,15 @@ export default function ContentPage() {
       {header(
         <>
           {/* Icons only, named on hover and to screen readers; New, the one word button, last. */}
+          {activeBrandId && (
+            <GoogleSheetsExport
+              key={activeBrandId}
+              brandId={activeBrandId}
+              view="opportunities"
+              table={exportTable}
+              disabled={exporting || loading || total === 0}
+            />
+          )}
           <HeaderIconAction label={tCommon('exportCsv')}>
             <Button
               onClick={handleExportCsv}
@@ -1396,6 +1469,8 @@ export default function ContentPage() {
           {/* No number cards: the page opens on the opportunities (owner,
               9 Dec 2026). The plan's monthly allowance stays, where it has one. */}
           <ContentUsageCard usage={contentUsage} className="sm:max-w-md" />
+          {/* The brand's first week: a preview ranked on demand, then what firming up moved. */}
+          <MaturityNotice maturity={maturity} siteType={activeBrand?.siteType} />
 
           <Card data-tour="content">
             <CardHeader className="pb-3">
@@ -1432,6 +1507,7 @@ export default function ContentPage() {
                   <div className="relative w-full max-w-80">
                     <Search className="absolute start-3 top-2.5 h-4 w-4 text-muted-foreground" />
                     <Input
+                      type="search"
                       placeholder={t('filters.search')}
                       value={search}
                       onChange={(e) => setSearch(e.target.value)}
@@ -1586,6 +1662,40 @@ export default function ContentPage() {
                       ))}
                     </SelectContent>
                   </Select>
+                  {/* The funnel stage of each one's question (owner, 12 Dec 2026). */}
+                  <Select
+                    value={stageFilter}
+                    onValueChange={(v) => v && setStageFilter(v as OpportunityStage | 'all')}
+                  >
+                    <SelectTrigger className="h-8 w-[130px] text-xs" aria-label={t('stage.label')}>
+                      <SelectValue>
+                        {(value) => stageName(value as OpportunityStage | 'all')}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent
+                      align="start"
+                      alignItemWithTrigger={false}
+                      className="w-auto min-w-(--anchor-width) max-w-72"
+                    >
+                      <SelectItem value="all">{t('stage.all')}</SelectItem>
+                      {OPPORTUNITY_STAGES.map((stage) => (
+                        <SelectItem
+                          key={stage}
+                          value={stage}
+                          className="[&>div]:min-w-0 [&>div]:shrink"
+                        >
+                          <span className="flex flex-col">
+                            <span>{stageName(stage)}</span>
+                            <span className="whitespace-normal text-[11px] text-muted-foreground">
+                              {stage === 'none'
+                                ? t('stage.noneHint')
+                                : tFunnel(`stage.${stage}.hint`)}
+                            </span>
+                          </span>
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                   {/* When it was suggested and the order, in one box: the order
                       reads by the Suggested dates, newest first unless picked. */}
                   <DropdownMenu>
@@ -1688,6 +1798,14 @@ export default function ContentPage() {
                     {t('filters.hideOnSite')}
                   </label>
                 </div>
+                {/* Each stage's count under the other filters, on the list and the Board. */}
+                {stageCounts && (
+                  <OpportunityStageRow
+                    counts={stageCounts}
+                    picked={stageFilter}
+                    onPick={setStageFilter}
+                  />
+                )}
               </div>
             </CardHeader>
             {selectedIds.size > 0 && !board && (
@@ -1838,8 +1956,11 @@ export default function ContentPage() {
                 <>
                   {/* Below this width the table scrolls sideways rather than
                       squeezing the action titles out of sight; 1024px still fits
-                      it with the sidebar open. */}
-                  <Table className="min-w-[720px] table-fixed">
+                      it with the sidebar open. The rows scroll inside the card
+                      under a header that stays, so the search and filters above
+                      stay in view down the list, as on Content Plan (owner,
+                      12 Dec 2026). */}
+                  <Table stickyHeader scrollHint className="min-w-[720px] table-fixed">
                     <TableHeader>
                       <TableRow>
                         {/* Every bulk action is for admins and managers, so the others
@@ -1867,7 +1988,13 @@ export default function ContentPage() {
                           {t('table.suggested')}
                         </TableHead>
                         <TableHead className="w-[96px] text-center">{t('table.type')}</TableHead>
-                        <TableHead className="w-[88px] text-center">{t('table.impact')}</TableHead>
+                        <TableHead className="w-[88px] text-center">
+                          {/* Read from the score (00605): the (i) says how. */}
+                          <span className="inline-flex items-center gap-1">
+                            {t('table.impact')}
+                            <InfoTip label={t('table.impactWhy')} text={t('table.impactInfo')} />
+                          </span>
+                        </TableHead>
                         <TableHead className="w-[72px] text-center">{t('table.score')}</TableHead>
                         <TableHead className="w-[136px] text-center">{t('table.status')}</TableHead>
                         <TableHead className="w-[96px] text-end pe-6">

@@ -1,4 +1,12 @@
 {
+  "invite": {
+    "subject": "Je bent uitgenodigd voor {workspace} op Ansvisor",
+    "title": "Word lid van {workspace} op Ansvisor",
+    "bodyBy": "{inviter} heeft je uitgenodigd voor {workspace} op Ansvisor. Meld je aan met dit e-mailadres om te accepteren.",
+    "body": "Je bent uitgenodigd voor {workspace} op Ansvisor. Meld je aan met dit e-mailadres om te accepteren.",
+    "button": "Uitnodiging accepteren",
+    "footer": "De uitnodiging is 7 dagen geldig. Verwachtte je deze niet, dan kun je deze e-mail negeren."
+  },
   "firstResults": {
     "subject": "Uw eerste resultaten zijn klaar: {brand}",
     "title": "Uw eerste resultaten zijn klaar",
@@ -84,6 +92,14 @@
       "more": "en nog {count}",
       "button": "{count, plural, one {Audit openen} other {Site-audit openen}}"
     },
+    "threshold": {
+      "subject": "{brand}: Visibility score {score}, onder uw grens van {threshold}",
+      "title": "De Visibility score van {brand} is onder {threshold} gezakt",
+      "line": "De Visibility score van {brand} over de afgelopen 7 dagen is {score}, onder de waarschuwingsgrens van {threshold} die voor dit brand is ingesteld.",
+      "once": "U krijgt dit niet opnieuw zolang de score onder {threshold} blijft. Zodra hij weer op {threshold} of hoger staat, wordt de volgende daling opnieuw gemeld.",
+      "button": "Brandzichtbaarheid openen",
+      "why": "U ontvangt dit omdat de Visibility score-waarschuwing aan staat voor {brand}."
+    },
     "runs": {
       "subjectOne": "{brand}: {agent} {status}",
       "subjectMany": "{brand}: {count, plural, one {# agent-run beëindigd} other {# agent-runs beëindigd}}",
@@ -116,6 +132,49 @@
       "button": "Bibliotheek › In beoordeling openen",
       "why": "U ontvangt dit omdat u hebt gekozen voor berichten over concepten die op uw beoordeling wachten."
     },
+    "monthly": {
+      "eyebrow": "Uw maand in AI · {month}",
+      "titleUpPassed": "{brand} steeg in {month} {change} punten en passeerde {count, plural, one {# concurrent} other {# concurrenten}}",
+      "titleUp": "{brand} steeg in {month} {change} punten in AI-antwoorden",
+      "titleDown": "De zichtbaarheid van {brand} daalde in {month} {change} punten",
+      "titleSame": "{brand} hield in {month} zijn plaats in AI-antwoorden",
+      "titleFirst": "{brand} scoorde in {month} {score} in AI-antwoorden",
+      "lead": "Hoe AI-antwoorden {brand} vorige maand noemden, tegenover {month}.",
+      "leadFirst": "De eerste maand van {brand}: er is nog geen vorige maand om mee te vergelijken.",
+      "visibility": "Zichtbaarheidsscore",
+      "pointsUp": "▲ +{change} ptn",
+      "pointsDown": "▼ −{change} ptn",
+      "same": "Gelijk aan {month}",
+      "rankLabel": "Onder concurrenten",
+      "rank": "#{rank} van {of}",
+      "rankUp": "▲ van #{rank}",
+      "rankDown": "▼ van #{rank}",
+      "rankSame": "Zelfde plaats",
+      "connect": "Koppelen",
+      "revenue": "AI-omzet",
+      "pctUp": "▲ {pct}",
+      "pctDown": "▼ {pct}",
+      "moved": "Wat het bewoog",
+      "provenOne": "1 wijziging met bewezen effect: {title}, {effect} ptn tegenover vergelijkbare prompts.",
+      "provenMany": "{count, plural, one {# wijziging} other {# wijzigingen}} met bewezen effect, gemiddeld {average} ptn tegenover vergelijkbare prompts: {items}.",
+      "provenItem": "{title} {effect} ptn",
+      "provenOpen": "Bekijk wat werkte",
+      "shippedBoth": "{count, plural, one {# wijziging} other {# wijzigingen}} gepubliceerd: {automatic} automatisch, {team} door uw team.",
+      "shippedTeam": "{count, plural, one {# wijziging} other {# wijzigingen}} gepubliceerd door uw team.",
+      "shippedAuto": "{count, plural, one {# wijziging} other {# wijzigingen}} automatisch gepubliceerd.",
+      "measuring": "{count, plural, one {# wordt} other {# worden}} nog gemeten.",
+      "rivals": "Concurrenten",
+      "youPassed": "U passeerde {names}.",
+      "passedYou": "{names} passeerde u.",
+      "nextTitle": "Volgend doel",
+      "next": "Passeer {name} (#{rank}): nog {gap} ptn.",
+      "nextOpen": "Bekijk waar ze winnen",
+      "keepLead": "U bent #1. {name} komt het dichtst, {gap} ptn achter.",
+      "keepLeadOpen": "Bekijken",
+      "button": "Rapport van één pagina openen",
+      "why": "Op de 1e van elke maand: de vorige maand voor {brand}.",
+      "whyOutside": "Het team van {brand} stuurt u dit op de 1e van elke maand."
+    },
     "summary": {
       "subject": "Uw week in Ansvisor",
       "subjectWith": "Uw week in Ansvisor: {title}",
@@ -145,6 +204,35 @@
       "lost": "{losses, plural, one {# plek} other {# plekken}} verloren in AI-antwoorden, op {prompts, plural, one {# prompt} other {# prompts}}, ten opzichte van de week ervoor.",
       "lostRival": "{rival} pakte er de meeste.",
       "lostOpen": "Bekijk ze",
+      "rivals": "Concurrenten:",
+      "rivalsPassedOne": "{name} heeft u ingehaald ({theirs} tegen uw {yours}).",
+      "rivalsPassedMany": "{names} hebben u ingehaald ({name} {theirs} tegen uw {yours}).",
+      "rivalsYouPassedOne": "U heeft {name} ingehaald ({yours} tegen {theirs}).",
+      "rivalsYouPassedMany": "U heeft {names} ingehaald (uw {yours} tegen {name} {theirs}).",
+      "rivalsTwo": "{first} en {second}",
+      "rivalsMore": "{first}, {second} en {more} meer",
+      "rivalsRecover": "Terugwinnen",
+      "rivalsSee": "Bekijken",
+      "provenVisibility": "Deze week bewezen: ‘{title}’ verhoogde de zichtbaarheid met {effect} punten t.o.v. ongewijzigde prompts.",
+      "provenCitations": "Deze week bewezen: ‘{title}’ verhoogde de citaties met {effect} punten t.o.v. ongewijzigde prompts.",
+      "provenInterval": "(90%-bereik {low} tot {high})",
+      "provenMore": "{count, plural, one {Nog # wijziging is ook bewezen.} other {Nog # wijzigingen zijn ook bewezen.}}",
+      "provenOpen": "Bekijk het bewijs",
+      "setup": "{count, plural, one {Deze week kwam # bezoek van AI.} other {Deze week kwamen # bezoeken van AI.}} Zet conversies aan om te zien hoeveel er een formulier invulden of bestelden",
+      "setupOpen": "Instellen (zonder code, 3 minuten)",
+      "revenue": "Deze week bracht AI {facts}.",
+      "revenueOrders": "{count, plural, one {# bestelling} other {# bestellingen}}",
+      "revenueOrdersMoney": "{count, plural, one {# bestelling} other {# bestellingen}}, {amount}",
+      "revenueOrdersMore": "{count, plural, one {# bestelling} other {# bestellingen}}, {amount} plus {more, plural, one {# andere valuta} other {# andere valuta’s}}",
+      "revenuePurchases": "{count, plural, one {# aankoop} other {# aankopen}} in Google Analytics",
+      "revenuePurchasesMoney": "{count, plural, one {# aankoop} other {# aankopen}} in Google Analytics, {amount} omzet",
+      "revenueForms": "{count, plural, one {# formulier} other {# formulieren}}",
+      "revenueKeyEvents": "{count, plural, one {# belangrijke gebeurtenis} other {# belangrijke gebeurtenissen}} in Google Analytics",
+      "revenueWon": "{count, plural, one {# gewonnen deal} other {# gewonnen deals}}",
+      "revenueWonMoney": "{count, plural, one {# gewonnen deal} other {# gewonnen deals}} ({amount})",
+      "revenueOpened": "{count, plural, one {# nieuwe deal} other {# nieuwe deals}}",
+      "revenueBefore": "(vorige week {value})",
+      "revenueOpen": "Bekijk het omzetboek",
       "actions": "Acties",
       "dueOrLate": "aan de beurt of te laat",
       "drafts": "Concepten",
@@ -278,6 +366,17 @@
       "competitorCrossed": "{competitor} is in de afgelopen 7 dagen boven uw zichtbaarheidsscore uitgekomen ({competitorRate} vs {brandRate})",
       "lostCitations": "Prompt met hoog volume “{prompt}” citeert u al 3 runs op rij niet meer"
     },
+    "rivals": {
+      "title": "⇄ Concurrenten deze week",
+      "rank": "U staat #{rank} van {of} in de ranglijst (#{prevRank} de week ervoor).",
+      "rankSame": "U staat #{rank} van {of} in de ranglijst, net als de week ervoor.",
+      "passedYou": "Heeft u ingehaald: {competitor}, {theirs} tegen uw {yours}",
+      "youPassed": "U heeft ingehaald: {competitor}, uw {yours} tegen hun {theirs}",
+      "next": "Volgende om in te halen: {competitor} (#{rank}), {gap} ptn voor",
+      "lead": "U leidt de ranglijst. {competitor} staat {gap} ptn achter.",
+      "recover": "Terrein terugwinnen op {competitor}",
+      "see": "Bekijk de vergelijking"
+    },
     "lost": {
       "title": "↘ Deze week verloren",
       "summary": "U verloor {losses, plural, one {# plek} other {# plekken}} in AI-antwoorden, op {prompts, plural, one {# prompt} other {# prompts}}. Een plek is een prompt op één AI-engine die u in de 7 dagen ervoor noemde en u in de afgelopen 7 dagen niet meer noemt, of 2 of meer plaatsen lager.",
@@ -371,8 +470,7 @@
       "eyebrow": "{count} ideeën voor {brand}",
       "title": "Vragen die uw kopers aan AI stellen. Staat {brand} in het antwoord?",
       "intro": "We hebben {count} vragen gekozen die mensen aan ChatGPT, Gemini en Google AI stellen over bedrijven zoals het uwe. Hier zijn er {shown}:",
-      "tableHead": "Top {shown} van {count} · geschatte AI-zoekopdrachten per maand",
-      "perMonth": "/mnd",
+      "tableHead": "Top {shown} van {count} · meeste vraag eerst",
       "more": "+ nog {more} wachten in uw lijst",
       "button": "Alle {count} ideeën bekijken →",
       "note": "Voeg met één klik toe wat u wilt. Vernieuw de lijst wanneer u maar wilt om nieuwe groeikansen te vinden."
@@ -495,5 +593,72 @@
       "button": "Kies uw abonnement →",
       "offerNote": "Beperkte aanbieding: {percent}% korting op uw eerste maand bij maandabonnementen. Geen code nodig."
     }
+  },
+  "answerExport": {
+    "subject": "Je antwoordexport voor {brand} is klaar",
+    "title": "Je antwoordexport voor {brand} is klaar",
+    "details": "{from} tot {to} · {rows} antwoorden · {size} · {format}, gecomprimeerd (.gz)",
+    "keep": "Download hem via Zichtbaarheid › Exporteren › Mijn exports. Het bestand wordt {days} dagen bewaard.",
+    "open": "Mijn exports openen",
+    "footer": "Je ontvangt deze e-mail omdat je deze export in Ansvisor hebt gestart."
+  },
+  "accountExport": {
+    "subject": "Je data-export van {workspace} is klaar",
+    "title": "Je data-export van {workspace} is klaar",
+    "details": "{brands} merken · {rows} rijen · {size}, als .zip",
+    "keep": "Download hem via Instellingen › Organisatie › Je gegevens exporteren. Het bestand wordt {days} dagen bewaard.",
+    "open": "Instellingen openen",
+    "footer": "Je ontvangt deze e-mail omdat je deze data-export in Ansvisor hebt gestart."
+  },
+  "trialBilling": {
+    "manage": "Beheren",
+    "billing": "Facturering",
+    "extended": {
+      "subject": "Je proefperiode loopt nu tot {date}",
+      "preheader": "Vandaag $ 0. We herinneren je 3 dagen voordat je plan start.",
+      "eyebrow": "Proefperiode verlengd",
+      "title": "{days} dagen extra, van ons",
+      "limits": "Je gratis proefperiode loopt nu tot {date}. Ansvisor volgt tot {prompts} prompts op {platforms, plural, one {# platform} other {# platforms}}.",
+      "charge": "Je hebt vandaag niets betaald. {plan} start op {date} en er wordt {amount} van je kaart afgeschreven.",
+      "chargeNoAmount": "Je hebt vandaag niets betaald. {plan} start op {date} op je kaart.",
+      "cancel": "We mailen je 3 dagen vooraf. Niets voor jou? Annuleer vóór {date} in Instellingen › Facturering en er wordt niets afgeschreven.",
+      "why": "Je ontvangt deze e-mail omdat er een kaart is toegevoegd aan je gratis Ansvisor-proefperiode."
+    },
+    "planStarts": {
+      "subject": "Je {plan}-plan start op {date}",
+      "preheader": "Je hoeft niets te doen om te blijven volgen. Annuleer vóór {date} als het niets voor je is.",
+      "eyebrow": "Plan start over 3 dagen",
+      "title": "Je plan start op {date}",
+      "ends": "Je proefperiode van {total} dagen eindigt over {days, plural, one {# dag} other {# dagen}}.",
+      "chargeCard": "Dan start {plan} en wordt {amount} afgeschreven van de kaart eindigend op {last4}.",
+      "chargeAmount": "Dan start {plan} en wordt {amount} van je kaart afgeschreven.",
+      "chargePlain": "Dan start {plan} op je kaart.",
+      "result": "Deze week noemde AI {brand} in {mentions, plural, one {# antwoord} other {# antwoorden}}.",
+      "resultMore": "Deze week noemde AI {brand} in {mentions, plural, one {# antwoord} other {# antwoorden}}, {more} meer dan in je eerste week.",
+      "see": "Bekijk resultaten",
+      "cancel": "Niets voor jou? Annuleer vóór {date} in Instellingen › Facturering.",
+      "why": "Je ontvangt deze e-mail omdat je Ansvisor-proefperiode bijna afloopt en je plan op je kaart start."
+    }
+  },
+  "pitchProjects": {
+    "ending": {
+      "subject": "Je pitchproject voor {brand} eindigt op {date}",
+      "title": "Je pitchproject voor {brand} eindigt op {date}",
+      "body": "Dan stopt het volgen. De antwoorden, rapporten en deellink blijven 14 dagen, daarna wordt het project verwijderd."
+    },
+    "ended": {
+      "subject": "Je pitchproject voor {brand} is afgelopen",
+      "title": "Je pitchproject voor {brand} is afgelopen",
+      "body": "Het volgen is gestopt. De antwoorden, rapporten en deellink blijven tot {date}, daarna wordt het project verwijderd."
+    },
+    "deleting": {
+      "subject": "Je pitchproject voor {brand} wordt op {date} verwijderd",
+      "title": "Je pitchproject voor {brand} wordt op {date} verwijderd",
+      "body": "Dan verdwijnen de antwoorden, rapporten en deellink, en ze zijn niet terug te halen."
+    },
+    "convert": "Klant binnengehaald? Zet het om in een merk om alles te houden en door te gaan met volgen. Het gebruikt een van de merken van je abonnement.",
+    "button": "Ansvisor openen",
+    "open": "Ansvisor openen",
+    "why": "Je ontvangt dit omdat jij of je team dit pitchproject heeft gestart."
   }
 }

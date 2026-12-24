@@ -9,7 +9,6 @@ import {
   PromptUsageCards,
   countByStatus,
   locationQuotaFromUsage,
-  locationsLeftOnPlan,
   locationsWarning,
   planEnded,
   matchesStatusFilter,
@@ -153,6 +152,25 @@ describe('PromptUsageCards', () => {
       (a) => a.textContent === 'Contact us',
     );
     expect(contact?.getAttribute('target')).toBe('_blank');
+  });
+
+  it('names an agency contract plan (00618) in place of Enterprise', () => {
+    render({
+      status: 'ready',
+      usage: summary({
+        plan: {
+          key: 'enterprise',
+          name: 'Enterprise plan',
+          contractPlan: 'agency_10',
+          locationLimit: 1000,
+          cta: 'contact',
+        },
+        brand: { active: 40, paused: 0, total: 40 },
+        account: { activePrompts: 120, brands: 4, locationsUsed: 300 },
+      }),
+    });
+    expect(container.textContent).toContain('Agency 10 plan');
+    expect(container.textContent).not.toContain('Enterprise');
   });
 
   it('says Unlimited on self-hosted, with no plan page to link to', () => {
@@ -326,45 +344,6 @@ describe("the menu's Plan & usage and Show usage", () => {
   });
 });
 
-describe('the prompt locations left on the plan, under the title', () => {
-  it("counts what the plan's limit leaves, and 0 when full or over", () => {
-    expect(locationsLeftOnPlan({ status: 'ready', usage: summary() })).toBe(4);
-    expect(
-      locationsLeftOnPlan({
-        status: 'ready',
-        usage: summary({ account: { activePrompts: 50, brands: 1, locationsUsed: 52 } }),
-      }),
-    ).toBe(0);
-  });
-
-  it('says nothing with no limit, once the plan ended, or before the counts are read', () => {
-    expect(
-      locationsLeftOnPlan({
-        status: 'ready',
-        usage: summary({
-          plan: { key: 'self_hosted', name: 'Self-Hosted', locationLimit: null, cta: null },
-        }),
-      }),
-    ).toBeNull();
-    expect(
-      locationsLeftOnPlan({
-        status: 'ready',
-        usage: summary({
-          plan: {
-            key: 'starter',
-            name: 'Starter plan',
-            locationLimit: 50,
-            cta: 'choose_plan',
-            ended: true,
-          },
-        }),
-      }),
-    ).toBeNull();
-    expect(locationsLeftOnPlan({ status: 'loading' })).toBeNull();
-    expect(locationsLeftOnPlan({ status: 'error' })).toBeNull();
-  });
-});
-
 describe('locationQuotaFromUsage', () => {
   it('gives the Add Prompt dialog the same limit and usage as the cards', () => {
     expect(locationQuotaFromUsage(summary())).toEqual({
@@ -372,6 +351,7 @@ describe('locationQuotaFromUsage', () => {
       used: 46,
       planId: 'starter',
       planName: 'Starter',
+      maxDailyRuns: 1,
     });
     expect(
       locationQuotaFromUsage(

@@ -20,9 +20,12 @@ import {
   getActions,
   getActionsAffected,
   keepActionRelevant,
+  getActionProofTags,
+  acceptAction,
   updateActionStatus,
   type ActionItem,
 } from '@/lib/actions/action-center';
+import type { ProofTag } from '@/lib/impact/proof';
 import { listBrandMembers, type TeamMember } from '@/lib/actions/team';
 import {
   getClosedThisWeekCount,
@@ -73,9 +76,19 @@ import { ActionCenterTabs } from '@/components/action-center/action-center-tabs'
 import { ActionBulkBar } from '@/components/action-center/action-bulk-bar';
 import { ActionTable } from '@/components/action-center/action-table';
 import { ActionBoard } from '@/components/action-center/action-board';
+import { MonthSummary } from '@/components/action-center/month-summary';
+import {
+  getAuditInboxPages,
+  getContentAreaCard,
+  getPromptsAreaCard,
+} from '@/lib/actions/suggested-areas';
+import { buildAreaCards, type AreaReads } from '@/lib/action-center/suggested-areas';
 import { BoardViewToggle } from '@/components/board/view-toggle';
+import { Card } from '@/components/ui/card';
+import { SEGMENT_OFF, SEGMENT_ON } from '@/components/ui/segmented';
 import { ACTION_VIEWS, DEFAULT_ACTION_VIEW, type ActionView } from '@/lib/action-center/board';
 import { ActionDrawer } from '@/components/action-center/action-drawer';
+import { WentLiveDialog, useMarkLive } from '@/components/action-center/went-live-dialog';
 import { useStartNow } from '@/components/action-center/start-now';
 import { getStartNowWork } from '@/lib/actions/content-drafts';
 import {
@@ -97,6 +110,14 @@ import {
 } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
+import {
+  ACTION_SOURCES,
+  ACTION_WORKERS,
+  actionSource,
+  matchesWorker,
+  type ActionSource,
+  type ActionWorker,
+} from '@/lib/action-center/source';
 import { BYTE_ORDER_MARK, actionListCsv } from '@/lib/action-center/export';
 import { saveBlob } from '@/lib/download';
 import { exportFileName } from '@/lib/white-label/export-name';
@@ -112,6 +133,20 @@ const isOpen = (action: ActionItem) => isOpenAction(action.status);
 type StatusChoice = ActionStatus | 'open' | 'all' | 'stale';
 const STATUS_CHOICES: StatusChoice[] = ['open', 'all', ...ACTION_STATUSES, 'stale'];
 const DEFAULT_STATUS: StatusChoice = 'open';
+
+/**
+ * When a closed action closed (History moved into Actions, PR 6b): the
+ * Closed filter shows with a closed status, as History's range did.
+ */
+const CLOSED_DAYS = { all: null, '7d': 7, '30d': 30, '90d': 90 } as const;
+type ClosedRange = keyof typeof CLOSED_DAYS;
+const CLOSED_RANGES = Object.keys(CLOSED_DAYS) as ClosedRange[];
+const closedWithin = (action: ActionItem, range: ClosedRange, now: number) => {
+  const days = CLOSED_DAYS[range];
+  if (days === null) return true;
+  const at = Date.parse(action.completedAt ?? action.updatedAt);
+  return Number.isFinite(at) && now - at <= days * 86_400_000;
+};
 
 const matchesStatus = (action: ActionItem, status: StatusChoice) =>
   status === 'all'
@@ -215,7 +250,11 @@ function ActionsContent({ brand }: { brand: Brand }) {
   const [kpi, setKpi] = useState<ActionKpiKey | null>(null);
   const [priority, setPriority] = useState<PriorityLevel | 'all'>('all');
   const [status, setStatus] = useState<StatusChoice>(DEFAULT_STATUS);
+  const [closed, setClosed] = useState<ClosedRange>('all');
+  const closedStatus = status === 'completed' || status === 'dismissed';
   const [assignee, setAssignee] = useState<string>('all');
+  const [source, setSource] = useState<ActionSource | 'all'>('all');
+  const [worker, setWorker] = useState<ActionWorker | 'all'>('all');
   // Most recently updated first, by the date the list shows (Updated).
   const [sort, setSort] = useState<ActionSort>(DEFAULT_ACTION_SORT);
   const [search, setSearch] = useState('');
@@ -231,6 +270,10 @@ function ActionsContent({ brand }: { brand: Brand }) {
   const tRegistry = useTranslations('actionCenter.registry');
   // Rows with a menu change in flight.
   const [busyIds, setBusyIds] = useState<Set<string>>(() => new Set());
+  // The action being completed: when did its change go live (Proof Engine PR 2)?
+  const [goingLive, setGoingLive] = useState<ActionItem | null>(null);
+  const [liveBusy, setLiveBusy] = useState(false);
+  const markLive = useMarkLive(brand.id);
   // The rows ticked for Dismiss or Delete together (admins and managers), and
   // whether that change is on its way.
   const [checked, setChecked] = useState<Set<string>>(() => new Set());
@@ -270,7 +313,10 @@ function ActionsContent({ brand }: { brand: Brand }) {
       readUrlChoice<PriorityLevel | 'all'>('priority', ['all', ...PRIORITY_LEVELS], 'all'),
     );
     setStatus(readUrlChoice<StatusChoice>('status', STATUS_CHOICES, DEFAULT_STATUS));
+    setClosed(readUrlChoice<ClosedRange>('closed', CLOSED_RANGES, 'all'));
     setAssignee(readUrlParam('assignee') || 'all');
+    setSource(readUrlChoice<ActionSource | 'all'>('source', ['all', ...ACTION_SOURCES], 'all'));
+    setWorker(readUrlChoice<ActionWorker | 'all'>('worker', ['all', ...ACTION_WORKERS], 'all'));
     // An old link's ?sort=newest lands on the one date sort.
     setSort(parseActionSort(readUrlParam('sort')));
     setSearch(readUrlParam('q'));
@@ -291,7 +337,10 @@ function ActionsContent({ brand }: { brand: Brand }) {
             category,
             priority,
             status,
+            closed: closedStatus ? closed : 'all',
             assignee,
+            source,
+            worker,
             sort,
             q: search.trim(),
             from: fromProducts ? 'products' : 'all',
@@ -302,7 +351,10 @@ function ActionsContent({ brand }: { brand: Brand }) {
             category: 'all',
             priority: 'all',
             status: DEFAULT_STATUS,
+            closed: 'all',
             assignee: 'all',
+            source: 'all',
+            worker: 'all',
             sort: DEFAULT_ACTION_SORT,
             from: 'all',
             view: DEFAULT_ACTION_VIEW,
@@ -312,7 +364,22 @@ function ActionsContent({ brand }: { brand: Brand }) {
       300,
     );
     return () => clearTimeout(timer);
-  }, [urlRead, category, priority, status, assignee, sort, search, fromProducts, view, kpi]);
+  }, [
+    urlRead,
+    category,
+    priority,
+    status,
+    closed,
+    closedStatus,
+    assignee,
+    source,
+    worker,
+    sort,
+    search,
+    fromProducts,
+    view,
+    kpi,
+  ]);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
@@ -407,11 +474,15 @@ function ActionsContent({ brand }: { brand: Brand }) {
 
   // The row menu: set a status or delete, without the drawer, then read the
   // list again.
-  const runRowChange = async (action: ActionItem, change: () => Promise<void>, done: string) => {
+  const runRowChange = async (
+    action: ActionItem,
+    change: () => Promise<void>,
+    done: string | null,
+  ) => {
     setBusyIds((prev) => new Set(prev).add(action.id));
     try {
       await change();
-      toast.success(done);
+      if (done) toast.success(done);
     } catch (err) {
       toast.error(serverError(err, t('updateFailed')));
     } finally {
@@ -427,11 +498,23 @@ function ActionsContent({ brand }: { brand: Brand }) {
     action: ActionItem,
     next: ActionStatus,
     reason: ActionDismissReason | null = null,
-  ) =>
+  ) => {
+    // Completing asks when its change went live, so it can be measured (Proof Engine PR 2).
+    if (next === 'completed' && action.status !== 'completed') {
+      setGoingLive(action);
+      return;
+    }
     void runRowChange(
       action,
       () => updateActionStatus(brand.id, action.id, next, reason),
       t('rowMenu.statusChanged', { status: t(`status.${next}`) }),
+    );
+  };
+  const completeAction = (action: ActionItem, toastDone: boolean) =>
+    void runRowChange(
+      action,
+      () => updateActionStatus(brand.id, action.id, 'completed'),
+      toastDone ? t('rowMenu.statusChanged', { status: t('status.completed') }) : null,
     );
   const keepAction = (action: ActionItem) =>
     void runRowChange(action, () => keepActionRelevant(brand.id, action.id), t('stale.kept'));
@@ -496,6 +579,14 @@ function ActionsContent({ brand }: { brand: Brand }) {
   // The card and its filter read one set, so they cannot disagree.
   const topIds = useMemo(() => topActionIds(actions ?? []), [actions]);
 
+  // The Source filter offers the sources this brand's actions have, in a fixed order
+  // (and one picked from the URL, so it can be turned off).
+  const presentSources = useMemo(() => {
+    const have = new Set((actions ?? []).map((action) => actionSource(action)));
+    if (source !== 'all') have.add(source);
+    return ACTION_SOURCES.filter((key) => have.has(key));
+  }, [actions, source]);
+
   // Every filter but the status: the Board's columns are the statuses.
   const filtered = useMemo(() => {
     const needle = search.trim().toLowerCase();
@@ -510,6 +601,8 @@ function ActionsContent({ brand }: { brand: Brand }) {
         if (assignee === 'unassigned' ? action.assignee !== null : action.assignee?.id !== assignee)
           return false;
       }
+      if (source !== 'all' && actionSource(action) !== source) return false;
+      if (!matchesWorker(action, worker)) return false;
       // "AC-251", "ac-251" or "251" finds the action Chat names by its code.
       if (needle && !matchesActionCode(action, needle)) {
         const texts = actionTexts(action, tTexts);
@@ -519,13 +612,85 @@ function ActionsContent({ brand }: { brand: Brand }) {
       }
       return true;
     });
-  }, [actions, topIds, focus, category, fromProducts, kpi, priority, assignee, search, tTexts, t]);
+  }, [
+    actions,
+    topIds,
+    focus,
+    category,
+    fromProducts,
+    kpi,
+    priority,
+    assignee,
+    source,
+    worker,
+    search,
+    tTexts,
+    t,
+  ]);
 
-  const visible = useMemo(
-    () => filtered.filter((action) => matchesStatus(action, status)).sort(compareActions(sort)),
-    [filtered, status, sort],
-  );
+  const visible = useMemo(() => {
+    const now = Date.now();
+    return filtered
+      .filter(
+        (action) =>
+          matchesStatus(action, status) && (!closedStatus || closedWithin(action, closed, now)),
+      )
+      .sort(compareActions(sort));
+  }, [filtered, status, closedStatus, closed, sort]);
   const board = view === 'board';
+  const listView = view === 'list';
+  // Summary (unified work, PR 5) reads the month on its own: the list's filters don't apply.
+  const summaryView = view === 'summary';
+
+  // Suggested's live area cards (unified work, PR 4): read with the Board,
+  // again when the brand changes; a part that fails leaves its card out.
+  const [areaReads, setAreaReads] = useState<AreaReads | null>(null);
+  useEffect(() => {
+    if (!board) return;
+    let live = true;
+    const ok = <T,>(result: PromiseSettledResult<T>) =>
+      result.status === 'fulfilled' ? result.value : null;
+    Promise.allSettled([
+      getAuditInboxPages(brand.id),
+      getContentAreaCard(brand.id),
+      getPromptsAreaCard(brand.id),
+    ]).then(([audit, content, prompts]) => {
+      if (live) setAreaReads({ audit: ok(audit), content: ok(content), prompts: ok(prompts) });
+    });
+    return () => {
+      live = false;
+    };
+  }, [board, brand.id]);
+  const areaCards = useMemo(
+    () => (areaReads && actions ? buildAreaCards(areaReads, actions) : null),
+    [areaReads, actions],
+  );
+
+  // Each listed action's proof tag (Proof Engine PR 3), read beside the list:
+  // again only when the actions in view change, not their order.
+  const proofIds = useMemo(
+    () =>
+      board
+        ? ''
+        : visible
+            .map((action) => action.id)
+            .sort()
+            .join(','),
+    [board, visible],
+  );
+  const [proofs, setProofs] = useState<{ ids: string; tags: Record<string, ProofTag> } | null>(
+    null,
+  );
+  useEffect(() => {
+    if (!proofIds) return;
+    let live = true;
+    void getActionProofTags(brand.id, proofIds.split(',')).then((tags) => {
+      if (live) setProofs({ ids: proofIds, tags });
+    });
+    return () => {
+      live = false;
+    };
+  }, [brand.id, proofIds]);
 
   const handleExportCsv = useCallback(async () => {
     if (visible.length === 0) return;
@@ -645,8 +810,11 @@ function ActionsContent({ brand }: { brand: Brand }) {
     category !== 'all' ||
     kpi !== null ||
     priority !== 'all' ||
-    (!board && status !== DEFAULT_STATUS) ||
+    (listView && status !== DEFAULT_STATUS) ||
+    (listView && closedStatus && closed !== 'all') ||
     assignee !== 'all' ||
+    source !== 'all' ||
+    worker !== 'all' ||
     search !== '';
 
   const clearFilters = () => {
@@ -655,7 +823,10 @@ function ActionsContent({ brand }: { brand: Brand }) {
     setKpi(null);
     setPriority('all');
     setStatus(DEFAULT_STATUS);
+    setClosed('all');
     setAssignee('all');
+    setSource('all');
+    setWorker('all');
     setSearch('');
   };
 
@@ -673,15 +844,17 @@ function ActionsContent({ brand }: { brand: Brand }) {
       {t('newAction.button')}
     </Button>
   ) : null;
-  const frame = (body: React.ReactNode, actions?: React.ReactNode) => (
+  // On the list itself ＋ New action sits in the filter row, where List and Board
+  // were: those are at the tabs' right, as on Today and the Playbook.
+  const frame = (body: React.ReactNode, actions?: React.ReactNode, newActionInTabs = true) => (
     <div className="space-y-6">
       <ActionsHeader />
       <ActionCenterTabs
         actions={
-          actions || newActionButton ? (
+          actions || (newActionInTabs && newActionButton) ? (
             <>
               {actions}
-              {newActionButton}
+              {newActionInTabs && newActionButton}
             </>
           ) : undefined
         }
@@ -839,137 +1012,181 @@ function ActionsContent({ brand }: { brand: Brand }) {
         onToggle={onSummary}
       />
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <CategoryPill
-            label={t('allActions')}
-            count={inStatus.length}
-            isActive={category === 'all'}
-            onClick={() => setCategory('all')}
-          />
-          {ACTION_CATEGORIES.filter((key) => (categoryCounts.get(key) ?? 0) > 0).map((key) => (
-            <CategoryPill
-              key={key}
-              label={tCategories(key)}
-              count={categoryCounts.get(key) ?? 0}
-              isActive={category === key}
-              onClick={() => setCategory(key)}
-            />
-          ))}
-          {/* A chip of its own beside the categories: on or off, whatever the category.
-              On from the URL, it shows with none too, to be turned off. */}
-          {(fromProducts || fromProductsCount > 0) && (
-            <CategoryPill
-              label={t('fromProducts')}
-              count={fromProductsCount}
-              isActive={fromProducts}
-              onClick={() => setFromProducts((on) => !on)}
-            />
-          )}
-          {kpi && (
-            <KpiPill
-              label={t('kpiFilter', { kpi: tRegistry(`${kpi}.name`) })}
-              count={kpiCount}
-              removeLabel={t('kpiFilterClear')}
-              onRemove={() => setKpi(null)}
-            />
-          )}
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <BoardViewToggle
-            view={view}
-            onChange={setView}
-            label={t('board.viewLabel')}
-            labels={{ list: t('board.view.list'), board: t('board.view.board') }}
-            actionPrefix="actions.view"
-          />
-          {/* One choice per column; a header click turns it the other way round, and
-            the trigger names that too ("Least recently updated"). The Board orders
-            each column by the Priority Score. */}
-          {board ? (
-            <p className="text-xs text-muted-foreground">{t('board.hint')}</p>
-          ) : (
-            <Select
-              value={sort}
-              onValueChange={(v) => setSort((v ?? DEFAULT_ACTION_SORT) as ActionSort)}
-              items={ACTION_SORTS.map((key) => ({ value: key, label: t(`sort.${key}`) }))}
-            >
-              <SelectTrigger className="h-8 min-w-44 text-xs">
-                <span className="text-muted-foreground">{t('sort.label')}:</span>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {ACTION_SORT_CHOICES.map((key) => (
-                  <SelectItem key={key} value={key}>
-                    {t(`sort.${key}`)}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
-        </div>
-      </div>
+      {/* The list's card holds its own controls (owner, 11 Dec 2026): the
+          categories, view and sort, then the filters and search, as Content's
+          Opportunities has them. The rows scroll inside the card, as Tracked
+          Prompts' do, so the controls stay in view all the way down. */}
+      <Card data-slot="actions-list" className="gap-0 py-0">
+        <div data-slot="actions-toolbar" className="space-y-3 border-b px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className={cn('flex flex-wrap items-center gap-2', summaryView && 'hidden')}>
+              <CategoryPill
+                label={t('allActions')}
+                count={inStatus.length}
+                isActive={category === 'all'}
+                onClick={() => setCategory('all')}
+              />
+              {ACTION_CATEGORIES.filter((key) => (categoryCounts.get(key) ?? 0) > 0).map((key) => (
+                <CategoryPill
+                  key={key}
+                  label={tCategories(key)}
+                  count={categoryCounts.get(key) ?? 0}
+                  isActive={category === key}
+                  onClick={() => setCategory(key)}
+                />
+              ))}
+              {/* A chip of its own beside the categories: on or off, whatever the category.
+                  On from the URL, it shows with none too, to be turned off. */}
+              {(fromProducts || fromProductsCount > 0) && (
+                <CategoryPill
+                  label={t('fromProducts')}
+                  count={fromProductsCount}
+                  isActive={fromProducts}
+                  onClick={() => setFromProducts((on) => !on)}
+                />
+              )}
+              {kpi && (
+                <KpiPill
+                  label={t('kpiFilter', { kpi: tRegistry(`${kpi}.name`) })}
+                  count={kpiCount}
+                  removeLabel={t('kpiFilterClear')}
+                  onRemove={() => setKpi(null)}
+                />
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {newActionButton}
+              {/* One choice per column; a header click turns it the other way round, and
+                  the trigger names that too ("Least recently updated"). The Board orders
+                  each column by the Priority Score. */}
+              {summaryView ? null : board ? (
+                <p className="text-xs text-muted-foreground">{t('board.hint')}</p>
+              ) : (
+                <Select
+                  value={sort}
+                  onValueChange={(v) => setSort((v ?? DEFAULT_ACTION_SORT) as ActionSort)}
+                  items={ACTION_SORTS.map((key) => ({ value: key, label: t(`sort.${key}`) }))}
+                >
+                  <SelectTrigger className="h-8 min-w-44 text-xs">
+                    <span className="text-muted-foreground">{t('sort.label')}:</span>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {ACTION_SORT_CHOICES.map((key) => (
+                      <SelectItem key={key} value={key}>
+                        {t(`sort.${key}`)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+            </div>
+          </div>
 
-      <div className="flex flex-wrap items-center gap-2">
-        <FilterSelect
-          label={t('filters.priority')}
-          value={priority}
-          onChange={(v) => setPriority(v as PriorityLevel | 'all')}
-          options={PRIORITY_LEVELS.map((v) => ({ value: v, label: t(`priority.levels.${v}`) }))}
-          allLabel={t('filters.all')}
-        />
-        {!board && (
-          <FilterSelect
-            label={t('filters.status')}
-            value={status}
-            onChange={(v) => setStatus(v as StatusChoice)}
-            options={['open' as const, ...ACTION_STATUSES, 'stale' as const].map((v) => ({
-              value: v,
-              label: t(`status.${v}`),
-            }))}
-            allLabel={t('filters.all')}
-          />
-        )}
-        <FilterSelect
-          label={t('filters.assignee')}
-          value={assignee}
-          onChange={setAssignee}
-          options={[
-            { value: 'unassigned', label: t('filters.unassigned') },
-            ...members.map((member) => ({
-              value: member.userId,
-              label: memberLabel(member),
-            })),
-          ]}
-          allLabel={t('filters.all')}
-        />
-        <div className="relative">
-          <Search className="pointer-events-none absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={t('filters.search')}
-            className="h-8 w-56 ps-8 text-xs"
-          />
+          <div className={cn('flex flex-wrap items-center gap-2', summaryView && 'hidden')}>
+            <FilterSelect
+              label={t('filters.priority')}
+              value={priority}
+              onChange={(v) => setPriority(v as PriorityLevel | 'all')}
+              options={PRIORITY_LEVELS.map((v) => ({ value: v, label: t(`priority.levels.${v}`) }))}
+              allLabel={t('filters.all')}
+            />
+            {listView && (
+              <FilterSelect
+                label={t('filters.status')}
+                value={status}
+                onChange={(v) => setStatus(v as StatusChoice)}
+                options={['open' as const, ...ACTION_STATUSES, 'stale' as const].map((v) => ({
+                  value: v,
+                  label: t(`status.${v}`),
+                }))}
+                allLabel={t('filters.all')}
+              />
+            )}
+            {listView && closedStatus && (
+              <FilterSelect
+                label={t('filters.closed')}
+                value={closed}
+                onChange={(v) => setClosed(v as ClosedRange)}
+                options={CLOSED_RANGES.filter((v) => v !== 'all').map((v) => ({
+                  value: v,
+                  label: t(`filters.closedRanges.${v}`),
+                }))}
+                allLabel={t('filters.closedRanges.all')}
+              />
+            )}
+            <FilterSelect
+              label={t('filters.assignee')}
+              value={assignee}
+              onChange={setAssignee}
+              options={[
+                { value: 'unassigned', label: t('filters.unassigned') },
+                ...members.map((member) => ({
+                  value: member.userId,
+                  label: memberLabel(member),
+                })),
+              ]}
+              allLabel={t('filters.all')}
+            />
+            <FilterSelect
+              label={t('filters.source')}
+              value={source}
+              onChange={(v) => setSource(v as ActionSource | 'all')}
+              options={presentSources.map((v) => ({ value: v, label: t(`sources.${v}`) }))}
+              allLabel={t('filters.all')}
+            />
+            <FilterSelect
+              label={t('filters.worker')}
+              value={worker}
+              onChange={(v) => setWorker(v as ActionWorker | 'all')}
+              options={ACTION_WORKERS.map((v) => ({ value: v, label: t(`workers.${v}`) }))}
+              allLabel={t('filters.all')}
+            />
+            {hasActiveFilters && (
+              <Button variant="ghost" size="sm" className="text-xs" onClick={clearFilters}>
+                <X className="h-3.5 w-3.5" />
+                {t('filters.clear')}
+              </Button>
+            )}
+            {/* Search at the row's end, longer, as on Content's Opportunities. */}
+            <div className="relative ms-auto w-full sm:w-72">
+              <Search className="pointer-events-none absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={t('filters.search')}
+                className="h-8 ps-8 text-xs"
+              />
+            </div>
+          </div>
         </div>
-        {hasActiveFilters && (
-          <Button variant="ghost" size="sm" className="text-xs" onClick={clearFilters}>
-            <X className="h-3.5 w-3.5" />
-            {t('filters.clear')}
-          </Button>
-        )}
-      </div>
 
-      {board && filtered.length > 0 ? (
-        <ActionBoard
-          actions={filtered}
-          newIds={newIds}
-          onSelect={(action) => selectAction(action.id)}
-          onMove={(action, next) => changeStatus(action, next)}
-          busyIds={busyIds}
-        />
-      ) : !board && visible.length > 0 ? (
-        <>
+        {summaryView ? (
+          <MonthSummary brandId={brand.id} />
+        ) : board && (filtered.length > 0 || areaCards) ? (
+          <div className="p-4">
+            <ActionBoard
+              actions={filtered}
+              areaCards={areaCards}
+              newIds={newIds}
+              onSelect={(action) => selectAction(action.id)}
+              onMove={(action, next, reason) => changeStatus(action, next, reason ?? null)}
+              onAccept={(action) =>
+                void runRowChange(
+                  action,
+                  () => acceptAction(brand.id, action.id),
+                  t('board.accepted'),
+                )
+              }
+              busyIds={busyIds}
+              onKeep={keepAction}
+              onDelete={removeAction}
+              onStartNow={(action) => void startFromRow(action)}
+              canDelete={canManage}
+            />
+          </div>
+        ) : listView && visible.length > 0 ? (
           <ActionTable
             actions={visible}
             newIds={newIds}
@@ -984,44 +1201,73 @@ function ActionsContent({ brand }: { brand: Brand }) {
             onSortChange={setSort}
             checkedIds={canManage ? checked : undefined}
             onCheckedChange={canManage ? toggleChecked : undefined}
+            proofs={proofs?.ids === proofIds ? proofs.tags : undefined}
+            showResult={status === 'completed' || status === 'all'}
           />
-          <ActionBulkBar
-            titles={picked.map((action) => actionTexts(action, tTexts).title)}
-            busy={bulkBusy}
-            onDismiss={(reason) =>
-              void runBulk(
-                picked,
-                (action) => updateActionStatus(brand.id, action.id, 'dismissed', reason),
-                (count) => t('bulk.dismissed', { count }),
-              )
-            }
-            onDelete={() =>
-              void runBulk(
-                picked,
-                (action) => deleteAction(action.id),
-                (count) => t('bulk.deleted', { count }),
-              )
-            }
-            onClear={() => setChecked(new Set())}
-          />
-        </>
-      ) : (
-        <div className="flex flex-col items-center justify-center rounded-lg border border-dashed py-16 text-center">
-          {/* Open by default: with every action closed, nothing is filtered but the status. */}
-          <p className="text-sm text-muted-foreground">
-            {hasActiveFilters || board ? t('noResults') : t('noOpen')}
-          </p>
-          <Button
-            variant="outline"
-            size="sm"
-            className="mt-3"
-            onClick={hasActiveFilters || board ? clearFilters : () => setStatus('all')}
-          >
-            {hasActiveFilters || board ? t('filters.clear') : t('showAllStatuses')}
-          </Button>
-        </div>
+        ) : (
+          <div className="flex flex-col items-center justify-center py-16 text-center">
+            {/* Open by default: with every action closed, nothing is filtered but the status. */}
+            <p className="text-sm text-muted-foreground">
+              {hasActiveFilters || board ? t('noResults') : t('noOpen')}
+            </p>
+            <Button
+              variant="outline"
+              size="sm"
+              className="mt-3"
+              onClick={hasActiveFilters || board ? clearFilters : () => setStatus('all')}
+            >
+              {hasActiveFilters || board ? t('filters.clear') : t('showAllStatuses')}
+            </Button>
+          </div>
+        )}
+      </Card>
+
+      {/* Under the card, so it stays at the window's bottom edge while rows are ticked. */}
+      {listView && visible.length > 0 && (
+        <ActionBulkBar
+          titles={picked.map((action) => actionTexts(action, tTexts).title)}
+          busy={bulkBusy}
+          onDismiss={(reason) =>
+            void runBulk(
+              picked,
+              (action) => updateActionStatus(brand.id, action.id, 'dismissed', reason),
+              (count) => t('bulk.dismissed', { count }),
+            )
+          }
+          onDelete={() =>
+            void runBulk(
+              picked,
+              (action) => deleteAction(action.id),
+              (count) => t('bulk.deleted', { count }),
+            )
+          }
+          onClear={() => setChecked(new Set())}
+        />
       )}
 
+      {/* From a row's menu or the board: the list has no tasks or kept
+          prompts read, so it opens with content and no page. */}
+      <WentLiveDialog
+        open={goingLive !== null}
+        onOpenChange={(open) => !open && setGoingLive(null)}
+        busy={liveBusy}
+        defaults={{ changeType: 'content', url: '', targetPrompts: null }}
+        onSkip={() => {
+          const action = goingLive;
+          setGoingLive(null);
+          if (action) completeAction(action, true);
+        }}
+        onStart={async (input) => {
+          const action = goingLive;
+          if (!action) return;
+          setLiveBusy(true);
+          const measured = await markLive(action.id, input);
+          setLiveBusy(false);
+          if (!measured) return;
+          setGoingLive(null);
+          completeAction(action, false);
+        }}
+      />
       <ActionDrawer
         brandId={brand.id}
         action={selected}
@@ -1033,7 +1279,22 @@ function ActionsContent({ brand }: { brand: Brand }) {
         onPatched={patchAction}
       />
     </div>,
-    exportAction,
+    <>
+      {exportAction}
+      <BoardViewToggle
+        view={view}
+        onChange={setView}
+        label={t('board.viewLabel')}
+        labels={{
+          list: t('board.view.list'),
+          board: t('board.view.board'),
+          summary: t('board.view.summary'),
+        }}
+        views={ACTION_VIEWS}
+        actionPrefix="actions.view"
+      />
+    </>,
+    false,
   );
 }
 
@@ -1087,9 +1348,7 @@ function CategoryPill({
       aria-pressed={isActive}
       className={cn(
         'flex h-8 items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors',
-        isActive
-          ? 'border-foreground/20 bg-muted text-foreground'
-          : 'text-muted-foreground hover:bg-muted/50 hover:text-foreground',
+        isActive ? SEGMENT_ON + ' border-transparent dark:border-foreground/30' : SEGMENT_OFF,
       )}
     >
       {label}
@@ -1113,7 +1372,10 @@ function KpiPill({
   return (
     <span
       data-slot="actions-kpi-filter"
-      className="flex h-8 items-center gap-1.5 rounded-md border border-foreground/20 bg-muted ps-3 pe-1 text-xs font-medium text-foreground"
+      className={cn(
+        'flex h-8 items-center gap-1.5 rounded-md border border-transparent ps-3 pe-1 text-xs font-medium dark:border-foreground/30',
+        SEGMENT_ON,
+      )}
     >
       {label}
       <span className="text-xs text-muted-foreground">{count}</span>

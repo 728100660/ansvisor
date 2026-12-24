@@ -1,6 +1,8 @@
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { promptLocationCount } from '@/lib/prompt-locations';
 import { platformsToWait, settlePrompt, type SlottedPrompt } from '@/lib/prompt-slots';
+import { getPlan } from '@/config/plans';
+import { weeklyTrackingAllowed } from '@/lib/weekly-tracking';
 
 /**
  * When a plan's prompt locations shrink (extra tracking removed or
@@ -16,6 +18,10 @@ import { platformsToWait, settlePrompt, type SlottedPrompt } from '@/lib/prompt-
 export interface TrackedPrompt {
   id: string;
   regions: readonly unknown[] | null;
+  /** Its runs a day (00638). */
+  daily_runs?: number | null;
+  /** 'weekly' (00659): a fifth of its locations. */
+  tracking_frequency?: string | null;
 }
 
 /**
@@ -27,12 +33,14 @@ export function promptsToWait(
   maxLocations: number,
 ): string[] {
   if (maxLocations < 0) return [];
-  let total = newestFirst.reduce((sum, p) => sum + promptLocationCount(p.regions), 0);
+  const cost = (p: TrackedPrompt) =>
+    promptLocationCount(p.regions, p.daily_runs, p.tracking_frequency);
+  let total = newestFirst.reduce((sum, p) => sum + cost(p), 0);
   const waiting: string[] = [];
   for (const prompt of newestFirst) {
     if (total <= maxLocations) break;
     waiting.push(prompt.id);
-    total -= promptLocationCount(prompt.regions);
+    total -= cost(prompt);
   }
   return waiting;
 }
@@ -82,7 +90,7 @@ export async function waitOverCapacity(
     const page = unwrap(
       await supabaseAdmin
         .from('prompts')
-        .select('id, regions')
+        .select('id, regions, daily_runs, tracking_frequency')
         .in(
           'prompt_set_id',
           sets.map((s) => s.id),
@@ -96,7 +104,7 @@ export async function waitOverCapacity(
     if (page.length < PAGE) break;
   }
 
-  const waiting = promptsToWait(tracked, maxLocations);
+  const waiting = promptsToWait(await asCounted(organizationId, tracked), maxLocations);
   for (let i = 0; i < waiting.length; i += CHUNK) {
     unwrap(
       await supabaseAdmin
@@ -108,6 +116,28 @@ export async function waitOverCapacity(
     );
   }
   return waiting.length;
+}
+
+/**
+ * The prompts as the plan counts them: a weekly prompt (00659) counts as a
+ * daily one where the workspace may not have weekly tracking (a move to a
+ * plan without it, or staff turned it off), as weekly_tracking_allowed does.
+ */
+async function asCounted<T extends { tracking_frequency?: string | null }>(
+  organizationId: string,
+  prompts: T[],
+): Promise<T[]> {
+  if (!prompts.some((p) => p.tracking_frequency === 'weekly')) return prompts;
+  const { data, error } = await supabaseAdmin
+    .from('organizations')
+    .select('plan, weekly_tracking')
+    .eq('id', organizationId)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (data && weeklyTrackingAllowed(getPlan(data.plan), data.weekly_tracking)) return prompts;
+  return prompts.map((p) =>
+    p.tracking_frequency === 'weekly' ? { ...p, tracking_frequency: 'daily' } : p,
+  );
 }
 
 /** The organization's tracked prompts, newest first, as `columns` reads them. */
@@ -167,9 +197,9 @@ export async function waitOverSlots(
   if (!slots) return 0;
   const tracked = await trackedPrompts<SlottedPrompt>(
     organizationId,
-    'id, platforms, waiting_platforms, models, regions',
+    'id, platforms, waiting_platforms, models, regions, daily_runs, tracking_frequency',
   );
-  const moves = platformsToWait(tracked, slots);
+  const moves = platformsToWait(await asCounted(organizationId, tracked), slots);
   if (!moves.size) return 0;
 
   // Prompts that end the same way are written together.

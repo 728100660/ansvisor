@@ -29,6 +29,8 @@ import {
 import { RemovedNote } from '@/components/action-center/removed-note';
 import { PRIORITY_BADGE } from './priority-tone';
 import { LowConfidenceTag } from '@/components/action-center/low-confidence-tag';
+import { signedIn } from '@/components/reports/impact-parts';
+import type { ProofTag } from '@/lib/impact/proof';
 import { PastResultTag } from '@/components/action-center/past-result-tag';
 import { RunAgentButton } from '@/components/action-center/run-agent-button';
 import { useDotViewer } from '@/components/layout/menu-dot';
@@ -95,6 +97,7 @@ import { cn } from '@/lib/utils';
 import { intlLocaleOf } from '@/lib/format';
 import { useActionAiText } from '@/hooks/use-action-ai-text';
 import { useUpgradeGate } from '@/components/providers/upgrade-gate';
+import { SourceBadge } from './source-badge';
 
 type IconComponent = React.ComponentType<{ className?: string }>;
 
@@ -154,6 +157,36 @@ export function ActionStatusBadge({ status }: { status: ActionStatus }) {
     <Badge variant="outline" className={ACTION_STATUS_BADGE[status]}>
       <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current opacity-70" />
       {t(`status.${status}`)}
+    </Badge>
+  );
+}
+
+/**
+ * What the impact ledger says of the change an action shipped (Proof Engine
+ * PR 3): Proven with its net effect, for a Medium or High confidence
+ * Improved, or Measuring while it is Pending. Nothing for any other.
+ */
+export function ProofTagBadge({ tag }: { tag: ProofTag | undefined }) {
+  const t = useTranslations('actionCenter.actionsPage.proofTag');
+  const locale = intlLocaleOf(useLocale());
+  if (!tag) return null;
+  return tag.kind === 'proven' ? (
+    <Badge
+      variant="outline"
+      data-proof-tag="proven"
+      title={t('provenHint')}
+      className="border-green-200 bg-green-50 text-green-800 dark:border-green-900 dark:bg-green-950/30 dark:text-green-300"
+    >
+      {t('proven', { value: signedIn(tag.effect, locale) })}
+    </Badge>
+  ) : (
+    <Badge
+      variant="outline"
+      data-proof-tag="measuring"
+      title={t('measuringHint')}
+      className="text-muted-foreground"
+    >
+      {t('measuring')}
     </Badge>
   );
 }
@@ -293,7 +326,7 @@ const MENU_STATUSES = [
  * the drawer. The status it already has is off; Delete asks first, and is
  * off for members who can't delete.
  */
-function ActionMenu({
+export function ActionMenu({
   action,
   title,
   canDelete,
@@ -463,8 +496,17 @@ export function ActionTable({
   newIds,
   checkedIds,
   onCheckedChange,
+  proofs,
+  showResult = false,
 }: {
   actions: ActionItem[];
+  /**
+   * The Result column (History moved into Actions, PR 6b): what was measured
+   * once an action closed, for the lists that hold closed ones.
+   */
+  showResult?: boolean;
+  /** Each action's proof tag, by id (Proof Engine PR 3); none until read. */
+  proofs?: Record<string, ProofTag>;
   /** With onCheckedChange, each row gets a box and the header one ticks all rows shown. */
   checkedIds?: Set<string>;
   /** Ticks (on) or clears the actions with these ids. */
@@ -497,6 +539,7 @@ export function ActionTable({
   const shownAction = useActionAiText(actions);
   const tCategories = useTranslations('actionCenter.actionCategories');
   const tCommon = useTranslations('common');
+  const tOutcome = useTranslations('actionCenter.actionOutcome');
   const locale = intlLocaleOf(useLocale());
   const viewer = useDotViewer();
   const today = localDay(new Date());
@@ -504,8 +547,10 @@ export function ActionTable({
   const ticked = checkedIds ? ids.filter((id) => checkedIds.has(id)).length : 0;
 
   return (
-    <div className="overflow-x-auto rounded-lg border bg-card">
-      <Table>
+    // On the list's card (owner, 11 Dec 2026): the rows scroll inside it under
+    // a header that stays, so the card's filters stay in view down the list.
+    <div data-slot="action-table">
+      <Table stickyHeader scrollHint>
         <TableHeader>
           <TableRow>
             {checkedIds && onCheckedChange && (
@@ -526,6 +571,7 @@ export function ActionTable({
               onSortChange={onSortChange}
             />
             <TableHead className="text-xs">{t('table.status')}</TableHead>
+            {showResult && <TableHead className="text-xs">{t('table.result')}</TableHead>}
             <TableHead className="text-xs">{t('table.assignee')}</TableHead>
             <TableHead className="text-xs">{t('table.dueDate')}</TableHead>
             <SortHead
@@ -596,6 +642,7 @@ export function ActionTable({
                         <span className="whitespace-nowrap text-[10px] tabular-nums text-muted-foreground">
                           {actionCode(action)}
                         </span>
+                        <SourceBadge action={action} hideManual />
                         <Badge variant="outline" className="text-[10px]">
                           {tCategories(action.category)}
                         </Badge>
@@ -619,6 +666,7 @@ export function ActionTable({
                 <TableCell>
                   <div className="flex flex-wrap items-center gap-1">
                     <ActionStatusBadge status={action.status} />
+                    <ProofTagBadge tag={proofs?.[action.id]} />
                   </div>
                   <StaleHint action={action} />
                   {action.taskTotal > 0 && (
@@ -640,6 +688,25 @@ export function ActionTable({
                     </div>
                   )}
                 </TableCell>
+                {showResult && (
+                  <TableCell data-slot="action-result" className="text-xs">
+                    {action.status === 'completed' && action.outcome ? (
+                      <span
+                        className={cn(
+                          action.outcome === 'improved'
+                            ? 'font-medium text-emerald-700 dark:text-emerald-400'
+                            : action.outcome === 'declined'
+                              ? 'font-medium text-red-700 dark:text-red-400'
+                              : 'text-muted-foreground',
+                        )}
+                      >
+                        {tOutcome(action.outcome)}
+                      </span>
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
+                  </TableCell>
+                )}
                 <TableCell>
                   <AssigneeAvatar assignee={action.assignee} />
                 </TableCell>

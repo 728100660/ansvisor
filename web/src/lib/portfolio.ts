@@ -1,4 +1,9 @@
 import type { Brand } from '@/types';
+import {
+  REPORT_TEMPLATE_CARDS,
+  type ReportTemplateDef,
+  type ReportTemplateId,
+} from '@/lib/reports/templates';
 
 /**
  * Portfolio (development plan, item 06): every brand of the account on one
@@ -51,6 +56,10 @@ export interface PortfolioBrand {
   domain: string | null;
   logoUrl: string | null;
   isActive: boolean;
+  /** The client the agency groups it under (00600); null for none. */
+  clientGroup: string | null;
+  /** The member who looks after it (00600); null for no one. */
+  ownerId: string | null;
   /** This week's AI visibility score; null with no answers this week. */
   visibility: number | null;
   /** The score of each of the last weeks, oldest first. */
@@ -63,8 +72,40 @@ export interface PortfolioBrand {
   openActions: number | null;
   /** When its latest report was made; null with none. */
   lastReport: string | null;
+  /**
+   * What AI visits bought over the last four weeks and the four before
+   * (Google Analytics' purchase revenue, in the property's currency: the sync
+   * keeps no currency code, so brands are never added up). Null without
+   * Analytics data, or with no purchases from AI in either window.
+   */
+  aiRevenue: AiRevenue | null;
   /** Its figures couldn't be read: the row says so. */
   failed: boolean;
+}
+
+export interface AiRevenue {
+  current: number;
+  previous: number;
+}
+
+/**
+ * The AI revenue column's windows: the four weeks the visibility line covers
+ * and the four weeks just before, as whole days.
+ */
+export function revenueWindows(weeks: DayRange[]): { current: DayRange; previous: DayRange } {
+  const current = { dayFrom: weeks[0].dayFrom, dayTo: weeks[weeks.length - 1].dayTo };
+  const days = (Date.parse(current.dayTo) - Date.parse(current.dayFrom)) / DAY_MS + 1;
+  const previousTo = Date.parse(current.dayFrom) - DAY_MS;
+  return {
+    current,
+    previous: { dayFrom: isoDay(previousTo - (days - 1) * DAY_MS), dayTo: isoDay(previousTo) },
+  };
+}
+
+/** Whole percent against the four weeks before; null with nothing before to compare. */
+export function revenueChange(revenue: AiRevenue | null): number | null {
+  if (!revenue || revenue.previous <= 0) return null;
+  return Math.round(((revenue.current - revenue.previous) / revenue.previous) * 100);
 }
 
 export const PORTFOLIO_SORTS = ['drops', 'visibility', 'actions', 'name'] as const;
@@ -80,7 +121,9 @@ function byNumber(a: number | null, b: number | null, direction: 1 | -1): number
 
 /**
  * Drops first (the biggest fall first, then the smallest rise), visibility
- * or open actions highest first, or by name; ties by name.
+ * or open actions highest first, or by name; ties by name. Not by AI revenue:
+ * each brand's amount is in its own Analytics currency, so an order across
+ * brands would compare unlike amounts, as a total would.
  */
 export function sortPortfolio(
   brands: PortfolioBrand[],
@@ -124,4 +167,140 @@ export function summarizePortfolio(brands: PortfolioBrand[]): PortfolioSummary {
     lostPrompts: numbers((b) => b.lostPrompts).reduce((a, b) => a + b, 0),
     openActions: numbers((b) => b.openActions).reduce((a, b) => a + b, 0),
   };
+}
+
+// ─── Client groups and owners (00600) ───────────────────────────────────────
+
+/** The longest client group a brand takes, as the database checks it. */
+export const CLIENT_GROUP_MAX = 80;
+
+/** A client group as stored: spaces collapsed and trimmed; null for none or too long. */
+export function normalizeClientGroup(input: string | null | undefined): string | null {
+  const group = (input ?? '').replace(/\s+/g, ' ').trim();
+  return group && group.length <= CLIENT_GROUP_MAX ? group : null;
+}
+
+/** The client groups in use, each once, in the person's alphabetical order. */
+export function clientGroups(
+  brands: Pick<PortfolioBrand, 'clientGroup'>[],
+  locale: string,
+): string[] {
+  const groups = new Map<string, string>();
+  for (const { clientGroup } of brands) {
+    if (clientGroup && !groups.has(clientGroup.toLocaleLowerCase(locale))) {
+      groups.set(clientGroup.toLocaleLowerCase(locale), clientGroup);
+    }
+  }
+  return [...groups.values()].sort((a, b) => a.localeCompare(b, locale, { sensitivity: 'base' }));
+}
+
+/**
+ * A filter's two fixed choices: every brand, or the brands with no value.
+ * Not words a client group could be ("All", "None").
+ */
+export const ALL = '__all__';
+export const NONE = '__none__';
+
+export interface PortfolioFilter {
+  /** ALL, NONE (no client group) or a client group. */
+  client: string;
+  /** ALL, NONE (no owner) or a member's id. */
+  owner: string;
+}
+
+export const NO_FILTER: PortfolioFilter = { client: ALL, owner: ALL };
+
+/** The brands a filter keeps; a client group matches whatever its case. */
+export function filterPortfolio<B extends Pick<PortfolioBrand, 'clientGroup' | 'ownerId'>>(
+  brands: B[],
+  filter: PortfolioFilter,
+  locale: string,
+): B[] {
+  const client = filter.client.toLocaleLowerCase(locale);
+  return brands.filter((brand) => {
+    const group = brand.clientGroup?.toLocaleLowerCase(locale) ?? null;
+    const clientOk =
+      filter.client === ALL || (filter.client === NONE ? group === null : group === client);
+    const ownerOk =
+      filter.owner === ALL ||
+      (filter.owner === NONE ? brand.ownerId === null : brand.ownerId === filter.owner);
+    return clientOk && ownerOk;
+  });
+}
+
+// ─── Bulk actions (growth plan item 20) ─────────────────────────────────────
+
+export type PortfolioBulkAction = 'pause' | 'report';
+
+/**
+ * One brand's result: done; skipped (a pause of a brand already paused); or
+ * failed, because the person may not change it or it went wrong.
+ */
+export type PortfolioBulkResult =
+  | { outcome: 'done' }
+  | { outcome: 'skipped' }
+  | { outcome: 'failed'; reason: 'notAllowed' | 'error' };
+
+/**
+ * Brands worked on at once, as the page caps its reads (AT_ONCE): a pause is
+ * one small write; a report reads the brand's whole period and asks AI for
+ * its summary, so two at a time.
+ */
+export const BULK_AT_ONCE: Record<PortfolioBulkAction, number> = { pause: 4, report: 2 };
+
+/** The templates a bulk report offers: the Reports page's cards. */
+export function isBulkReportTemplate(id: unknown): id is ReportTemplateId {
+  return typeof id === 'string' && (REPORT_TEMPLATE_CARDS as readonly string[]).includes(id);
+}
+
+const PRESET_DAYS: Record<ReportTemplateDef['defaultPreset'], number> = {
+  '7d': 7,
+  '30d': 30,
+  '90d': 90,
+};
+
+/**
+ * A template's default period as a Reports card's Generate makes it: the
+ * last 7, 30 or 90 days up to now.
+ */
+export function templatePeriod(
+  preset: ReportTemplateDef['defaultPreset'],
+  now: Date,
+): { dateFrom: string; dateTo: string } {
+  return {
+    dateFrom: new Date(now.getTime() - PRESET_DAYS[preset] * DAY_MS).toISOString(),
+    dateTo: now.toISOString(),
+  };
+}
+
+/**
+ * Works through `items` at most `atOnce` at a time, in order, the next
+ * starting as one finishes, and hands each one's result to `onResult` as it
+ * comes. Work that throws gives `failed` (logged): it never stops the rest.
+ */
+export async function runFewAtATime<T, R>(
+  items: readonly T[],
+  atOnce: number,
+  work: (item: T) => Promise<R>,
+  failed: R,
+  onResult: (item: T, result: R) => void = () => {},
+): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++;
+      let result: R;
+      try {
+        result = await work(items[index]);
+      } catch (err) {
+        console.error('[portfolio] bulk action failed', err);
+        result = failed;
+      }
+      results[index] = result;
+      onResult(items[index], result);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(Math.max(1, atOnce), items.length) }, worker));
+  return results;
 }

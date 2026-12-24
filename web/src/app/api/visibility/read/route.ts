@@ -1,8 +1,23 @@
 import { z } from 'zod';
 import { createClient } from '@/lib/supabase/server';
-import { brandHasCitations, getCitationGaps, getCitationsOverview } from '@/lib/actions/citations';
+import {
+  brandHasCitations,
+  getCitationClassTrend,
+  getCitationPositionSummary,
+  getCitationGaps,
+  getCitationOutreach,
+  getCitationRedditCommunities,
+  getCitationsOverview,
+  getCitationSocial,
+  getCitationSocialPrompts,
+  getCitationYoutube,
+  getCitationYoutubePrompts,
+  getCitationDecay,
+  getCitationDecayDetail,
+  getCitationGoogleVsAi,
+} from '@/lib/actions/citations';
 import { getCompetitors } from '@/lib/actions/competitor';
-import { getDataHealth } from '@/lib/actions/data-health';
+import { getDataHealth, getRepeatGaps } from '@/lib/actions/data-health';
 import { getLostAnswers, getLostPrompts } from '@/lib/actions/lost-prompts';
 import { getMentionsOverview, getMentionsPerception, listMentions } from '@/lib/actions/mentions';
 import {
@@ -58,6 +73,7 @@ const READS: Record<VisibilityRead, (brandId: string, ...rest: any[]) => Promise
   lostPrompts: getLostPrompts,
   lostAnswers: getLostAnswers,
   dataHealth: getDataHealth,
+  repeatGaps: getRepeatGaps,
   filterOptions: getBrandFilterOptions,
   trackingWindow: getTrackingWindow,
   prompts: getBrandPrompts,
@@ -68,6 +84,17 @@ const READS: Record<VisibilityRead, (brandId: string, ...rest: any[]) => Promise
   mentionsPerception: getMentionsPerception,
   citationsOverview: getCitationsOverview,
   citationGaps: getCitationGaps,
+  citationClassTrend: getCitationClassTrend,
+  citationPosition: getCitationPositionSummary,
+  citationOutreach: getCitationOutreach,
+  citationYoutube: getCitationYoutube,
+  citationYoutubePrompts: getCitationYoutubePrompts,
+  citationSocial: getCitationSocial,
+  citationSocialPrompts: getCitationSocialPrompts,
+  citationRedditCommunities: getCitationRedditCommunities,
+  citationDecay: getCitationDecay,
+  citationDecayDetail: getCitationDecayDetail,
+  citationGoogleVsAi: getCitationGoogleVsAi,
   hasCitations: brandHasCitations,
   shoppingMarket: getBrandMarketCountries,
   shoppingFilterOptions: getShoppingFilterOptions,

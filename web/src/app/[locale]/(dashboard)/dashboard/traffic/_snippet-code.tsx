@@ -17,30 +17,37 @@ import { snippetMailto, snippetMessage } from '@/lib/traffic-snippet-message';
 
 /**
  * The tracking snippet tag for a brand, with conversions when it has them on
- * (CE-017), or null without a code or an API URL.
+ * (CE-017) and the thank-you survey's data-s when that's on too (00613), or
+ * null without a code or an API URL.
  */
-function snippetTag(trackingCode?: string, conversions?: ConversionsConsent | null): string | null {
-  return trackingSnippetTag(getPublicApiBaseUrl(), trackingCode, conversions ?? null);
+function snippetTag(
+  trackingCode?: string,
+  conversions?: ConversionsConsent | null,
+  survey?: boolean,
+): string | null {
+  return trackingSnippetTag(
+    getPublicApiBaseUrl(),
+    trackingCode,
+    conversions ?? null,
+    survey === true,
+  );
 }
 
 /**
  * Where the tag goes, the tag, and a copy button. The tag wraps inside its
  * box, and the block can shrink below the tag's width: in the dialog's grid
- * it would otherwise widen the dialog past the screen. Onboarding's "Connect
- * your site" shows it too, and counts the copies (`onCopy`). Under the tag,
- * the message for the developer who edits the site (DeveloperMessage).
+ * it would otherwise widen the dialog past the screen. Under the tag, the
+ * message for the developer who edits the site (DeveloperMessage).
  */
-export function SnippetCode({
+function SnippetCode({
   snippet,
   domain,
-  onCopy,
   onEmailed,
   onMessageCopied,
 }: {
   snippet: string;
   /** The brand's domain, which the message names; none: "our website". */
   domain?: string;
-  onCopy?: () => void;
 } & SnippetMessageEvents) {
   const t = useTranslations('traffic');
   const [copied, setCopied] = useState(false);
@@ -48,7 +55,6 @@ export function SnippetCode({
   const handleCopy = () => {
     navigator.clipboard.writeText(snippet);
     setCopied(true);
-    onCopy?.();
     setTimeout(() => setCopied(false), 2000);
   };
 
@@ -91,7 +97,7 @@ export function SnippetCode({
   );
 }
 
-/** The message's analytics: onboarding's own events, or AI Traffic's (trafficMessageEvents). */
+/** The message's analytics: AI Traffic's (trafficMessageEvents). */
 interface SnippetMessageEvents {
   /** "Email this to my developer" opened the person's mail app. */
   onEmailed?: () => void;
@@ -164,24 +170,14 @@ export interface SnippetCheckProps {
   busy?: boolean;
   /** The check found it: the page reads its sources again. */
   onFound: () => void;
-  /** Each check's outcome, for analytics (onboarding's "Connect your site"). */
-  onChecked?: (outcome: SnippetCheckStatus | 'failed') => void;
 }
 
 /**
  * Check again: the server reads the brand's home page for the snippet. A
  * find reloads the page's sources (the banner goes); otherwise the line
  * says what it saw, or that the domain is missing or didn't answer.
- * Onboarding's "Connect your site" offers it too.
  */
-export function CheckAgain({
-  brandId,
-  domain,
-  checkedAt,
-  busy = false,
-  onFound,
-  onChecked,
-}: SnippetCheckProps) {
+function CheckAgain({ brandId, domain, checkedAt, busy = false, onFound }: SnippetCheckProps) {
   const t = useTranslations('traffic.snippetCheck');
   const tCommon = useTranslations('common');
   const [checking, setChecking] = useState(false);
@@ -197,7 +193,6 @@ export function CheckAgain({
     setChecking(true);
     const result = await checkTrackingSnippet(brandId);
     setChecking(false);
-    onChecked?.(result.ok ? result.status : 'failed');
     if (!result.ok) return setOutcome('failed');
     if (result.checkedAt) setCheckedHere(result.checkedAt);
     if (result.status === 'found') {
@@ -251,16 +246,19 @@ export function CheckAgain({
 export function SnippetBanner({
   trackingCode,
   conversions,
+  survey,
   check,
 }: {
   trackingCode?: string;
   /** The brand's consent mode when it has conversions on, else null. */
   conversions?: ConversionsConsent | null;
+  /** The brand has the thank-you survey on (00613): the tag says data-s="1". */
+  survey?: boolean;
   /** Not detected on the site: the steps and Check again; absent when the state couldn't be read. */
   check?: SnippetCheckProps;
 }) {
   const t = useTranslations('traffic');
-  const snippet = snippetTag(trackingCode, conversions);
+  const snippet = snippetTag(trackingCode, conversions, survey);
   if (!snippet) return null;
 
   return (
@@ -309,6 +307,7 @@ export function SnippetBanner({
 export function SnippetDialog({
   trackingCode,
   conversions,
+  survey,
   domain,
   open,
   onOpenChange,
@@ -316,13 +315,15 @@ export function SnippetDialog({
   trackingCode?: string;
   /** The brand's consent mode when it has conversions on, else null. */
   conversions?: ConversionsConsent | null;
+  /** The brand has the thank-you survey on (00613): the tag says data-s="1". */
+  survey?: boolean;
   /** The brand's primary domain, which the developer's message names. */
   domain?: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   const t = useTranslations('traffic');
-  const snippet = snippetTag(trackingCode, conversions);
+  const snippet = snippetTag(trackingCode, conversions, survey);
   if (!snippet) return null;
 
   return (

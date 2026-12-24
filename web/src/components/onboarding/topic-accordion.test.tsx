@@ -58,6 +58,26 @@ describe('TopicAccordion', () => {
     act(() => root.unmount());
   });
 
+  it('names every button and field for screen readers, and says whether the topic is open (#3443)', async () => {
+    const { container, root } = await render();
+    const buttons = [...container.querySelectorAll('button')];
+    // A prompt's box is named by the label around it.
+    expect(
+      buttons.filter(
+        (b) => !b.getAttribute('aria-label') && !b.textContent?.trim() && !b.closest('label'),
+      ),
+    ).toEqual([]);
+    expect(container.querySelector('[aria-label="Options for Coffee"]')).not.toBeNull();
+    expect(container.querySelector('button[aria-label="Add prompt"]')).not.toBeNull();
+    expect(container.querySelector('button[aria-label="Clear the new prompt"]')).not.toBeNull();
+    expect(container.querySelector('input[aria-label="New prompt in Coffee"]')).not.toBeNull();
+    const toggle = buttons.find((b) => b.textContent?.startsWith('Coffee'))!;
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    act(() => root.unmount());
+  });
+
   it('keeps the prompts hidden until the topic is opened', async () => {
     const { container, root } = await render(vi.fn(), false);
     expect(container.querySelector('[role="checkbox"]')).toBeNull();
@@ -107,6 +127,36 @@ describe('TopicAccordion', () => {
     expect(button('Select all prompts in Coffee').disabled).toBe(true);
     expect(button('Clear the prompts in Coffee').disabled).toBe(true);
     act(() => root.unmount());
+  });
+
+  it('labels a prompt written for a funnel stage, and none typed in', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <NextIntlClientProvider locale="en" messages={messages}>
+          <TopicAccordion
+            data={{
+              topic: 'Coffee',
+              prompts: [
+                { text: 'best coffee beans online', picked: true, stage: 'choose' },
+                { text: 'my own coffee question', picked: true },
+              ],
+            }}
+            defaultOpen
+            onRemoveTopic={vi.fn()}
+            onAddPrompt={vi.fn()}
+            onTogglePrompt={vi.fn()}
+          />
+        </NextIntlClientProvider>,
+      );
+    });
+    const rows = [...container.querySelectorAll('[data-slot="prompt-pick"]')];
+    expect(rows[0].querySelector('[data-stage="choose"]')?.textContent).toBe('Choose · BOFU');
+    expect(rows[1].querySelector('[data-stage]')).toBeNull();
+    act(() => root.unmount());
+    container.remove();
   });
 
   it('has no header buttons where the page offers none', async () => {

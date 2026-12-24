@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import messages from '../../../../../../messages/en.json';
 import { UpgradeDialogContext } from '@/components/providers/upgrade-gate';
 import type { QueryFanoutData } from '@/lib/actions/fanout';
+import { emptyHeaders } from '@/lib/a11y-checks';
 
 /**
  * Track on the Query Fan-out tab adds the sub-query as a tracked prompt; on
@@ -18,6 +19,8 @@ const actions = vi.hoisted(() => ({
   classifyFanoutIntents: vi.fn(async () => ({})),
 }));
 vi.mock('@/lib/actions/fanout', () => actions);
+// Words AI adds to your prompts reads the site on its own; _fanout-words.test.tsx covers it.
+vi.mock('./_fanout-words', () => ({ FanoutWords: () => null }));
 // The plan's prompt locations left, read once for the tab (UX-01).
 const quota = vi.hoisted(() => ({ getLocationQuota: vi.fn() }));
 vi.mock('@/lib/actions/prompt', () => quota);
@@ -123,7 +126,11 @@ describe('Track on the Query Fan-out tab', () => {
   it('tracks the sub-query on an active plan', async () => {
     await render(false);
     await act(async () => track().click());
-    expect(actions.trackFanoutQuery).toHaveBeenCalledWith('b1', 'best coffee beans');
+    expect(actions.trackFanoutQuery).toHaveBeenCalledWith(
+      'b1',
+      'best coffee beans',
+      expect.objectContaining({ platforms: expect.any(Array) }),
+    );
     expect(openUpgrade).not.toHaveBeenCalled();
     expect(actions.classifyFanoutIntents).toHaveBeenCalledWith(['best coffee beans']);
   });
@@ -169,7 +176,11 @@ describe('What a Track uses on the Query Fan-out tab (UX-01)', () => {
       "Your plan's prompt locations are all in use, so this is saved as waiting.",
     );
     await act(async () => track().click());
-    expect(actions.trackFanoutQuery).toHaveBeenCalledWith('b1', 'best coffee beans');
+    expect(actions.trackFanoutQuery).toHaveBeenCalledWith(
+      'b1',
+      'best coffee beans',
+      expect.objectContaining({ platforms: expect.any(Array) }),
+    );
   });
 
   it('leaves the line out on an unlimited plan or an unread quota', async () => {
@@ -222,6 +233,8 @@ describe("the tab's header: one short line, the full text in an ⓘ", () => {
       (b) => b.textContent === 'By prompt',
     )!;
     await act(async () => byPrompt.click());
+    // The expand column says what it holds, for screen readers (#3452).
+    expect(emptyHeaders(container)).toEqual([]);
     expect(intro()).toBe(
       'Your tracked prompts, grouped by the sub-queries their answers actually triggered. Expand a prompt to see its fan-out.',
     );
@@ -232,10 +245,84 @@ describe("the tab's header: one short line, the full text in an ⓘ", () => {
   });
 });
 
+describe('a narrow card (sidebar and Chat open)', () => {
+  it('wraps the sub-query and prompt text by words, so the table fits the card (owner, 24 Dec 2026)', async () => {
+    await render(false);
+    // The text cells themselves, not the Sourced prompts chip that repeats a prompt.
+    const cells = [...container.querySelectorAll('td')].filter(
+      (td) =>
+        td.firstChild?.nodeType === Node.TEXT_NODE &&
+        ['best coffee beans', 'Best coffee subscription?'].includes(td.textContent ?? ''),
+    );
+    expect(cells.length).toBeGreaterThan(0);
+    for (const cell of cells) {
+      expect(cell.className).toContain('whitespace-normal');
+      expect(cell.className).not.toContain('whitespace-nowrap');
+      // A floor, so ordinary words never break letter by letter.
+      expect(cell.className).toContain('min-w-36');
+      expect(cell.className).not.toContain('break-all');
+    }
+  });
+});
+
 describe('intentKey', () => {
   it('keys a sub-query as the server caches its intent', async () => {
     const { intentKey } = await import('./_fanout-tab');
     expect(intentKey('  Best   CRM\ttools ')).toBe('best crm tools');
     expect(intentKey('x'.repeat(600))).toHaveLength(512);
+  });
+});
+
+describe('Export CSV on the Query Fan-out tab', () => {
+  it('writes one row per sub-query, with its platforms, prompts, intent and tracked state', async () => {
+    const { fanoutExportRows, FANOUT_EXPORT_HEADERS } = await import('./_fanout-tab');
+    const rows = fanoutExportRows(
+      [
+        {
+          query: 'Best CRM tools',
+          engines: ['chatgpt-web', 'perplexity'],
+          timesSearched: 4,
+          sourcedPrompts: [
+            { id: 'p1', text: 'Best CRM?' },
+            { id: 'p2', text: 'CRM for startups' },
+          ],
+          tracked: true,
+          trackedPromptId: 'p9',
+        },
+        data.subQueries[0],
+      ],
+      { 'best crm tools': 'best-top' },
+    );
+    expect(rows).toHaveLength(2);
+    expect(Object.keys(rows[0])).toEqual(FANOUT_EXPORT_HEADERS);
+    expect(rows[0]).toMatchObject({
+      sub_query: 'Best CRM tools',
+      times_searched: 4,
+      sourced_prompt_count: 2,
+      sourced_prompts: 'Best CRM? | CRM for startups',
+      intent: 'Best / Top',
+      tracked: 'yes',
+    });
+    expect(String(rows[0].platforms).split('; ')).toHaveLength(2);
+    // An intent still on its way is left blank.
+    expect(rows[1]).toMatchObject({ intent: '', tracked: 'no', sourced_prompt_count: 1 });
+  });
+
+  it("puts the button in the header's slot, enabled once there are searches", async () => {
+    const slot = document.createElement('div');
+    document.body.appendChild(slot);
+    await act(async () => {
+      root.render(
+        <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+          <QueryFanoutTab brandId="b1" range={null} rangeLabel="last 7 days" actionsSlot={slot} />
+        </NextIntlClientProvider>,
+      );
+    });
+    const button = slot.querySelector<HTMLButtonElement>('[data-action="export-csv"]');
+    expect(button).not.toBeNull();
+    expect(button!.disabled).toBe(false);
+    act(() => root.unmount());
+    root = createRoot(container);
+    slot.remove();
   });
 });

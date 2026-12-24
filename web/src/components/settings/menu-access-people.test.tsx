@@ -193,7 +193,7 @@ describe('MenuPeopleCard', () => {
     expect(row('deniz').textContent).toContain('Brand & PR');
     expect(row('deniz').textContent).toContain("Manager's menu");
     // Manager's 10 sections narrowed to Brand & PR's: Action Center, Chat,
-    // Brand Visibility, Competitors, Mentions, Citations, Reports.
+    // Brand Visibility, Competitors, Mentions, Citations, Reports, and Dashboards (in no area).
     expect(row('deniz').textContent).toContain('9 of 14 sections');
     expect(row('ece').textContent).toContain('Custom: +Audit');
     expect(row('ece').textContent).toContain('13 of 14 sections');
@@ -286,7 +286,7 @@ describe('MenuPeopleCard and Agents', () => {
     expect(boxes[0]).toBe('Chat');
     // The Action Center first in Execution, Agents right under it.
     const at = boxes.indexOf('Action Centeralways on');
-    expect(boxes[at - 1]).toBe('AI Referral Traffic');
+    expect(boxes[at - 1]).toBe('Dashboards');
     expect(boxes.slice(at, at + 2)).toEqual([
       'Action Centeralways on',
       'Agents · in Action Center',

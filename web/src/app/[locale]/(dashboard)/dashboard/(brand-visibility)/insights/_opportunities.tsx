@@ -1,5 +1,6 @@
 'use client';
 
+import { usePlatformConfirm } from '@/components/prompts/platform-confirm';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useFormatter, useLocale, useTranslations } from 'next-intl';
 import { useServerErrorText } from '@/hooks/use-server-error';
@@ -30,8 +31,6 @@ import {
   type OpportunitySuggestion,
 } from '@/lib/insights-opportunities';
 import type { TopicCompetitors } from '@/lib/insights-topics';
-import { guessedVolumeEstimate } from '@/lib/volume-estimate';
-import { EstimateRange } from '@/components/prompts/volume-estimate';
 import { useUpgradeGate } from '@/components/providers/upgrade-gate';
 import { useUserRole } from '@/hooks/use-user-role';
 import { useTopicFirstDialog } from '@/components/prompts/topic-first';
@@ -263,10 +262,14 @@ export function Opportunities({
     }
   });
 
+  const { askPlatforms } = usePlatformConfirm();
   /** Tracks `ids` of the item: a topic's ticked suggestions, or a prompt's one. */
   const track = async (item: Opportunity, ids: string[] = item.suggestionIds) => {
     // The page stays where it is (no new tab): the toast says what was added
     // and opens Tracked Prompts when asked.
+    // The platforms first (owner, 2026-12-23): nothing starts until picked.
+    const engines = await askPlatforms(ids.length);
+    if (!engines) return;
     setBusy(item.key);
     try {
       // trackSuggestions takes 25 at a time: a bigger topic goes in batches,
@@ -277,7 +280,7 @@ export function Opportunities({
       let error: string | undefined;
       let code: TrackSuggestionsResult['code'];
       for (const batch of inBatches(ids)) {
-        const r = await trackSuggestions(batch);
+        const r = await trackSuggestions(batch, engines);
         done.push(...r.trackedIds);
         waitingIds.push(...(r.waitingIds ?? []));
         skippedIds.push(...r.skippedIds);
@@ -337,23 +340,10 @@ export function Opportunities({
   const dotted = (parts: React.ReactNode[]) =>
     parts.filter(Boolean).flatMap((part, i) => (i === 0 ? [part] : ['\u00a0·\u00a0', part]));
 
+  // No guessed AI searches beside a row (owner, 2026-12-14): they only rank it.
   const meta = (item: Opportunity): React.ReactNode[] => {
-    // The suggestions' volume is an AI's guess: a grey range with its note (PROMPT-013).
-    const volume =
-      item.volume === null ? null : (
-        <EstimateRange
-          key="volume"
-          estimate={guessedVolumeEstimate(item.volume, null)}
-          kind={item.kind === 'topic' ? 'total' : 'prompt'}
-          perMonth
-        />
-      );
     if (item.kind === 'prompt')
-      return dotted([
-        volume,
-        t('notTracked'),
-        t('usesLocations', { count: LOCATIONS_PER_SUGGESTION }),
-      ]);
+      return dotted([t('notTracked'), t('usesLocations', { count: LOCATIONS_PER_SUGGESTION })]);
     const s = item.standing;
     const standing =
       s.kind === 'competitor'
@@ -365,7 +355,7 @@ export function Opportunities({
           : s.kind === 'notTracked'
             ? t('notTracked')
             : null;
-    return dotted([t('prompts', { count: item.suggestionIds.length }), volume, standing]);
+    return dotted([t('prompts', { count: item.suggestionIds.length }), standing]);
   };
 
   /** A topic's suggested prompts to tick, what they use of the plan, and Track N. */
@@ -405,15 +395,6 @@ export function Opportunities({
                 >
                   {s.text}
                 </label>
-                {s.estVolume !== null && (
-                  <span className="shrink-0 text-muted-foreground">
-                    <EstimateRange
-                      estimate={guessedVolumeEstimate(s.estVolume, null)}
-                      kind="prompt"
-                      perMonth
-                    />
-                  </span>
-                )}
               </li>
             );
           })}

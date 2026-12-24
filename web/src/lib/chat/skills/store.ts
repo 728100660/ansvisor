@@ -1,3 +1,5 @@
+import { customRolePermissionsOf } from '@/lib/custom-role-permissions';
+import type { Permission } from '@/lib/permissions';
 import { createTranslator } from 'next-intl';
 import { z } from 'zod';
 import messages from '../../../../messages/en.json';
@@ -8,7 +10,7 @@ import { supabaseAdmin } from '@/lib/supabase/admin';
 import type { AgentSkillStates } from '../agent-skills';
 import type { ChatSkillItem } from '../composer-setup';
 import { chatAgenticEnabled } from '../flag';
-import { planFactsFromOrgRow, type PlanFacts } from '../plan-facts';
+import { capsPlanId, planFactsFromOrgRow, type PlanFacts } from '../plan-facts';
 import { parseTeamRole } from '../precedence';
 import { SHORTCUT_IDS } from '../shortcuts';
 import { RESERVED_SKILL_NAMES } from './reserved-names';
@@ -85,13 +87,15 @@ const SKILL_LIMITS = { trial: 3, starter: 10, growth: 50, enterprise: 200 } as c
 
 /**
  * How many skills of its own the workspace may keep: the trial's in the
- * trial, whatever its plan; none on self-hosted, which has no plan.
+ * trial, whatever its plan; Growth's on an agency contract plan (00618);
+ * none on self-hosted, which has no plan.
  */
 export function skillPlanLimit(plan: PlanFacts): number | null {
   if (plan.selfHosted) return null;
   if (plan.isTrial) return SKILL_LIMITS.trial;
-  if (plan.planId === 'enterprise') return SKILL_LIMITS.enterprise;
-  return plan.planId === 'growth' ? SKILL_LIMITS.growth : SKILL_LIMITS.starter;
+  const planId = capsPlanId(plan);
+  if (planId === 'enterprise') return SKILL_LIMITS.enterprise;
+  return planId === 'growth' ? SKILL_LIMITS.growth : SKILL_LIMITS.starter;
 }
 
 /** The library's names: a workspace skill never takes one (its /command would be two). */
@@ -108,6 +112,8 @@ export interface SkillViewer {
   organizationId: string;
   role: TeamRole;
   plan: PlanFacts;
+  /** A custom role's permissions (00670); null or absent without one. */
+  permissions?: readonly Permission[] | null;
 }
 
 /** The columns the rules read of a skill's row. */
@@ -118,16 +124,24 @@ export type SkillRuleRow = {
   enabled: boolean;
 };
 
-/** Saving skills (CHAT-13 v2, CHAT-20 §4): Admins and Managers; Analysts and Agency partners don't. */
-export const canSaveSkills = (role: TeamRole) => role === 'admin' || role === 'manager';
+/**
+ * Saving skills (CHAT-13 v2, CHAT-20 §4): Admins and Managers; Analysts and
+ * Agency partners don't, nor a custom role without `agents` (00670).
+ */
+export const canSaveSkills = (viewer: Pick<SkillViewer, 'role' | 'permissions'>) =>
+  (viewer.role === 'admin' || viewer.role === 'manager') &&
+  (!viewer.permissions || viewer.permissions.includes('agents'));
 
 /**
  * Turning a workspace skill on or off for everyone, and deleting it (Wave
  * 3 decision 10): an Admin, or its creator while they still save skills.
  */
-export function canManageSkill(viewer: Pick<SkillViewer, 'userId' | 'role'>, row: SkillRuleRow) {
+export function canManageSkill(
+  viewer: Pick<SkillViewer, 'userId' | 'role' | 'permissions'>,
+  row: SkillRuleRow,
+) {
   if (viewer.role === 'admin') return true;
-  return canSaveSkills(viewer.role) && !!row.created_by && row.created_by === viewer.userId;
+  return canSaveSkills(viewer) && !!row.created_by && row.created_by === viewer.userId;
 }
 
 /** Who sees a skill, as 00458's RLS: an Admin all; anyone their own and the approved shared ones. */
@@ -299,7 +313,8 @@ export async function readSkillViewer(actor: {
   }
   const role = parseTeamRole(profile.data?.role);
   if (!role || profile.data?.organization_id !== actor.organizationId || !org.data) return null;
-  return { ...actor, role, plan: planFactsFromOrgRow(org.data) };
+  const permissions = await customRolePermissionsOf(actor.userId, actor.organizationId, role);
+  return { ...actor, role, plan: planFactsFromOrgRow(org.data), permissions };
 }
 
 /** The library skills the workspace turned off (chat_settings.disabled_skills). */
@@ -653,7 +668,7 @@ export async function listSkills(viewer: SkillViewer): Promise<SkillList> {
       .map((row) => viewOf(viewer, row)),
     limit: { used, max: skillPlanLimit(viewer.plan) },
     can: {
-      save: canSaveSkills(viewer.role) && viewer.plan.writable,
+      save: canSaveSkills(viewer) && viewer.plan.writable,
       manageLibrary: viewer.role === 'admin' && viewer.plan.writable,
     },
   };
@@ -705,7 +720,7 @@ export async function saveSkill(
   viewer: SkillViewer,
   raw: unknown,
 ): Promise<SkillResult<SavedSkill>> {
-  if (!canSaveSkills(viewer.role)) return skillRefusal('role');
+  if (!canSaveSkills(viewer)) return skillRefusal('role');
   if (!viewer.plan.writable) return skillRefusal('read_only');
   const parsed = saveSkillInput.safeParse(raw);
   if (!parsed.success) {
@@ -926,7 +941,7 @@ export interface ImportedSkill {
 export function canImportSkill(
   viewer: Pick<SkillViewer, 'role' | 'plan'>,
 ): { ok: false; refusal: SkillRefusal } | null {
-  if (!canSaveSkills(viewer.role)) return skillRefusal('role');
+  if (!canSaveSkills(viewer)) return skillRefusal('role');
   if (!viewer.plan.writable) return skillRefusal('read_only');
   if (viewer.plan.isTrial) return skillRefusal('import_plan');
   return null;

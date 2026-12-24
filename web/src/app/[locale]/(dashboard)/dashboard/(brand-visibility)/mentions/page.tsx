@@ -182,14 +182,13 @@ export default function MentionsPage() {
                   ? t('filters.searchPlaceholderSummary')
                   : undefined
             }
-            // Answers keeps the full-width field; Summary and Perception keep their
-            // search as a small icon that opens it.
+            // Every tab's search is a small icon that opens it (owner, 22 Dec 2026).
             searchIcon={
               tab === 'perception'
                 ? t('filters.searchPerception')
                 : tab === 'overview'
                   ? t('filters.searchSummary')
-                  : undefined
+                  : t('filters.searchAnswers')
             }
           />
         </div>
@@ -197,7 +196,16 @@ export default function MentionsPage() {
         <TabsContent value="overview" className="mt-4">
           {/* Read once the URL's filters are in, so the first read is the right one. */}
           {urlRead && (
-            <MentionsOverviewTab brandId={activeBrandId} brand={brandName} filters={filters} />
+            <MentionsOverviewTab
+              brandId={activeBrandId}
+              brand={brandName}
+              filters={filters}
+              // "See all" on What AI says about you: the Mentions tab on that tone.
+              onSeeTone={(sentiment) => {
+                writeUrlParams({ sentiment });
+                setTab('mentions');
+              }}
+            />
           )}
         </TabsContent>
         <TabsContent value="mentions" className="mt-4">

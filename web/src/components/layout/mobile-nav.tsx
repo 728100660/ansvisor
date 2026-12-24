@@ -2,10 +2,12 @@
 
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'next-intl';
+import { useSearchParams } from 'next/navigation';
 import { usePathname, Link } from '@/i18n/navigation';
 import { useExtensionNav } from '@/components/extensions/extension-slot';
 import { dashboardNav } from '@/config/dashboard';
 import { ConnectAiAppsItem } from '@/components/connect-ai-apps/connect-ai-apps-item';
+import { FootNavLink } from '@/components/layout/foot-nav-link';
 import { BrandSwitcher } from '@/components/layout/brand-switcher';
 import { PortfolioNavLink } from '@/components/layout/portfolio-nav-link';
 import {
@@ -64,6 +66,8 @@ const noPrefetch = () => ({
 export function MobileNav() {
   const [open, setOpen] = useState(false);
   const pathname = usePathname();
+  // Site Audit's tabs are its entries by the address's query (?tab=pages).
+  const searchParams = useSearchParams();
   // Adjust-state-during-render: a page change (a link here, or a mode or a
   // Settings section picked) closes the menu behind it.
   const [openedOn, setOpenedOn] = useState(pathname);
@@ -118,6 +122,11 @@ export function MobileNav() {
       ),
     }))
     .filter((group) => group.items.length > 0);
+  // Reports, under the menu above Connect AI apps rather than in its group (NavItem.foot).
+  const footItems = shownNav.flatMap((group) => group.items).filter((item) => item.foot);
+  const groupNav = shownNav
+    .map((group) => ({ ...group, items: group.items.filter((item) => !item.foot) }))
+    .filter((group) => group.items.length > 0);
   const { resolvedTheme } = useTheme();
   const [mounted, setMounted] = useState(false);
   // Hydration guard — see sidebar.tsx for the rationale; the two
@@ -156,8 +165,6 @@ export function MobileNav() {
           ) : (
             <span className="font-semibold">{siteConfig.name}</span>
           )}
-          {/* Left of the sheet's close button, which sits at its top right. */}
-          <ThemeToggle className="ms-auto me-8" />
         </div>
         {/* The brand switcher, as the sidebar has it: the brands page and the
             brand's settings are reached from it. */}
@@ -182,7 +189,7 @@ export function MobileNav() {
               <PortfolioNavLink mobile onNavigate={() => setOpen(false)} />
               {/* The brand's prompts are managed on the Prompts page, which the
                 menu's own Prompts item opens, as the sidebar has it. */}
-              {shownNav.map((group, groupIndex) => (
+              {groupNav.map((group, groupIndex) => (
                 <div key={group.title ?? `group-${groupIndex}`} className="mb-4">
                   {group.title && (
                     <div
@@ -297,7 +304,11 @@ export function MobileNav() {
                       if (children.length === 0) return link;
                       // A submenu (the Action Center, Prompts, Brand Visibility,
                       // Content), always shown on mobile.
-                      const currentChild = activeChildHref(children, pathname);
+                      const currentChild = activeChildHref(
+                        children,
+                        pathname,
+                        searchParams.toString(),
+                      );
                       return (
                         <div key={item.href}>
                           {link}
@@ -362,14 +373,27 @@ export function MobileNav() {
         )}
         {/* Connect AI apps under the menu, as the sidebar has it: it opens its
             window, and this menu closes behind it. */}
-        {connectAiApps && (
-          <div className="p-2">
+        <div className="space-y-1 p-2">
+          {footItems.map((item) => (
+            <FootNavLink
+              key={item.href}
+              item={item}
+              onNavigate={() => setOpen(false)}
+              className="px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
+            />
+          ))}
+          {connectAiApps && (
             <ConnectAiAppsItem
               onOpen={() => setOpen(false)}
               className="px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
             />
+          )}
+          {/* The theme at the foot of the menu, as the sidebar has it (the
+                owner, 23 Dec 2026), not beside the sheet's close button. */}
+          <div className="flex justify-end" data-slot="mobile-nav-foot-buttons">
+            <ThemeToggle tooltip={false} />
           </div>
-        )}
+        </div>
         <div className="border-t p-2">
           <UserProfileNavItem onClick={() => setOpen(false)} />
         </div>

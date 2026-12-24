@@ -6,6 +6,8 @@ import messages from '../../../messages/en.json';
 import { summarizePositions, type PositionAnswer } from '@/lib/prompt-positions';
 import type { PromptPositionsData } from '@/lib/actions/prompt-positions';
 import { UpgradeDialogContext } from '@/components/providers/upgrade-gate';
+import { useBrandStore } from '@/stores/use-brand-store';
+import type { Brand } from '@/types';
 
 /**
  * The positions panel over a week: its cards carry the table's answer,
@@ -177,6 +179,23 @@ afterEach(() => {
 });
 
 describe('PromptPositionsSheet', () => {
+  it('shows the work status in the header, to set there for an admin or manager', async () => {
+    const onWorkStatusChange = vi.fn();
+    await open('7d', { workStatus: 'todo', onWorkStatusChange });
+    await act(async () => {});
+    const chip = document.querySelector('[data-work-status] [aria-label="Set work status"]');
+    expect(chip?.textContent).toBe('To do');
+  });
+
+  it('shows a set status only, and nothing without one, for anyone else', async () => {
+    await open('7d', { workStatus: 'done' });
+    await act(async () => {});
+    expect(document.querySelector('[data-work-status]')?.textContent).toBe('Done');
+    await open('7d', { workStatus: null });
+    await act(async () => {});
+    expect(document.querySelector('[data-work-status]')).toBeNull();
+  });
+
   it('links to the AI answers behind the positions, on the prompt page', async () => {
     await open();
     const link = [...document.querySelectorAll('a')].find(
@@ -365,6 +384,30 @@ describe('PromptPositionsSheet', () => {
     ]);
   });
 
+  it('leaves sentiment out when staff turned the brand’s off (00622)', async () => {
+    const opened = async () => {
+      await open();
+      const toggle = document.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!;
+      await act(async () => toggle.click());
+      return document.body.textContent ?? '';
+    };
+    expect(await opened()).toContain('sentiment in mentioning answers');
+
+    act(() => root.unmount());
+    root = createRoot(container);
+    useBrandStore.setState({
+      brands: [{ id: 'b1', name: 'Acme', sentimentEnabled: false } as Brand],
+      activeBrandId: 'b1',
+    });
+    try {
+      const text = await opened();
+      expect(text).not.toContain('sentiment in mentioning answers');
+      expect(text).not.toContain(messages.prompts.positionsSheet.sentimentUnavailable);
+    } finally {
+      useBrandStore.setState({ brands: [], activeBrandId: null });
+    }
+  });
+
   it("puts a day's date, mention, citation and runs on one row when a platform opens", async () => {
     await open();
     const toggle = document.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!;
@@ -376,5 +419,73 @@ describe('PromptPositionsSheet', () => {
     expect(row.children).toHaveLength(3);
     expect(row.children[0].textContent).toMatch(/2026/);
     expect(row.children[2].textContent).toMatch(/run/);
+  });
+
+  describe("quotes from each engine's latest answer", () => {
+    /** ChatGPT's latest answer quoted, Gemini with no answer to quote. */
+    function quoted(): PromptPositionsData {
+      const d = data({ unanswered: true });
+      return {
+        ...d,
+        platforms: d.platforms.map((p) =>
+          p.id === 'chatgpt-web'
+            ? {
+                ...p,
+                latest: p.latest ? { ...p.latest, id: 'r-latest' } : p.latest,
+                latestQuote: [
+                  { text: '…try ' },
+                  { text: 'Acme Coffee', kind: 'brand' as const },
+                  { text: ' or ' },
+                  { text: 'Bean Co', kind: 'competitor' as const },
+                  { text: ' for beans…' },
+                ],
+              }
+            : p,
+        ),
+      };
+    }
+
+    for (const preset of ['24h', '7d'] as const) {
+      it(`quotes the answer on its card, names marked, with a link to it (${preset})`, async () => {
+        getPromptPositions.mockResolvedValue(quoted());
+        await open(preset);
+        const quotes = [...document.querySelectorAll<HTMLElement>('[data-slot="answer-quote"]')];
+        expect(quotes).toHaveLength(1);
+        const [quote] = quotes;
+        expect(quote.closest('[data-platform], .px-3')?.textContent).toContain('ChatGPT');
+        expect(quote.querySelector('blockquote')?.textContent).toBe(
+          '…try Acme Coffee or Bean Co for beans…',
+        );
+        const marks = [...quote.querySelectorAll<HTMLElement>('mark')].map((m) => [
+          m.dataset.kind,
+          m.textContent,
+        ]);
+        expect(marks).toEqual([
+          ['brand', 'Acme Coffee'],
+          ['competitor', 'Bean Co'],
+        ]);
+        expect(quote.querySelector('mark[data-kind="brand"]')?.className).toContain(
+          'bg-emerald-500/15',
+        );
+        expect(quote.querySelector('mark[data-kind="competitor"]')?.className).toContain(
+          'bg-red-500/10',
+        );
+        expect(quote.querySelector('figcaption')?.textContent).toBe(
+          'Quote from the answerSee the full answer',
+        );
+        // The link opens this very answer on the prompt page.
+        const link = quote.querySelector('a')!;
+        expect(link.getAttribute('href')).toBe('/dashboard/prompts/p1?answer=r-latest#ai-answers');
+        expect(document.querySelector('[data-slot="quote-key"]')?.textContent).toBe(
+          'Your brandCompetitors',
+        );
+      });
+    }
+
+    it('shows no quote and no key when no answer has text to quote', async () => {
+      await open('24h');
+      expect(document.querySelector('[data-slot="answer-quote"]')).toBeNull();
+      expect(document.querySelector('[data-slot="quote-key"]')).toBeNull();
+    });
   });
 });

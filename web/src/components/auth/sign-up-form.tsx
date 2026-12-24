@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { useSearchParams } from 'next/navigation';
-import { useRouter } from '@/i18n/navigation';
+import { Link, useRouter } from '@/i18n/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { Input } from '@/components/ui/input';
 import { PasswordInput } from '@/components/ui/password-input';
@@ -17,6 +17,12 @@ import { AuthSubmitButton } from '@/components/auth/auth-submit-button';
 import { siteConfig } from '@/config/site';
 import { track } from '@/lib/analytics';
 import { stripInviteParams } from '@/lib/analytics-privacy';
+import {
+  SIGNUP_AD_CLICK_KEY,
+  adClickCookieIn,
+  adClickCookieValue,
+  adClickFromCookie,
+} from '@/lib/ga4/config';
 import { cn } from '@/lib/utils';
 
 /**
@@ -25,6 +31,12 @@ import { cn } from '@/lib/utils';
  * needed to start" while the free trial starts without one (2026-12-04), then
  * the terms. The language is picked with the page's language button
  * (AuthShell), no longer in the form.
+ *
+ * An address that already has an account gets no e-mail: Supabase answers as
+ * if it signed up (no error) but sends nothing, and gives the user no
+ * identities. The form then says the account exists, with Log in and a
+ * password reset, instead of "we sent you an e-mail" (owner, 2026-12-14). An
+ * address signed up but never confirmed does get the e-mail again.
  */
 export function SignUpForm({
   noCardNeeded = false,
@@ -43,6 +55,8 @@ export function SignUpForm({
   const [email, setEmail] = useState(invitedEmail);
   const [password, setPassword] = useState('');
   const [state, setState] = useState<AuthSubmitState>('idle');
+  // The address typed already has an account: no e-mail was sent.
+  const [accountExists, setAccountExists] = useState(false);
   const isLoading = state !== 'idle';
   const strength = passwordStrength(password);
 
@@ -60,20 +74,31 @@ export function SignUpForm({
     }
 
     setState('loading');
+    setAccountExists(false);
     const supabase = createClient();
 
-    const { error } = await supabase.auth.signUp({
+    // The ad click kept on this browser (AdClickCapture) goes with the
+    // account too, for a confirmation link opened in another browser.
+    const adClick = adClickFromCookie(adClickCookieIn(document.cookie));
+    const { data, error } = await supabase.auth.signUp({
       email,
       password,
       options: {
         data: {
           full_name: fullName,
+          ...(adClick ? { [SIGNUP_AD_CLICK_KEY]: adClickCookieValue(adClick) } : {}),
         },
       },
     });
 
     if (error) {
       toast.error(t('errors.generic'));
+      setState('idle');
+      return;
+    }
+
+    if (data?.user?.identities?.length === 0) {
+      setAccountExists(true);
       setState('idle');
       return;
     }
@@ -120,13 +145,38 @@ export function SignUpForm({
             type="email"
             placeholder={t('emailPlaceholder')}
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            onChange={(e) => {
+              setEmail(e.target.value);
+              setAccountExists(false);
+            }}
             required
             autoComplete="email"
             aria-describedby="email-hint"
             disabled={isLoading || Boolean(invitedEmail)}
             className={AUTH_FIELD}
           />
+          {accountExists && (
+            <p role="alert" data-slot="account-exists" className="text-sm text-foreground">
+              {t.rich('emailAlreadyRegistered', {
+                login: (chunks) => (
+                  <Link
+                    href={nextPath ? `/sign-in?next=${encodeURIComponent(nextPath)}` : '/sign-in'}
+                    className="font-medium underline underline-offset-4"
+                  >
+                    {chunks}
+                  </Link>
+                ),
+                reset: (chunks) => (
+                  <Link
+                    href="/forgot-password"
+                    className="font-medium underline underline-offset-4"
+                  >
+                    {chunks}
+                  </Link>
+                ),
+              })}
+            </p>
+          )}
         </div>
 
         <div className="space-y-2">
@@ -138,6 +188,7 @@ export function SignUpForm({
             onChange={(e) => setPassword(e.target.value)}
             required
             autoComplete="new-password"
+            aria-describedby="password-rule"
             disabled={isLoading}
             className={AUTH_FIELD}
           />
@@ -160,17 +211,13 @@ export function SignUpForm({
               />
             ))}
           </div>
-          <p
-            className={cn(
-              'flex items-center gap-2 text-sm transition-colors',
-              password.length >= 8 ? 'text-muted-foreground' : 'text-muted-foreground/70',
-            )}
-          >
+          <p id="password-rule" className="flex items-center gap-2 text-sm text-muted-foreground">
             <Check
               className={cn(
                 'h-4 w-4',
                 password.length >= 8 ? 'text-emerald-500' : 'text-muted-foreground/40',
               )}
+              aria-hidden
             />
             {t('passwordRuleLength')}
           </p>

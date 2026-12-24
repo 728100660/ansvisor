@@ -3,11 +3,12 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
-import { ArrowLeft, History, MessageSquareOff, Plus, X } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, History, MessageSquareOff, Plus, X } from 'lucide-react';
 import { AgentAvatar } from '@/components/agentic/agent-avatar';
 import { Button } from '@/components/ui/button';
 import { PanelSizeIcon } from '@/components/ui/panel-size';
 import { Skeleton } from '@/components/ui/skeleton';
+import { siteConfig } from '@/config/site';
 import { Link, usePathname, useRouter } from '@/i18n/navigation';
 import type { ChatListItem } from '@/lib/chat/conversations';
 import { MAX_SUGGESTIONS, contextChips, menuTitleOf } from '@/lib/chat/page-context';
@@ -23,6 +24,7 @@ import type { ChatThread } from '@/lib/chat/thread';
 import { getDashboardNavLabel } from '@/lib/dashboard-navigation';
 import { cn } from '@/lib/utils';
 import { useBrandStore } from '@/stores/use-brand-store';
+import { ChatBrandScopeToggle, OtherBrandChatNote, useChatBrandScope } from '../chat-brand-scope';
 import { ChatActionsProvider, useChatActions } from '../chat-actions';
 import { ChatPanelMenu, RenameField } from '../chat-menus';
 import { ChatThreadView } from '../chat-thread-view';
@@ -49,6 +51,9 @@ const TOUR_MARK_MS = 1800;
 
 /** Recent chats in History (item 23); All chats has the rest. */
 const HISTORY_LIMIT = 20;
+
+/** Ask Ansvisor's how-to questions (chatPanel.help.questions), each one an approved Help article answers. */
+const HELP_QUESTIONS = ['addPrompts', 'visibilityScore', 'inviteTeam', 'connectSite'] as const;
 
 function keep(id: string) {
   try {
@@ -95,6 +100,48 @@ function PanelTitle({ row }: { row: ChatListItem | null }) {
 }
 
 /**
+ * The empty chat Ask Ansvisor opens (account menu): a heading, how-to
+ * questions that send at once and that Chat answers from the approved Help
+ * articles (help-answer.ts), and a link to all Help articles.
+ */
+function HelpStart({ send, disabled }: { send: (message: string) => void; disabled: boolean }) {
+  const t = useTranslations('chatPanel.help');
+  return (
+    <div data-slot="help-start" className="flex flex-col items-center gap-3 pt-6 text-center">
+      <div className="flex flex-col gap-1">
+        <h3 className="text-[15px] font-semibold">{t('title')}</h3>
+        <p className="text-[13px] text-muted-foreground">{t('subtitle')}</p>
+      </div>
+      <ul className="m-0 flex list-none flex-col items-center gap-2 p-0">
+        {HELP_QUESTIONS.map((key) => (
+          <li key={key}>
+            <button
+              type="button"
+              data-action="panel.helpQuestion"
+              disabled={disabled}
+              onClick={() => send(t(`questions.${key}`))}
+              className="rounded-full border bg-background px-3 py-1.5 text-start text-[13px] hover:bg-muted disabled:pointer-events-none disabled:opacity-50"
+            >
+              {t(`questions.${key}`)}
+            </button>
+          </li>
+        ))}
+      </ul>
+      <a
+        href={siteConfig.links.docs}
+        target="_blank"
+        rel="noopener noreferrer"
+        data-action="panel.allHelp"
+        className="inline-flex items-center gap-1 text-xs text-muted-foreground underline decoration-border underline-offset-[3px] hover:text-foreground"
+      >
+        {t('allArticles')}
+        <ArrowUpRight aria-hidden className="size-3" />
+      </a>
+    </div>
+  );
+}
+
+/**
  * Chat's side panel (CHAT-01 items 15–26, mockup `#s-panel-app`): it slides
  * in from the right with the page's chat in it. The header has New chat,
  * History, the sizes (Compact 420px, Wide 640px, Full screen; none below
@@ -125,6 +172,7 @@ export function ChatSidePanel() {
   const [started, setStarted] = useState(false);
   const [view, setView] = useState<PanelView>({ kind: 'chat', key: 0, thread: null });
   const [history, setHistory] = useState<HistoryState | null>(null);
+  const { query: scopeQuery } = useChatBrandScope();
   /** The chat in the panel, once it has one: its ⋯ menu, and New chat says it stays in the list. */
   const [row, setRow] = useState<ChatListItem | null>(null);
   /** The panel was off (Chat's page, the editor) with a chat in it: read it again when back. */
@@ -138,6 +186,8 @@ export function ChatSidePanel() {
     route: pathname,
     keys: [],
   });
+  /** Opened from Ask Ansvisor: the empty chat offers Help's questions instead of the page's. */
+  const [help, setHelp] = useState(false);
   /** Hand-offs up to this one belong to a chat no longer in the panel. */
   const [draftFloor, setDraftFloor] = useState(0);
   const [seenDraft, setSeenDraft] = useState(0);
@@ -164,6 +214,7 @@ export function ChatSidePanel() {
   const openChat = useCallback(async (id: string) => {
     asked.current = id;
     setHistory(null);
+    setHelp(false);
     setView((was) => ({ kind: 'loading', key: was.key + 1 }));
     const read = await readThread(id);
     if (asked.current !== id) return;
@@ -191,6 +242,7 @@ export function ChatSidePanel() {
     setRemoved({ route: pathname, keys: [] });
     setDraftFloor(draft?.nonce ?? 0);
     setRow(null);
+    setHelp(false);
   }, [pathname, draft]);
 
   const newChat = useCallback(() => {
@@ -222,6 +274,8 @@ export function ChatSidePanel() {
   // 29; the product tour): opened in place of the last one, each hand-off once.
   const openedHandoff = useRef(0);
   const chatHandoff = draft?.chatId ? draft : null;
+  // Ask Ansvisor (the account menu): a new chat with Help's questions, each hand-off once.
+  const helpHandoff = draft?.help ? draft : null;
 
   // The first time it opens on this visit: its last chat, when recent;
   // otherwise this page's newest panel chat, so a question on the same page
@@ -234,6 +288,7 @@ export function ChatSidePanel() {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setStarted(true);
     if (chatHandoff && chatHandoff.nonce > openedHandoff.current) return;
+    if (helpHandoff && helpHandoff.nonce > openedHandoff.current) return;
     let stored: string | null = null;
     try {
       stored = localStorage.getItem(PANEL_LAST_CHAT_KEY);
@@ -252,7 +307,7 @@ export function ChatSidePanel() {
         void openChat(pageChat);
       }
     });
-  }, [open, started, openChat, chatHandoff, pathname, brandId]);
+  }, [open, started, openChat, chatHandoff, helpHandoff, pathname, brandId]);
 
   useEffect(() => {
     if (!chatHandoff?.chatId || chatHandoff.nonce <= openedHandoff.current) return;
@@ -261,6 +316,15 @@ export function ChatSidePanel() {
     setStarted(true);
     void openChat(chatHandoff.chatId);
   }, [chatHandoff, openChat]);
+
+  useEffect(() => {
+    if (!helpHandoff || helpHandoff.nonce <= openedHandoff.current) return;
+    openedHandoff.current = helpHandoff.nonce;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setStarted(true);
+    startOver();
+    setHelp(true);
+  }, [helpHandoff, startOver]);
 
   // Opened: the composer has focus, ready to type.
   useEffect(() => {
@@ -277,7 +341,8 @@ export function ChatSidePanel() {
       return;
     }
     setHistory({ status: 'loading' });
-    const res = await fetch(`/api/chat/conversations?limit=${HISTORY_LIMIT}`, {
+    const scope = scopeQuery ? `&${scopeQuery}` : '';
+    const res = await fetch(`/api/chat/conversations?limit=${HISTORY_LIMIT}${scope}`, {
       cache: 'no-store',
     }).catch(() => null);
     const body = (await res?.json().catch(() => null)) as
@@ -448,7 +513,10 @@ export function ChatSidePanel() {
         <div data-slot="panel-scroll" className="relative min-h-0 flex-1 overflow-y-auto">
           {history && (
             <nav aria-label={t('history')} className="flex flex-col gap-1 p-3">
-              <h3 className="px-2 pb-1 text-xs font-medium text-muted-foreground">{t('recent')}</h3>
+              <div className="flex items-center justify-between gap-2 px-2 pb-1 text-xs text-muted-foreground">
+                <h3 className="font-medium">{t('recent')}</h3>
+                <ChatBrandScopeToggle />
+              </div>
               {history.status === 'loading' &&
                 [0, 1, 2].map((row) => <Skeleton key={row} className="h-9 w-full" />)}
               {history.status === 'error' && (
@@ -490,6 +558,11 @@ export function ChatSidePanel() {
           )}
           <div className={cn('flex min-h-full flex-col', history && 'hidden')}>
             {tourFocus && <TourLabel topic={tourFocus.topic} />}
+            {row && view.kind === 'chat' && (
+              <div className="px-3 pt-3">
+                <OtherBrandChatNote chatBrandId={row.brandId} onNewChat={newChat} />
+              </div>
+            )}
             {view.kind === 'loading' ? (
               <div role="status" aria-label={t('loading')} className="flex flex-col gap-3 p-4">
                 <Skeleton className="ms-auto h-9 w-3/5" />
@@ -545,29 +618,33 @@ export function ChatSidePanel() {
                 afterTurn={focusedAnswer ?? undefined}
                 markedTurn={marked !== null && marked === focusedAnswer ? marked : null}
                 empty={
-                  <div className="flex flex-col items-center gap-3 pt-6 text-center">
-                    <p className="text-sm text-muted-foreground">
-                      {setup.firstName
-                        ? t('greeting', { name: setup.firstName })
-                        : t('greetingNoName')}
-                    </p>
-                    {suggestions.length > 0 && (
-                      <ul className="m-0 flex list-none flex-col items-center gap-2 p-0">
-                        {suggestions.map((question) => (
-                          <li key={question}>
-                            <button
-                              type="button"
-                              data-action="panel.suggestion"
-                              onClick={() => panel.fill(question)}
-                              className="rounded-full border bg-background px-3 py-1.5 text-start text-[13px] hover:bg-muted"
-                            >
-                              {question}
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
+                  help ? (
+                    ({ send, disabled }) => <HelpStart send={send} disabled={disabled} />
+                  ) : (
+                    <div className="flex flex-col items-center gap-3 pt-6 text-center">
+                      <p className="text-sm text-muted-foreground">
+                        {setup.firstName
+                          ? t('greeting', { name: setup.firstName })
+                          : t('greetingNoName')}
+                      </p>
+                      {suggestions.length > 0 && (
+                        <ul className="m-0 flex list-none flex-col items-center gap-2 p-0">
+                          {suggestions.map((question) => (
+                            <li key={question}>
+                              <button
+                                type="button"
+                                data-action="panel.suggestion"
+                                onClick={() => panel.fill(question)}
+                                className="rounded-full border bg-background px-3 py-1.5 text-start text-[13px] hover:bg-muted"
+                              >
+                                {question}
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )
                 }
               />
             )}

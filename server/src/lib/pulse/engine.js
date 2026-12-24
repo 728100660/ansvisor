@@ -1,12 +1,13 @@
 import supabaseAdmin from '../../config/supabase.js';
 import { logger } from '../logger.js';
-import { isCloud, isSubscriptionActive } from '../../config/plans.js';
+import { isCloud, isSubscriptionPaid } from '../../config/plans.js';
 import { brandOutsiders, brandReaders } from '../access.js';
 import { addressesByLanguage } from '../i18n.js';
 import { dispatchBrandWebhook } from '../webhook-dispatch.js';
-import { computePulseMetrics } from './metrics.js';
+import { computePulseMetrics, withoutSentiment } from './metrics.js';
 import { renderPulseEmail, sendPulseEmail } from './email.js';
 import { readLostWeek } from './lost.js';
+import { readRivals } from './rivals-read.js';
 import { skipsAsNotNotable } from './send-rules.js';
 import {
   brandChoices,
@@ -208,22 +209,22 @@ export async function generatePulseForBrand(brandId, { pulseDate: pulseDateOverr
 
     const { data: brand } = await supabaseAdmin
       .from('brands')
-      .select('id, name, organization_id, is_active, is_demo')
+      .select('id, name, organization_id, is_active, is_demo, sentiment_enabled')
       .eq('id', brandId)
       .single();
     if (!brand?.is_active) return { skipped: 'brand_inactive' };
     // A demo brand (00380) is sample data: nobody is mailed about it.
     if (brand.is_demo) return { skipped: 'demo_brand' };
 
-    // Hard requirement: never generate for orgs without an active or
-    // trialing subscription (self-host always passes — isSubscriptionActive
+    // Hard requirement: only paying workspaces get the Pulse, not free
+    // trials (owner 2026-12-20; self-host always passes — isSubscriptionPaid
     // short-circuits when not cloud).
     const { data: org } = await supabaseAdmin
       .from('organizations')
       .select('subscription_status')
       .eq('id', brand.organization_id)
       .single();
-    if (!isSubscriptionActive(org?.subscription_status)) {
+    if (!isSubscriptionPaid(org?.subscription_status)) {
       return { skipped: 'subscription_inactive' };
     }
 
@@ -273,6 +274,11 @@ export async function generatePulseForBrand(brandId, { pulseDate: pulseDateOverr
       ? await computePulseMetrics(brandId, { windowDays: 7, now: new Date() })
       : null;
     const metricsFor = (f) => (f === 'weekly' ? weekMetrics : dayMetrics);
+    // Staff turned the brand's sentiment off (00622): the pulse leaves it out.
+    if (brand.sentiment_enabled === false) {
+      withoutSentiment(dayMetrics);
+      withoutSentiment(weekMetrics);
+    }
 
     // Skip windows with no fresh tracking results.
     for (const f of [...due]) if (metricsFor(f).kpis.totalResults === 0) due.delete(f);
@@ -281,6 +287,8 @@ export async function generatePulseForBrand(brandId, { pulseDate: pulseDateOverr
     // A weekly pulse also lists the week's lost spots (lost.js): null when
     // nothing was lost or the read fails, and the pulse goes all the same.
     if (due.has('weekly')) weekMetrics.lost = await readLostWeek(brandId);
+    // And who passed the brand and whom it passed, with the action to win back (rivals.js).
+    if (due.has('weekly')) weekMetrics.rivals = await readRivals(brandId, weekMetrics);
 
     // Never mail the same window twice, whichever path fired (#701). The
     // pulse_date slot claimed above cannot see this: a recovery pulse dated to

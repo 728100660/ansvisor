@@ -33,8 +33,10 @@ import {
  * as the score and the rank are the cards' and the goal's right there. Ask
  * why and Copy still take the whole line, the score and the rank included.
  *
- * `full`, while the person has hidden the band, shows the whole line as it
- * was before the band: the score and the rank too, each with its label.
+ * `full`, while the band is folded (as it starts, until the person opens it),
+ * shows the whole line as it was before the band: the score and the rank
+ * too, each with its label. For a brand whose figures are old (`stale`),
+ * the line has no change and no mover, and says the day it is as of.
  */
 export function SummaryLine({
   since,
@@ -59,7 +61,7 @@ export function SummaryLine({
 
   const text = summaryText(facts, context);
   // What the line shows: the score and its label, and the rank, are left
-  // out (the change and a low sample stay); a mover's "Up most:" is read out
+  // out (the change and a low sample stay); a mover's "You gained most on:" is read out
   // to a screen reader, its sign and colour say it on screen.
   const shown = facts.flatMap((fact) => {
     if (full) return [{ ...fact, labelled: false }];
@@ -123,12 +125,30 @@ export function SummaryLine({
       </Button>
     </HeaderIconAction>
   );
+  // Figures that are old say their day and why nothing moved: no comparison to explain.
+  // A brand's first days lead with "First measurement", in bold (the owner's mockup, 17 Dec 2026).
+  const firstDays = Boolean(input.firstDays) && !input.stale;
   const contextNode = context && (
     <span
+      data-slot="summary-context"
       className="text-xs text-muted-foreground"
-      title={tCompare(isFirstMeasurement(input) ? 'firstMeasurementHint' : 'hint')}
+      title={
+        input.stale
+          ? undefined
+          : firstDays
+            ? t('firstDaysHint')
+            : tCompare(isFirstMeasurement(input) ? 'firstMeasurementHint' : 'hint')
+      }
     >
-      {context}
+      {firstDays ? (
+        <>
+          <span className="font-semibold text-foreground">{t('firstMeasurement')}</span>
+          {' · '}
+          {t('trendFromDay3')}
+        </>
+      ) : (
+        context
+      )}
     </span>
   );
 
@@ -162,6 +182,9 @@ export function SummaryLine({
     );
   }
 
+  // With nothing moved to show (a first measurement) the note leads, Ask why
+  // and Copy after it, not pushed to the right, where it wrapped oddly in the
+  // band's narrow column (owner, 12 Dec 2026).
   return (
     <section
       aria-label={t('label')}
@@ -170,7 +193,7 @@ export function SummaryLine({
     >
       {since && shown.length > 0 && <span className="text-muted-foreground">{since}</span>}
       {factNodes}
-      <span className="flex-1" />
+      {shown.length > 0 && <span className="flex-1" />}
       {contextNode}
       {askWhy}
       {copyButton}

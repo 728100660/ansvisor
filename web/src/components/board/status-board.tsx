@@ -1,8 +1,11 @@
 'use client';
 
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+
+/** What a dragged card carries: its key, under the board's own type. */
+const DRAG_TYPE = 'application/x-status-board-card';
 
 /** One column of a status board: a status, and its cards in the order shown. */
 export interface StatusBoardColumn<T> {
@@ -25,6 +28,11 @@ export interface StatusBoardColumn<T> {
   loadingMore?: boolean;
   /** Shown instead of the cards, such as while the column is read or after it failed. */
   placeholder?: ReactNode;
+  /**
+   * Shown above the cards and never paged, such as the Action Center's area
+   * cards in Suggested. With it, an empty column doesn't say it's empty.
+   */
+  lead?: ReactNode;
 }
 
 /**
@@ -54,6 +62,7 @@ export function StatusBoard<T>({
   emptyText,
   moreText,
   moreAction,
+  onDropCard,
 }: {
   /** The board's `data-slot`. */
   slot: string;
@@ -71,11 +80,18 @@ export function StatusBoard<T>({
   moreText: (count: number) => string;
   /** "Show more"'s `data-action`. */
   moreAction: string;
+  /**
+   * Cards can be dragged to another column: called with the card's key and
+   * the column it was dropped on. Without it, cards don't drag.
+   */
+  onDropCard?: (cardKey: string, columnKey: string) => void;
 }) {
   // Each column's "Show more": how many cards it shows past the first ones.
   const [shown, setShown] = useState<Record<string, number>>({});
   const boardRef = useRef<HTMLDivElement>(null);
   const [maxHeight, setMaxHeight] = useState<number | null>(null);
+  // The column a dragged card is over, outlined while it is.
+  const [dropOn, setDropOn] = useState<string | null>(null);
   useLayoutEffect(() => {
     const fit = () => {
       const el = boardRef.current;
@@ -114,7 +130,31 @@ export function StatusBoard<T>({
               key={column.key}
               data-column={column.key}
               aria-labelledby={headingId}
-              className="flex min-w-0 flex-col gap-2 rounded-xl bg-muted/50 p-3 dark:bg-muted/30"
+              className={cn(
+                'flex min-w-0 flex-col gap-2 rounded-xl bg-muted/50 p-3 dark:bg-muted/30',
+                dropOn === column.key && 'ring-2 ring-primary/40',
+              )}
+              {...(onDropCard
+                ? {
+                    onDragOver: (event: DragEvent) => {
+                      if (!event.dataTransfer.types.includes(DRAG_TYPE)) return;
+                      event.preventDefault();
+                      event.dataTransfer.dropEffect = 'move';
+                      if (dropOn !== column.key) setDropOn(column.key);
+                    },
+                    onDragLeave: (event: DragEvent) => {
+                      if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+                        setDropOn(null);
+                    },
+                    onDrop: (event: DragEvent) => {
+                      const key = event.dataTransfer.getData(DRAG_TYPE);
+                      setDropOn(null);
+                      if (!key) return;
+                      event.preventDefault();
+                      onDropCard(key, column.key);
+                    },
+                  }
+                : {})}
             >
               {/* The column's title stays in view as the board scrolls down
                   (owner, 10 Dec 2026), as Tracked Prompts' table head does. It
@@ -133,16 +173,34 @@ export function StatusBoard<T>({
                 </h3>
                 <p className="mt-0.5 text-xs text-muted-foreground">{column.hint}</p>
               </header>
+              {!column.placeholder && column.lead}
               {column.placeholder ? (
                 column.placeholder
               ) : cards.length === 0 ? (
-                <p className="rounded-lg border border-dashed px-3 py-6 text-center text-xs text-muted-foreground">
-                  {emptyText}
-                </p>
+                column.lead ? null : (
+                  <p className="rounded-lg border border-dashed px-3 py-6 text-center text-xs text-muted-foreground">
+                    {emptyText}
+                  </p>
+                )
               ) : (
                 <ul className="flex flex-col gap-2">
                   {cards.slice(0, limit).map((item) => (
-                    <li key={cardKey(item)}>{renderCard(item)}</li>
+                    <li
+                      key={cardKey(item)}
+                      {...(onDropCard
+                        ? {
+                            draggable: true,
+                            onDragStart: (event: DragEvent) => {
+                              event.dataTransfer.setData(DRAG_TYPE, cardKey(item));
+                              event.dataTransfer.effectAllowed = 'move';
+                            },
+                            onDragEnd: () => setDropOn(null),
+                            className: 'cursor-grab active:cursor-grabbing',
+                          }
+                        : {})}
+                    >
+                      {renderCard(item)}
+                    </li>
                   ))}
                 </ul>
               )}

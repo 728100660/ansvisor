@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type Stripe from 'stripe';
 import { NO_CARD_TRIAL } from '@/config/plans';
+import { contractPlanOfMetadata } from '@/lib/agency-plans';
 import { TRIAL_DAYS } from './trial';
 import { CHECKOUT_USER_METADATA_KEY } from './trial-events';
 
@@ -14,7 +15,9 @@ import { CHECKOUT_USER_METADATA_KEY } from './trial-events';
  * workspace turns read-only as any ended trial does. While it runs without a
  * card, organizations.trial_without_card holds the smaller limits
  * (config/plans NO_CARD_TRIAL). Adding a card (api/stripe/add-card) gives the
- * plan chosen then, which Stripe charges when the trial ends.
+ * plan chosen then, which Stripe charges when the trial ends. A card saved
+ * for another plan switches the trial's price at once, yet the trial keeps
+ * Starter and its limits until it ends (updatedSubscriptionPlan).
  *
  * Guards, as there is no card to stop a second account: one no-card trial a
  * workspace, an address, and a company's domain (an address on a public mail
@@ -29,6 +32,31 @@ export const NO_CARD_METADATA_KEY = 'no_card_trial';
 
 /** The plan the visitor clicked, kept for when the card is added. */
 export const INTENDED_PLAN_METADATA_KEY = 'intended_plan';
+
+/**
+ * The plan a subscription's update gives its organization: its metadata's
+ * plan_id, or null to leave it. Left while a trial without a card runs: a
+ * card saved for Growth names Growth at once (lib/billing/no-card-add-card),
+ * but the trial keeps Starter and its smaller limits until it ends; then the
+ * update that ends it gives Growth.
+ *
+ * Left too for an agency contract plan (00618, agency PR 1): one bought in
+ * Billing opens only on a paid invoice, with its preset
+ * (lib/billing/agency-open.ts), never on an update, which may come before
+ * the payment; one staff assign is written by the staff page.
+ */
+export function updatedSubscriptionPlan(
+  subscription: Pick<Stripe.Subscription, 'status' | 'metadata'>,
+): string | null {
+  if (
+    subscription.status === 'trialing' &&
+    subscription.metadata?.[NO_CARD_METADATA_KEY] === 'true'
+  ) {
+    return null;
+  }
+  if (contractPlanOfMetadata(subscription.metadata)) return null;
+  return subscription.metadata?.plan_id || null;
+}
 
 // In its own module so the public plan facts read it without this one's imports.
 export { noCardTrialOn } from './no-card-trial-on';

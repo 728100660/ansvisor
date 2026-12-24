@@ -21,8 +21,30 @@ import {
   type ReadFailure,
 } from '@/lib/api-failure';
 import { NO_TOPICS, NO_TOPICS_MESSAGE } from '@/lib/topics-required';
+import { LIST_FULL } from '@/lib/prompts/suggestion-batches';
+import {
+  isExpiredBusinessHubSuggestion,
+  readAllSuggestionPages,
+} from '@/lib/prompts/suggestion-export';
+import type { SuggestionCount } from '@/lib/prompts/suggestion-counts';
+import {
+  NO_CATALOG,
+  NO_SOURCE_DATA,
+  type DataSourceCounts,
+  type SuggestionFrom,
+} from '@/lib/prompts/suggestion-source';
 import { PROMPT_TEXT_MAX, cleanPromptText } from '@/lib/prompt-text';
 import { businessHubEnabled } from '@/lib/business-hub/flag';
+import { parseFunnelStage, type FunnelStage, type SuggestionStage } from '@/lib/funnel-stages';
+import {
+  getBrandContext,
+  importPromptRowsWith,
+  planPromptEngines,
+  type ImportPromptRow,
+} from '@/lib/prompt-writes';
+import { getOrgPlan } from '@/lib/guards/plan-guard';
+import { cleanPickedEngines, type PickedPromptEngines } from '@/lib/prompt-engines';
+import { recordPromptChange, sessionActorId } from '@/lib/activity-log/record';
 import {
   linkSuggestionsToTopic,
   readBrandTopics,
@@ -44,6 +66,13 @@ export interface PromptSuggestion {
   relevance: number | null;
   source: PromptSuggestionSource;
   sourceData: SuggestionSourceData | null;
+  /**
+   * The funnel stage it was written for, when New prompts asked one
+   * (00608); null or absent for one written without.
+   */
+  funnelStage?: FunnelStage | null;
+  /** The keyword import that wrote it (#3645); null or absent for any other. */
+  keywordImportId?: string | null;
   status: 'new' | 'added' | 'dismissed';
   generatedAt: string;
   expiresAt: string;
@@ -60,6 +89,8 @@ interface SuggestionRow {
   relevance?: number | null;
   source: PromptSuggestionSource;
   source_data: SuggestionSourceData | null;
+  funnel_stage?: string | null;
+  keyword_import_id?: string | null;
   status: 'new' | 'added' | 'dismissed';
   generated_at: string;
   expires_at: string;
@@ -77,6 +108,8 @@ function mapRow(row: SuggestionRow): PromptSuggestion {
     relevance: row.relevance ?? null,
     source: row.source,
     sourceData: row.source_data ?? null,
+    funnelStage: parseFunnelStage(row.funnel_stage) ?? null,
+    keywordImportId: row.keyword_import_id ?? null,
     status: row.status,
     generatedAt: row.generated_at,
     expiresAt: row.expires_at,
@@ -150,23 +183,59 @@ export async function getPromptSuggestions(brandId: string): Promise<PromptSugge
   }
 }
 
+/**
+ * Every open suggestion of the brand, for Suggestions' Export CSV: the same
+ * rows getPromptSuggestions lists, read page by page past the 1000 rows one
+ * read returns. Read as the person (row-level security), so another
+ * workspace's brand reads nothing. Throws when a read fails.
+ */
+export async function readAllPromptSuggestions(brandId: string): Promise<PromptSuggestion[]> {
+  const supabase = await createClient();
+  const now = Date.now();
+  const rows = await readAllSuggestionPages<SuggestionRow>(async (from, to) => {
+    const { data, error } = await supabase
+      .from('prompt_suggestions')
+      .select('*')
+      .eq('brand_id', brandId)
+      .eq('status', 'new')
+      // A fixed order, so the pages don't shuffle between reads.
+      .order('generated_at', { ascending: false })
+      .order('id', { ascending: true })
+      .range(from, to);
+    return { data: (data ?? null) as SuggestionRow[] | null, error };
+  });
+  return rows.filter((row) => !isExpiredBusinessHubSuggestion(row, now)).map(mapRow);
+}
+
 export type RefreshPromptSuggestionsResult =
   | { ok: true; suggestions: PromptSuggestion[] }
-  | { ok: false; failure: typeof NO_TOPICS }
+  | {
+      ok: false;
+      failure: typeof NO_TOPICS | typeof LIST_FULL | typeof NO_CATALOG | typeof NO_SOURCE_DATA;
+    }
   | ReadFailure;
 
 /**
- * A fresh batch of suggestions. Every failure comes back as a value, as
- * getPromptSuggestions' do (#1777): production hides a thrown message, so a
+ * A fresh batch of suggestions, on top of the ones waiting; `list_full` once
+ * the brand keeps the most it may (MAX_WAITING_SUGGESTIONS). Every failure
+ * comes back as a value, as getPromptSuggestions' do (#1777): production hides a thrown message, so a
  * used-up AI budget, a read-only workspace or the demo brand, a role refusal
  * or an outage read as React's #441. A brand with no topic yet gets
  * `no_topics`, before anything is generated: suggestions are prompts, which
  * are grouped under topics. `language`, a code picked on the page, is the
- * one they are written in; without it, the brand's.
+ * one they are written in; without it, the brand's. `stage`, picked from
+ * New prompts' menu, is the funnel stage they are written for (or
+ * "balanced"); without it, every stage mixed, as before. `count`, picked in
+ * the same menu, is how many to write (SUGGESTION_COUNTS); without it, the
+ * plan's full list. `from`, picked there too, is where it comes from: the
+ * catalog alone or the items picked (SuggestionFrom); without it, every source.
  */
 export async function refreshPromptSuggestions(
   brandId: string,
   language?: string,
+  stage?: SuggestionStage,
+  count?: SuggestionCount,
+  from?: SuggestionFrom,
 ): Promise<RefreshPromptSuggestionsResult> {
   const supabase = await createClient();
   const {
@@ -180,12 +249,16 @@ export async function refreshPromptSuggestions(
         Authorization: `Bearer ${session.access_token}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify(language ? { language } : {}),
+      // Each left out when not picked: JSON drops what is undefined.
+      body: JSON.stringify({ language: language || undefined, stage, count, ...from }),
     });
     if (!res.ok) {
       // Read once: no_topics is this route's own, the rest are the API's shared failures.
       const body = await res.json().catch(() => ({}));
       if (body.code === NO_TOPICS) return { ok: false, failure: NO_TOPICS };
+      if (body.code === LIST_FULL) return { ok: false, failure: LIST_FULL };
+      if (body.code === NO_CATALOG) return { ok: false, failure: NO_CATALOG };
+      if (body.code === NO_SOURCE_DATA) return { ok: false, failure: NO_SOURCE_DATA };
       return {
         ok: false,
         failure: apiFailure(res.status, body),
@@ -194,6 +267,85 @@ export async function refreshPromptSuggestions(
     }
     const data = (await res.json()) as { suggestions: SuggestionRow[] };
     return { ok: true, suggestions: data.suggestions.map(mapRow) };
+  } catch {
+    // No answer, or one cut off: a dropped connection.
+    return NO_ANSWER;
+  }
+}
+
+/**
+ * How many candidates each data source has for Find New Prompts' source menu
+ * (owner, 2026-12-24): read by the API from stored data, with no AI. Null
+ * when it can't be read, so the menu shows no counts rather than failing.
+ */
+export async function getSuggestionSourceCounts(brandId: string): Promise<DataSourceCounts | null> {
+  const supabase = await createClient();
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+  if (!session) return null;
+  try {
+    const res = await fetch(`${AEO_SERVER_URL}/api/prompts/suggestions/${brandId}/source-counts`, {
+      headers: { Authorization: `Bearer ${session.access_token}` },
+    });
+    if (!res.ok) return null;
+    const body = (await res.json()) as Partial<DataSourceCounts>;
+    const count = (n: unknown) => (typeof n === 'number' && n >= 0 ? n : null);
+    return {
+      gsc: count(body.gsc),
+      ga: count(body.ga),
+      fanout: count(body.fanout),
+      followUp: count(body.followUp),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export type TopUpPromptSuggestionsResult =
+  | { ok: true; refreshed: false }
+  | { ok: true; refreshed: true; suggestions: PromptSuggestion[] }
+  | ReadFailure;
+
+/**
+ * The list filled up again as it runs low (owner, 2026-12-14): asked by the
+ * Suggestions tab once adding leaves fewer than 20 waiting. The
+ * API writes a new batch around the ones waiting at most once a day for the
+ * brand, else answers `refreshed: false`. `language`, picked on the page,
+ * as refreshPromptSuggestions'. `stage`, the one the list last asked for was
+ * written for (owner, 2026-12-15); without it the batch is "balanced". A
+ * failure comes back as a value.
+ */
+export async function topUpPromptSuggestions(
+  brandId: string,
+  language?: string,
+  stage?: SuggestionStage,
+): Promise<TopUpPromptSuggestionsResult> {
+  const supabase = await createClient();
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+  if (!session) return { ok: false, failure: 'session', retryable: false };
+  try {
+    const res = await fetch(`${AEO_SERVER_URL}/api/prompts/suggestions/${brandId}/top-up`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${session.access_token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ language: language || undefined, stage }),
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      return {
+        ok: false,
+        failure: apiFailure(res.status, body),
+        retryable: isTransientStatus(res.status),
+      };
+    }
+    const data = (await res.json()) as { refreshed: boolean; suggestions?: SuggestionRow[] };
+    if (!data.refreshed) return { ok: true, refreshed: false };
+    return { ok: true, refreshed: true, suggestions: (data.suggestions ?? []).map(mapRow) };
   } catch {
     // No answer, or one cut off: a dropped connection.
     return NO_ANSWER;
@@ -265,6 +417,61 @@ export async function suggestPromptsFromBusinessHub(
   }
 }
 
+/** A prompt By topic wrote that wasn't ticked, as keepTopicPrompts takes it. */
+export interface KeptTopicPrompt {
+  text: string;
+  /** The brand's topic it was written for; the API checks it is the brand's. */
+  topicId?: string;
+  topic?: string;
+  stage?: FunnelStage | null;
+}
+
+export type KeepTopicPromptsResult =
+  | { ok: true; added: number; suggestions: PromptSuggestion[] }
+  | ReadFailure;
+
+/**
+ * The prompts By topic wrote that weren't ticked, kept as suggestions once
+ * Add selected added the rest (owner, 2026-12-14), so they aren't lost. One
+ * the brand tracks, or one suggested already, is left out by the API. A
+ * failure comes back as a value.
+ */
+export async function keepTopicPrompts(
+  brandId: string,
+  prompts: KeptTopicPrompt[],
+): Promise<KeepTopicPromptsResult> {
+  const supabase = await createClient();
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+  if (!session) return { ok: false, failure: 'session', retryable: false };
+  try {
+    const res = await fetch(
+      `${AEO_SERVER_URL}/api/prompts/suggestions/${encodeURIComponent(brandId)}/keep`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({ prompts }),
+      },
+    );
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      return {
+        ok: false,
+        failure: apiFailure(res.status, body),
+        retryable: isTransientStatus(res.status),
+      };
+    }
+    const data = (await res.json()) as { added: number; suggestions: SuggestionRow[] };
+    return { ok: true, added: data.added, suggestions: (data.suggestions ?? []).map(mapRow) };
+  } catch {
+    return NO_ANSWER;
+  }
+}
+
 export async function dismissSuggestion(suggestionId: string): Promise<{ success: boolean }> {
   const session = await getSession();
   const res = await fetch(`${AEO_SERVER_URL}/api/prompts/suggestions/${suggestionId}/dismiss`, {
@@ -331,8 +538,9 @@ export type AcceptSuggestionResult =
 type ServerClient = Awaited<ReturnType<typeof createClient>>;
 
 /**
- * Where an accepted suggestion goes: the brand's first prompt set, with the
- * platforms and models of its newest active prompt unless the caller picks.
+ * Where an accepted suggestion goes: the brand's first prompt set, on the
+ * platforms the person picked, else every platform the plan includes
+ * (planPromptEngines; owner, 2026-12-23: never another prompt's).
  */
 async function promptTarget(
   supabase: ServerClient,
@@ -350,28 +558,19 @@ async function promptTarget(
     return { error: 'No prompt set exists for this brand. Create one first.' };
   }
 
-  const { data: defaults } = await supabase
-    .from('prompts')
-    .select('platforms, models')
-    .eq('prompt_set_id', ps.id)
-    .eq('is_active', true)
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  const platforms =
-    options?.platforms ??
-    (Array.isArray(defaults?.platforms) && defaults!.platforms.length > 0
-      ? (defaults!.platforms as string[])
-      : ['chatgpt-web']);
-  const models =
-    options?.models ?? (Array.isArray(defaults?.models) ? (defaults!.models as string[]) : []);
-  return { promptSetId: ps.id, platforms, models };
+  const picked = cleanPickedEngines(options);
+  if (picked) return { promptSetId: ps.id, ...picked };
+  const { organizationId } = await getBrandContext(supabase, brandId);
+  return { promptSetId: ps.id, ...planPromptEngines(await getOrgPlan(organizationId, supabase)) };
 }
 
-/** The columns an accepted suggestion is read with: its prompt, topic and where it came from. */
+/**
+ * The columns an accepted suggestion is read with: its prompt, topic, where
+ * it came from and the funnel stage it was written for (00608), which the
+ * prompt keeps (00610).
+ */
 const ACCEPT_COLUMNS =
-  'id, brand_id, suggested_text, topic_id, topic_name, source, source_data, generated_at';
+  'id, brand_id, suggested_text, topic_id, topic_name, source, source_data, generated_at, funnel_stage';
 
 /**
  * Where a prompt accepted from this row came from (prompts.source_data,
@@ -459,6 +658,7 @@ export async function acceptSuggestion(
     text: edited ?? row.suggested_text,
     category: topic.category,
     sourceData: sourceOfRow(row),
+    funnelStage: parseFunnelStage(row.funnel_stage as string | null),
   });
   if ('error' in result) {
     // A topic made for a prompt that wasn't added would sit empty.
@@ -509,7 +709,7 @@ const MAX_TRACK_AT_ONCE = 25;
  */
 export async function trackSuggestions(
   suggestionIds: string[],
-  options?: { texts?: Record<string, string> },
+  options?: { texts?: Record<string, string>; platforms?: string[]; models?: string[] },
 ): Promise<TrackSuggestionsResult> {
   const ids = Array.isArray(suggestionIds)
     ? [...new Set(suggestionIds.filter((id) => typeof id === 'string'))]
@@ -545,7 +745,7 @@ export async function trackSuggestions(
   }
 
   const brandId = [...brandIds][0];
-  const target = await promptTarget(supabase, brandId);
+  const target = await promptTarget(supabase, brandId, options);
   if ('error' in target) return { trackedIds: [], skippedIds, error: target.error };
 
   // Read once: a suggestion's topic is made only when its prompt is added.
@@ -562,6 +762,7 @@ export async function trackSuggestions(
       text: edits.get(id) ?? (row.suggested_text as string),
       category: topic.category,
       sourceData: sourceOfRow(row),
+      funnelStage: parseFunnelStage(row.funnel_stage as string | null),
     });
     if ('error' in result) {
       if (topic.madeTopicId) await supabase.from('topics').delete().eq('id', topic.madeTopicId);
@@ -584,6 +785,214 @@ export async function trackSuggestions(
     ...(waitingIds.length > 0 && { waitingIds }),
     skippedIds,
     ...failure,
+  };
+}
+
+export interface TrackAllSuggestionsResult {
+  /** Added, in the order given: tracked, or waiting for a spot (waitingIds). */
+  trackedIds: string[];
+  /** The ones among trackedIds saved waiting for a spot (the plan was full); absent when none. */
+  waitingIds?: string[];
+  /** Already accepted or dismissed elsewhere: skipped, nothing to track. */
+  skippedIds: string[];
+  /** Not added because the brand already tracks the text (or one before it had it); absent when none. */
+  duplicateIds?: string[];
+  /** Why none were added; `code` 'no_topics' when the brand has no topic yet. */
+  error?: string;
+  code?: PromptAddFailureCode;
+}
+
+/** A suggestion as Track All reads it (ACCEPT_COLUMNS). */
+interface TrackAllRow {
+  id: string;
+  brand_id: string;
+  suggested_text: string;
+  topic_id: string | null;
+  topic_name: string | null;
+  source: unknown;
+  source_data: unknown;
+  generated_at: unknown;
+  funnel_stage: string | null;
+}
+
+/** A full suggestion list (the server's MAX_WAITING_SUGGESTIONS): Add All sends it in one call. */
+const MAX_TRACK_ALL = 500;
+/** Suggestions read per request, so the ids fit in one URL. */
+const TRACK_ALL_READ = 100;
+/** Suggestions marked added at once. */
+const TRACK_ALL_MARK = 25;
+
+/**
+ * Prompt Suggestions' Track All, and Track on a keyword import's review: up
+ * to a full list in one call, written by the bulk import's one locked
+ * database call (importPromptRowsWith), so it finishes on the server even
+ * when the person leaves the page. `platforms` and `models`: the ones picked
+ * in the dialog; without them, as a single add, the first prompt set's
+ * newest active prompt's. Past the plan's prompt locations the rest are
+ * saved waiting for a spot (waitingIds). A text the brand already tracks is
+ * not added and its suggestion stays (duplicateIds). `texts`: the
+ * suggestions edited before adding, by id.
+ */
+export async function trackAllSuggestions(
+  suggestionIds: string[],
+  options?: { platforms?: string[]; models?: string[]; texts?: Record<string, string> },
+): Promise<TrackAllSuggestionsResult> {
+  const ids = Array.isArray(suggestionIds)
+    ? [...new Set(suggestionIds.filter((id) => typeof id === 'string' && id))]
+    : [];
+  if (ids.length === 0 || ids.length > MAX_TRACK_ALL) {
+    return {
+      trackedIds: [],
+      skippedIds: [],
+      error: `Pick between 1 and ${MAX_TRACK_ALL} suggestions.`,
+    };
+  }
+  const picked = Array.isArray(options?.platforms)
+    ? {
+        platforms: options.platforms.filter((p) => typeof p === 'string'),
+        models: (Array.isArray(options.models) ? options.models : []).filter(
+          (m) => typeof m === 'string',
+        ),
+      }
+    : undefined;
+  if (picked && picked.platforms.length === 0 && picked.models.length === 0) {
+    return {
+      trackedIds: [],
+      skippedIds: [],
+      error: 'Pick at least one platform.',
+      code: 'no_platform',
+    };
+  }
+
+  // First: a suggestion's topic may be made here.
+  await assertWritable();
+  const edits = new Map<string, string>();
+  for (const [id, value] of Object.entries(options?.texts ?? {})) {
+    if (!ids.includes(id)) continue;
+    const text = cleanPromptText(value);
+    if (text === null) return { trackedIds: [], skippedIds: [], error: EDITED_TEXT_ERROR };
+    edits.set(id, text);
+  }
+  const supabase = await createClient();
+  const rows: TrackAllRow[] = [];
+  for (let i = 0; i < ids.length; i += TRACK_ALL_READ) {
+    const { data, error } = await supabase
+      .from('prompt_suggestions')
+      .select(ACCEPT_COLUMNS)
+      .in('id', ids.slice(i, i + TRACK_ALL_READ))
+      .eq('status', 'new');
+    if (error) return { trackedIds: [], skippedIds: [], error: error.message };
+    rows.push(...((data ?? []) as unknown as TrackAllRow[]));
+  }
+  const byId = new Map(rows.map((r) => [r.id as string, r]));
+  const skippedIds = ids.filter((id) => !byId.has(id));
+  const brandIds = new Set(rows.map((r) => r.brand_id as string));
+  if (brandIds.size === 0) return { trackedIds: [], skippedIds };
+  if (brandIds.size > 1) {
+    return { trackedIds: [], skippedIds, error: 'Track suggestions of one brand at a time.' };
+  }
+  const brandId = [...brandIds][0];
+  const target = await promptTarget(supabase, brandId, picked);
+  if ('error' in target) return { trackedIds: [], skippedIds, error: target.error };
+  const { organizationId, region } = await getBrandContext(supabase, brandId);
+
+  // A suggestion's topic, found or made once; the made ones are taken back if unused.
+  const topics = await readBrandTopics(supabase, brandId);
+  const wanted = ids.filter((id) => byId.has(id));
+  const topicOf = new Map<string, SuggestionTopic>();
+  for (const id of wanted) {
+    topicOf.set(id, await topicForSuggestion(supabase, brandId, byId.get(id)!, topics));
+  }
+  const importRows: ImportPromptRow[] = wanted.map((id, idx) => {
+    const row = byId.get(id)!;
+    const topic = topicOf.get(id)!;
+    return {
+      idx,
+      text: edits.get(id) ?? (row.suggested_text as string),
+      topic: topic.category ?? null,
+      ...(topic.topicId ? { topicId: topic.topicId } : {}),
+      platforms: target.platforms,
+      models: target.models,
+      regions: [region],
+      funnelStage: parseFunnelStage(row.funnel_stage as string | null),
+    };
+  });
+  const made = [...topicOf.values()].map((t) => t.madeTopicId).filter((t): t is string => !!t);
+  const result = await importPromptRowsWith(supabase, brandId, importRows);
+  if ('error' in result) {
+    if (made.length) await supabase.from('topics').delete().in('id', made);
+    return {
+      trackedIds: [],
+      skippedIds,
+      error: result.error,
+      ...(result.code && { code: result.code }),
+    };
+  }
+
+  const imported = new Map(result.imported.map((r) => [wanted[r.idx], r]));
+  const addedIds = wanted.filter((id) => imported.has(id));
+  const duplicateIds = wanted.filter((id) => !imported.has(id));
+  const usedTopics = new Set(addedIds.map((id) => topicOf.get(id)!.topicId));
+  const unused = made.filter((t) => !usedTopics.has(t));
+  if (unused.length) await supabase.from('topics').delete().in('id', unused);
+
+  // A catalog suggestion's prompt keeps where it came from (00525).
+  await Promise.all(
+    addedIds.map(async (id) => {
+      const sourceData = sourceOfRow(byId.get(id)!);
+      if (!sourceData) return;
+      const { error } = await supabase
+        .from('prompts')
+        .update({ source_data: sourceData })
+        .eq('id', imported.get(id)!.id);
+      if (error) console.warn('[prompt-suggestions] source_data not kept:', error.message);
+    }),
+  );
+  // Each suggestion is added, pointing at its prompt.
+  const now = new Date().toISOString();
+  for (let i = 0; i < addedIds.length; i += TRACK_ALL_MARK) {
+    await Promise.all(
+      addedIds.slice(i, i + TRACK_ALL_MARK).map(async (id) => {
+        const { error } = await supabase
+          .from('prompt_suggestions')
+          .update({ status: 'added', added_prompt_id: imported.get(id)!.id, updated_at: now })
+          .eq('id', id);
+        if (error) console.error('[prompt-suggestions] not marked added:', error.message);
+      }),
+    );
+  }
+  // Once a topic: that links its other suggestions here too.
+  const linked = new Set<string>();
+  for (const id of addedIds) {
+    const row = byId.get(id)!;
+    const topic = topicOf.get(id)!;
+    if (!topic.topicId || row.topic_id === topic.topicId || linked.has(topic.topicId)) continue;
+    linked.add(topic.topicId);
+    await linkAddedTopic(supabase, brandId, row, topic);
+  }
+
+  if (addedIds.length > 0) {
+    try {
+      await recordPromptChange('added', {
+        organizationId,
+        brandId,
+        actorId: await sessionActorId(supabase),
+        prompts: addedIds.map((id) => ({
+          id: imported.get(id)!.id,
+          text: importRows[wanted.indexOf(id)].text,
+        })),
+      });
+    } catch (err) {
+      console.error('Activity log: could not log a prompt change:', err);
+    }
+    revalidatePath('/dashboard/prompts');
+  }
+  const waitingIds = addedIds.filter((id) => imported.get(id)!.waiting);
+  return {
+    trackedIds: addedIds,
+    ...(waitingIds.length > 0 && { waitingIds }),
+    skippedIds,
+    ...(duplicateIds.length > 0 && { duplicateIds }),
   };
 }
 
@@ -623,6 +1032,7 @@ export async function trackPagePrompts(
   brandId: string,
   pageUrl: string | null,
   prompts: { text: string; topic: string }[],
+  engines?: PickedPromptEngines,
 ): Promise<TrackPagePromptsResult> {
   await assertWritable({ brandId });
   const wanted = (Array.isArray(prompts) ? prompts : [])
@@ -631,7 +1041,7 @@ export async function trackPagePrompts(
   if (wanted.length === 0) return { promptIds: [], error: 'Pick at least one prompt.' };
 
   const supabase = await createClient();
-  const target = await promptTarget(supabase, brandId);
+  const target = await promptTarget(supabase, brandId, engines);
   if ('error' in target) return { promptIds: [], error: target.error };
 
   const keyOf = (t: string) => t.trim().toLowerCase().replace(/\s+/g, ' ');

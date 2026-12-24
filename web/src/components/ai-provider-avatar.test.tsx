@@ -73,6 +73,12 @@ describe('AIProviderAvatar', () => {
     expect(overview).toBe('url(/platforms/google.svg)');
   });
 
+  it('is an image named after its platform, for screen readers (#3452)', () => {
+    const avatar = render(<AIProviderAvatar provider="openai" />);
+    expect(avatar.getAttribute('role')).toBe('img');
+    expect(avatar.getAttribute('aria-label')).toBe(getAIProviderDisplayName('openai'));
+  });
+
   it('puts the logo at 60% inside a round, bordered badge by default', () => {
     const avatar = render(<AIProviderAvatar provider="openai" />);
 
@@ -139,6 +145,9 @@ describe('resolveAIProvider', () => {
     ['Claude Sonnet 5', 'anthropic'],
     ['gemini-web', 'google'],
     ['Gemini 2.5 Pro', 'google'],
+    ['3.1 Flash-Lite', 'google'],
+    ['3.5 Flash-Lite', 'google'],
+    ['4 Hydrogen', 'google'],
     ['copilot-app', 'copilot'],
     ['Bing AI Mode', 'copilot'],
     ['google-aio', 'googleAio'],

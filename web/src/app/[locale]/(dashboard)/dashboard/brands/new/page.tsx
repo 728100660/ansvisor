@@ -1,12 +1,17 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
-import { useTranslations } from 'next-intl';
+import { useLocale, useTranslations } from 'next-intl';
+import { useSearchParams } from 'next/navigation';
 import { useRouter } from '@/i18n/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { createBrand, markBrandAsEcommerce, updateBrand } from '@/lib/actions/brand';
+import { getPitchRoom, type PitchRoom } from '@/lib/actions/pitch-projects';
+import { PITCH_DAYS, PITCH_GRACE_DAYS, PITCH_PROMPT_CAP } from '@/lib/pitch-projects';
+import { viewerTimeZone } from '@/lib/time-zone';
 import { TopicAccordion } from '@/components/onboarding/topic-accordion';
 import { EcommerceNote } from '@/components/onboarding/ecommerce-note';
+import { PromptStagesLine } from '@/components/onboarding/prompt-stages-line';
 import { syncDomains } from '@/lib/actions/brand-domain';
 import { createTopics } from '@/lib/actions/topic';
 import { getPromptCapacity, savePromptSet } from '@/lib/actions/prompt';
@@ -22,26 +27,23 @@ import { trackSavedWaiting } from '@/components/prompts/waiting-for-spot';
 import {
   canPickMore,
   clearPicks,
-  defaultPickCount,
+  keepTopicPrompts,
   pickAll,
   pickedCount,
   promptRoom,
+  sameTopics,
   tipLimit,
-  withDefaultPicks,
+  topicsWithoutPrompts,
   type TopicPromptPicks,
+  type WrittenTopicPrompts,
 } from '@/lib/onboarding-prompt-picks';
 import { getFaviconUrl } from '@/lib/favicon';
 import { DEFAULT_MARKET, marketFromDomain } from '@/lib/market-from-domain';
 import { frictionFlow } from '@/lib/friction-events';
 import { useBrandStore } from '@/stores/use-brand-store';
-import {
-  REGIONS,
-  US_STATES,
-  LANGUAGES,
-  REGION_ITEMS,
-  US_STATE_ITEMS,
-  LANGUAGE_ITEMS,
-} from '@/config/prompt-options';
+import { US_STATES, US_STATE_ITEMS } from '@/config/prompt-options';
+import { countryOptions, languageOptions } from '@/lib/market-options';
+import { SearchSelect } from '@/components/dashboard/search-select';
 import { ALL_MODELS, ALL_SCRAPERS } from '@/config/prompt-options';
 import { withJobId } from '@/config/home';
 import { getPlan, toPlanId, type PlanId } from '@/config/plans';
@@ -59,8 +61,9 @@ import {
 } from '@/components/ui/select';
 import { toast } from 'sonner';
 import { useCaughtErrorText, useServerErrorText } from '@/hooks/use-server-error';
-import { ArrowLeft, Check, Globe, Loader2, Plus, Sparkles, X } from 'lucide-react';
+import { ArrowLeft, Check, Globe, Loader2, Plus, Presentation, Sparkles, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { SetupSteps, type SetupStepName } from '@/components/onboarding/setup-steps';
 import {
   BRAND_SETUP_LIMITS,
   detectSiteType,
@@ -72,27 +75,18 @@ import {
 
 // ── Step indicator ─────────────────────────────────────────────────────────────
 
-function StepDots({ current, total }: { current: number; total: number }) {
-  return (
-    <div className="flex items-center gap-1.5">
-      {Array.from({ length: total }, (_, i) => (
-        <div
-          key={i}
-          className={cn(
-            'h-1.5 rounded-full transition-all',
-            i + 1 === current
-              ? 'w-6 bg-foreground'
-              : i + 1 < current
-                ? 'w-1.5 bg-foreground'
-                : 'w-1.5 bg-muted-foreground/30',
-          )}
-        />
-      ))}
-    </div>
-  );
+/**
+ * Add Brand's steps, named, across the top: the same segmented control as
+ * the first brand's setup (owner, 23 Dec 2026). An online store's product
+ * feed is a fifth step.
+ */
+function StepTabs({ current, feed }: { current: number; feed: boolean }) {
+  const steps: SetupStepName[] = ['brand', 'topics', 'prompts', 'competitors'];
+  if (feed) steps.push('feed');
+  return <SetupSteps current={current} steps={steps} />;
 }
 
-// ── Brand header (Steps 2-5) ───────────────────────────────────────────────────
+// ── Brand header (Steps 3-6) ───────────────────────────────────────────────────
 
 function BrandHeader({ name, domain }: { name: string; domain: string }) {
   return (
@@ -127,9 +121,14 @@ const COMPETITOR_LOADING_MESSAGES = [
   'loading.competitors.finalizing',
 ] as const;
 
-const TOTAL_STEPS = 5;
-/** An online store's optional last step, its product feed (FEED_STEP), makes six. */
+/**
+ * The market is asked on the first step (owner, 23 Dec 2026), so there is no
+ * step 2: the others keep their numbers (3 topics, 4 prompts, 5 competitors,
+ * 6 an online store's product feed). People see 4 steps, or 5 with the feed.
+ */
 const FEED_STEP = 6;
+/** The position the step tabs show for a step number. */
+const stepPosition = (step: number) => (step === 1 ? 1 : step - 1);
 
 /** brand_add: from this page's first step to Finish. */
 const BRAND_ADD = frictionFlow('brand_add');
@@ -146,6 +145,8 @@ export default function NewBrandPage() {
   // Prompts past the plan's limit are saved waiting for a spot, not held back.
   const tWaiting = useTranslations('prompts.waiting');
   const t = useTranslations('brands.new');
+  const tMarket = useTranslations('marketPicker');
+  const locale = useLocale();
   const serverError = useServerErrorText();
   const caughtError = useCaughtErrorText();
   const tPrompts = useTranslations('onboarding.prompts');
@@ -155,14 +156,26 @@ export default function NewBrandPage() {
 
   const [step, setStep] = useState(1);
   const [isLoading, setIsLoading] = useState(false);
+  // A pitch project (00677), from the brand switcher's New pitch project: the
+  // same steps, for a prospect, outside the plan's brands and prompts.
+  // (No search params outside the app router, as in the page's tests.)
+  const isPitch = useSearchParams()?.get('pitch') === '1';
+  const tPitch = useTranslations('pitchProjects');
+  const [pitchRoom, setPitchRoom] = useState<PitchRoom | null>(null);
+  // Why the server refused the pitch for this website, under the field.
+  const [pitchRefused, setPitchRefused] = useState<string | null>(null);
+  useEffect(() => {
+    if (!isPitch) return;
+    getPitchRoom()
+      .then(setPitchRoom)
+      .catch(() => setPitchRoom(null));
+  }, [isPitch]);
   useEffect(() => BRAND_ADD.started(), []);
 
-  // Step 1
+  // Step 1: the brand and its market
   const [brandName, setBrandName] = useState('');
   const [website, setWebsite] = useState('');
   const [description, setDescription] = useState('');
-
-  // Step 2
   const [region, setRegion] = useState<string>(DEFAULT_MARKET.region);
   const [usState, setUsState] = useState('');
   const [language, setLanguage] = useState<string>(DEFAULT_MARKET.language);
@@ -201,6 +214,9 @@ export default function NewBrandPage() {
   // Step 4
   const [topicPrompts, setTopicPrompts] = useState<TopicPromptPicks[]>([]);
   const [loadingPrompts, setLoadingPrompts] = useState(false);
+  // The topics last saved (createTopics), so Back → Continue with the same
+  // ones saves nothing again; null until saved, or after a save failed.
+  const savedTopics = useRef<string[] | null>(null);
   const [promptCapacity, setPromptCapacity] = useState<{
     maxPrompts: number;
     used: number;
@@ -315,19 +331,22 @@ export default function NewBrandPage() {
     .replace(/\/.*$/, '')
     .trim();
 
-  // ── Step 1 → Step 2: the market the website's country ending names ──
+  // ── The market the website's country ending names, as it is typed ──
 
-  const goToMarket = () => {
-    if (!marketChosen.current) {
-      const market = marketFromDomain(domain) ?? DEFAULT_MARKET;
-      setRegion(market.region);
-      setLanguage(market.language);
-      if (market.region !== 'US') setUsState('');
-    }
-    setStep(2);
+  const changeWebsite = (value: string) => {
+    setWebsite(value);
+    if (marketChosen.current) return;
+    const typed = value
+      .replace(/^https?:\/\//, '')
+      .replace(/\/.*$/, '')
+      .trim();
+    const market = marketFromDomain(typed) ?? DEFAULT_MARKET;
+    setRegion(market.region);
+    setLanguage(market.language);
+    if (market.region !== 'US') setUsState('');
   };
 
-  // ── Step 2 → Step 3 transition: create brand ──
+  // ── Step 1 → Step 3 transition: create brand ──
 
   const handleCreateBrand = async () => {
     setIsLoading(true);
@@ -354,6 +373,8 @@ export default function NewBrandPage() {
           );
           brand = { ...brand, domains };
         }
+        // The prompts made already are written again, in the new language.
+        if (language !== createdBrand.language) setTopicPrompts([]);
 
         setCreatedBrand(brand);
         updateBrandInStore(brand.id, brand);
@@ -380,7 +401,16 @@ export default function NewBrandPage() {
           state: region === 'US' ? usState || undefined : undefined,
           language,
           domains: domain ? [{ domain, isPrimary: true }] : [],
+          browserTimeZone: viewerTimeZone(),
+          ...(isPitch && { pitch: true }),
         });
+        if ('error' in result && result.code === 'pitch_refused') {
+          BRAND_ADD.failed(result.code);
+          const text = tPitch(`refused.${result.reason}`, { domain });
+          if (result.reason === 'pitched_recently') setPitchRefused(text);
+          else toast.error(text);
+          return;
+        }
         if ('error' in result) {
           BRAND_ADD.failed(result.code);
           toast.error(serverError(result, result.error));
@@ -422,7 +452,8 @@ export default function NewBrandPage() {
         siteType: setupSiteType(createdBrand?.siteType),
       });
       setSuggestedTopics(topics);
-      setSelectedTopics(new Set(topics.slice(0, 7)));
+      // All six come ticked: untick the ones you don't want.
+      setSelectedTopics(new Set(topics));
     } catch (err) {
       // Inline banner + Try again instead of a transient toast (#447) — a
       // toast leaves the user stranded on an empty step with no way forward.
@@ -468,24 +499,42 @@ export default function NewBrandPage() {
     setLoadingPrompts(true);
     try {
       const topicNames = Array.from(selectedTopics);
-      await createTopics(createdBrand.id, topicNames);
+      // Back on Topics, then Continue (owner, 12 Dec 2026): as on sign-up,
+      // the prompts made already stay, ticks and prompts typed in with them,
+      // and only topics with none yet get new ones; the same topics saved
+      // already aren't saved again.
+      const toWrite = topicsWithoutPrompts(topicPrompts, topicNames);
+      if (!sameTopics(savedTopics.current, topicNames)) {
+        // Until saved: a failure may have deleted the old ones.
+        savedTopics.current = null;
+        await createTopics(createdBrand.id, topicNames);
+        savedTopics.current = topicNames;
+      }
 
-      const [{ topicPrompts: generated }, capacity] = await Promise.all([
-        generatePromptsFromTopics(
-          {
-            brandName: brandName.trim(),
-            description: description.trim(),
-            website: domain,
-            language,
-            // Read from its home page by now: an online store gets buying questions.
-            siteType: setupSiteType(createdBrand.siteType),
-          },
-          topicNames,
-        ),
-        getPromptCapacity(createdBrand.id).catch(() => null),
-      ]);
-      if (capacity) setPromptCapacity(capacity);
-      setTopicPrompts(withDefaultPicks(generated, defaultPickCount(promptRoom(capacity))));
+      let written: WrittenTopicPrompts[] = [];
+      let capacity = promptCapacity;
+      if (toWrite.length > 0) {
+        const [{ topicPrompts: generated }, read] = await Promise.all([
+          generatePromptsFromTopics(
+            {
+              brandName: brandName.trim(),
+              description: description.trim(),
+              website: domain,
+              language,
+              // Read from its home page by now: an online store gets buying questions.
+              siteType: setupSiteType(createdBrand.siteType),
+            },
+            toWrite,
+            // Mixed, as on sign-up: a third of each funnel stage, each labelled.
+            { stage: 'balanced' },
+          ),
+          getPromptCapacity(createdBrand.id).catch(() => null),
+        ]);
+        written = generated;
+        capacity = read;
+        if (read) setPromptCapacity(read);
+      }
+      setTopicPrompts(keepTopicPrompts(topicPrompts, topicNames, written, promptRoom(capacity)));
       setStep(4);
     } catch (err) {
       console.error('Prompt generation error:', err);
@@ -506,12 +555,14 @@ export default function NewBrandPage() {
       const allPrompts = topicPrompts.flatMap((tp) =>
         tp.prompts
           .filter((p) => p.picked)
-          .map(({ text }) => ({
+          .map(({ text, stage }) => ({
             text,
             category: tp.topic,
             platforms: activeScrapers.map((s) => s.id),
             models: activeModels.map((m) => m.id),
             isActive: true,
+            // The stage it was written for, kept on the prompt (00610).
+            funnelStage: stage ?? null,
           })),
       );
 
@@ -656,7 +707,6 @@ export default function NewBrandPage() {
     sellsOnline ||
     createdBrand?.shoppingModeEnabled === true ||
     createdBrand?.siteType === 'ecommerce';
-  const totalSteps = isOnlineStore ? FEED_STEP : TOTAL_STEPS;
 
   // ── Step 6: the product feed, as Settings › Integrations › Product catalog adds one ──
 
@@ -785,23 +835,50 @@ export default function NewBrandPage() {
   const promptLimit = promptRoom(promptCapacity);
   const overPrompts = promptLimit !== null ? Math.max(0, totalPrompts - promptLimit) : 0;
 
-  // ── Step 1: Brand Info ──
+  // ── Step 1: Brand info and market ──
 
   if (step === 1) {
     return (
       <div className="flex min-h-svh flex-col items-center justify-center gap-6 p-6 md:p-10">
+        <div className="w-full max-w-2xl">
+          <StepTabs current={stepPosition(1)} feed={isOnlineStore} />
+        </div>
         <div className="flex w-full max-w-md flex-col gap-6">
           <div className="flex flex-col items-center gap-2 text-center">
             <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-primary text-primary-foreground">
-              <Globe className="h-6 w-6" />
+              {isPitch ? <Presentation className="h-6 w-6" /> : <Globe className="h-6 w-6" />}
             </div>
-            <h1 className="text-2xl font-bold tracking-tight">{t('step1.title')}</h1>
-            <p className="text-sm text-muted-foreground">{t('step1.subtitle')}</p>
+            <h1 className="text-2xl font-bold tracking-tight">
+              {isPitch ? tPitch('create.title') : t('step1.title')}
+            </h1>
+            <p className="text-sm text-muted-foreground">
+              {isPitch ? tPitch('create.subtitle') : t('step1.subtitle')}
+            </p>
           </div>
+
+          {isPitch && (
+            <div
+              data-slot="pitch-info"
+              className="rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm dark:border-sky-900/50 dark:bg-sky-950/30"
+            >
+              <p className="font-medium text-sky-900 dark:text-sky-100">
+                {tPitch('create.infoTitle', { days: PITCH_DAYS })}
+              </p>
+              <p className="mt-1 text-sky-900/80 dark:text-sky-200/80">
+                {tPitch('create.infoBody', {
+                  prompts: PITCH_PROMPT_CAP,
+                  days: PITCH_DAYS,
+                  grace: PITCH_GRACE_DAYS,
+                })}
+              </p>
+            </div>
+          )}
 
           <div className="space-y-4">
             <div className="space-y-2">
-              <Label htmlFor="brandName">{t('step1.brandName')}</Label>
+              <Label htmlFor="brandName">
+                {isPitch ? tPitch('create.brandName') : t('step1.brandName')}
+              </Label>
               <Input
                 id="brandName"
                 placeholder={t('step1.brandNamePlaceholder')}
@@ -821,83 +898,39 @@ export default function NewBrandPage() {
                   id="website"
                   placeholder={t('step1.websitePlaceholder')}
                   value={website}
-                  onChange={(e) => setWebsite(e.target.value)}
+                  onChange={(e) => {
+                    setPitchRefused(null);
+                    changeWebsite(e.target.value);
+                  }}
                   className="rounded-s-none"
+                  aria-invalid={pitchRefused ? true : undefined}
                 />
               </div>
+              {pitchRefused && (
+                <p className="text-xs text-red-600 dark:text-red-400" role="alert">
+                  {pitchRefused}
+                </p>
+              )}
             </div>
 
+            {/* The market, between the website and the description: one step
+                fewer (owner, 23 Dec 2026). It follows the website's country
+                ending until the person picks one. */}
             <div className="space-y-2">
-              <Label htmlFor="description">
-                {t.rich('step1.describe', {
-                  optional: (chunks) => <span className="text-muted-foreground">{chunks}</span>,
-                })}
-              </Label>
-              <Textarea
-                id="description"
-                placeholder={t('step1.descriptionPlaceholder')}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                rows={3}
-              />
-              <ul className="text-xs text-muted-foreground space-y-1 list-disc ms-4">
-                <li>{t('step1.hintIndustry')}</li>
-                <li>{t('step1.hintAudience')}</li>
-              </ul>
-            </div>
-
-            <Button
-              className="w-full"
-              disabled={!brandName.trim() || !website.trim()}
-              onClick={goToMarket}
-            >
-              {t('continue')}
-            </Button>
-          </div>
-        </div>
-
-        <StepDots current={1} total={totalSteps} />
-      </div>
-    );
-  }
-
-  // ── Step 2: Region & Language ──
-
-  if (step === 2) {
-    return (
-      <div className="flex min-h-svh flex-col items-center justify-center gap-6 p-6 md:p-10">
-        <div className="flex w-full max-w-md flex-col gap-6">
-          <BrandHeader name={brandName} domain={domain} />
-
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight">{t('step2.title')}</h1>
-            <p className="text-sm text-muted-foreground mt-1">{t('step2.subtitle')}</p>
-          </div>
-
-          <div className="space-y-4">
-            <div className="space-y-2">
-              <Label>{t('step2.region')}</Label>
-              <Select
-                items={REGION_ITEMS}
+              <Label htmlFor="region">{t('step2.region')}</Label>
+              <SearchSelect
+                id="region"
+                options={countryOptions(locale, region)}
                 value={region}
-                onValueChange={(v) => {
-                  if (!v) return;
+                onChange={(v) => {
                   marketChosen.current = true;
                   setRegion(v);
                   if (v !== 'US') setUsState('');
                 }}
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {REGIONS.map((r) => (
-                    <SelectItem key={r.code} value={r.code}>
-                      {r.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                searchPlaceholder={tMarket('searchCountries')}
+                emptyText={tMarket('empty')}
+                aria-label={t('step2.region')}
+              />
             </div>
 
             {region === 'US' && (
@@ -925,33 +958,63 @@ export default function NewBrandPage() {
             )}
 
             <div className="space-y-2">
-              <Label>{t('step2.language')}</Label>
-              <Select
-                items={LANGUAGE_ITEMS}
+              <Label htmlFor="language">{t('step2.language')}</Label>
+              <SearchSelect
+                id="language"
+                options={languageOptions(locale, language)}
                 value={language}
-                onValueChange={(v) => {
-                  if (!v) return;
+                onChange={(v) => {
                   marketChosen.current = true;
                   setLanguage(v);
                 }}
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {LANGUAGES.map((l) => (
-                    <SelectItem key={l.code} value={l.code}>
-                      {l.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                searchPlaceholder={tMarket('searchLanguages')}
+                emptyText={tMarket('empty')}
+                aria-label={t('step2.language')}
+              />
+              {/* The prompts' language, not the app's (owner, 12 Dec 2026). */}
+              <p className="text-xs text-muted-foreground">{t('step2.languageHint')}</p>
             </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="description">
+                {t.rich('step1.describe', {
+                  optional: (chunks) => <span className="text-muted-foreground">{chunks}</span>,
+                })}
+              </Label>
+              <Textarea
+                id="description"
+                placeholder={t('step1.descriptionPlaceholder')}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                rows={3}
+              />
+              <ul className="text-xs text-muted-foreground space-y-1 list-disc ms-4">
+                <li>{t('step1.hintIndustry')}</li>
+                <li>{t('step1.hintAudience')}</li>
+              </ul>
+            </div>
+
+            {isPitch && pitchRoom && (
+              <p className="text-center text-xs text-muted-foreground" data-slot="pitch-room">
+                {tPitch('create.room', {
+                  running: pitchRoom.usage.running,
+                  atOnce: pitchRoom.limits.atOnce,
+                  started: pitchRoom.usage.startedThisMonth,
+                  perMonth: pitchRoom.limits.perMonth,
+                })}
+              </p>
+            )}
 
             <Button
               className="w-full"
               onClick={guard(handleCreateBrand, { action: tActions('addBrands') })}
-              disabled={isLoading}
+              disabled={
+                !brandName.trim() ||
+                !website.trim() ||
+                isLoading ||
+                Boolean(pitchRefused) ||
+                (isPitch && pitchRoom !== null && pitchRoom.refusal !== null)
+              }
             >
               {isLoading ? (
                 <>
@@ -964,18 +1027,6 @@ export default function NewBrandPage() {
             </Button>
           </div>
         </div>
-
-        <div className="flex w-full max-w-md items-center justify-between">
-          <button
-            onClick={() => setStep(1)}
-            className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            {t('back')}
-          </button>
-          <StepDots current={2} total={totalSteps} />
-          <div className="w-12" />
-        </div>
       </div>
     );
   }
@@ -986,6 +1037,9 @@ export default function NewBrandPage() {
     return (
       <div className="flex min-h-svh flex-col p-6 md:p-10">
         <div className="mx-auto w-full max-w-4xl flex-1">
+          <div className="mb-8">
+            <StepTabs current={stepPosition(3)} feed={isOnlineStore} />
+          </div>
           <BrandHeader name={brandName} domain={domain} />
 
           <div className="grid grid-cols-1 gap-10 lg:grid-cols-5">
@@ -1122,13 +1176,12 @@ export default function NewBrandPage() {
 
         <div className="flex mx-auto w-full max-w-4xl items-center justify-between mt-8">
           <button
-            onClick={() => setStep(2)}
+            onClick={() => setStep(1)}
             className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             {t('back')}
           </button>
-          <StepDots current={3} total={totalSteps} />
           <div className="w-12" />
         </div>
       </div>
@@ -1141,11 +1194,19 @@ export default function NewBrandPage() {
     return (
       <div className="flex min-h-svh flex-col p-6 md:p-10">
         <div className="mx-auto w-full max-w-4xl flex-1">
+          <div className="mb-8">
+            <StepTabs current={stepPosition(4)} feed={isOnlineStore} />
+          </div>
           <BrandHeader name={brandName} domain={domain} />
 
           <div className="mb-6">
             <h1 className="text-2xl font-bold tracking-tight">{tPrompts('title')}</h1>
             <p className="text-sm text-muted-foreground mt-1">{tPrompts('intro')}</p>
+            {isPitch && (
+              <p className="text-sm text-sky-700 dark:text-sky-400 mt-1" data-slot="pitch-prompts">
+                {tPitch('create.promptsNote', { count: PITCH_PROMPT_CAP })}
+              </p>
+            )}
           </div>
 
           {overPrompts > 0 && (
@@ -1191,6 +1252,8 @@ export default function NewBrandPage() {
               </Button>
             </div>
           </div>
+
+          <PromptStagesLine groups={topicPrompts} />
 
           <div className="rounded-lg border">
             <div className="flex items-center gap-4 px-4 py-2.5 border-b bg-muted/50 text-xs font-medium text-muted-foreground">
@@ -1240,7 +1303,6 @@ export default function NewBrandPage() {
             <ArrowLeft className="h-3.5 w-3.5" />
             {t('back')}
           </button>
-          <StepDots current={4} total={totalSteps} />
           <div className="w-12" />
         </div>
       </div>
@@ -1255,6 +1317,9 @@ export default function NewBrandPage() {
     return (
       <div className="flex min-h-svh flex-col p-6 md:p-10">
         <div className="mx-auto w-full max-w-lg flex-1">
+          <div className="mb-8">
+            <StepTabs current={stepPosition(5)} feed={isOnlineStore} />
+          </div>
           <BrandHeader name={brandName} domain={domain} />
 
           <div className="mb-6">
@@ -1398,7 +1463,6 @@ export default function NewBrandPage() {
             <ArrowLeft className="h-3.5 w-3.5" />
             {t('back')}
           </button>
-          <StepDots current={5} total={totalSteps} />
           <div className="w-12" />
         </div>
       </div>
@@ -1412,6 +1476,9 @@ export default function NewBrandPage() {
     return (
       <div className="flex min-h-svh flex-col p-6 md:p-10">
         <div className="mx-auto w-full max-w-lg flex-1">
+          <div className="mb-8">
+            <StepTabs current={stepPosition(FEED_STEP)} feed={true} />
+          </div>
           <BrandHeader name={brandName} domain={domain} />
 
           <div className="mb-6">
@@ -1477,7 +1544,6 @@ export default function NewBrandPage() {
             <ArrowLeft className="h-3.5 w-3.5" />
             {t('back')}
           </button>
-          <StepDots current={FEED_STEP} total={FEED_STEP} />
           <div className="w-12" />
         </div>
       </div>

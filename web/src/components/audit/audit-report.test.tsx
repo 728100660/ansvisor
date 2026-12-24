@@ -43,6 +43,7 @@ const audit = (
     Pick<
       AuditResult,
       | 'previousScore'
+      | 'previousSignals'
       | 'previousCreatedAt'
       | 'signals'
       | 'partial'
@@ -93,6 +94,7 @@ function render(
     Pick<
       AuditResult,
       | 'previousScore'
+      | 'previousSignals'
       | 'previousCreatedAt'
       | 'signals'
       | 'partial'
@@ -170,6 +172,23 @@ describe('AuditReport recommendations', () => {
 });
 
 describe('AuditReport score change', () => {
+  it('offers a collapsed comparison only with stored earlier signals', () => {
+    render([], { signals: [signal({})] });
+    expect(container.textContent).not.toContain('Compare with previous');
+    render([], {
+      previousScore: 0.5,
+      previousCreatedAt: '2026-09-28T09:00:00.000Z',
+      previousSignals: [{ key: 'readability', status: 'fail', score: 0 }],
+      signals: [signal({})],
+    });
+    const summary = Array.from(container.querySelectorAll('summary')).find((el) =>
+      el.textContent?.includes('Compare with previous'),
+    );
+    expect(summary?.closest('details')?.open).toBe(false);
+    expect(summary?.closest('details')?.textContent).toContain('Improved');
+    expect(summary?.closest('details')?.textContent).toContain('Fail');
+  });
+
   it('shows a positive percentage-point delta and the previous audit date', () => {
     render([], {
       previousScore: 0.56,
@@ -362,6 +381,19 @@ describe('evidence levels (SA-010)', () => {
     );
   });
 
+  it('keeps a closed check’s details on paper only, so a printed report shows them all (#3628)', () => {
+    render([], { signals: [llms] });
+    const row = container.querySelector<HTMLButtonElement>(
+      'button[aria-controls="signal-panel-llms-txt-presence"]',
+    )!;
+    const panel = () => container.querySelector('#signal-panel-llms-txt-presence')!;
+    expect(row.getAttribute('aria-expanded')).toBe('false');
+    expect(panel().className).toContain('hidden print:block');
+    expect(panel().textContent).toContain('Evidence: Weak evidence');
+    act(() => row.click());
+    expect(panel().className).not.toContain('hidden');
+  });
+
   it('shows an older payload without evidence levels with no badge', () => {
     render([], { signals: [signal({ evidenceLevel: undefined })] });
     expect(container.querySelector('button[aria-controls]')?.textContent).toBe('Readability');
@@ -522,6 +554,50 @@ describe('AI bot access (SA-008)', () => {
       "Finding: Your site turned away Ansvisor's own request (403), so the bots weren't tested.",
     );
     expect(cells().map(([text]) => text)).toContain('GPTBotAllowed');
+  });
+
+  it('builds robots.txt rules from what the audit saw, and from a pasted file (#3479)', () => {
+    render([], {
+      signals: [
+        access({
+          liveTest: 'done',
+          control: 200,
+          bots: bots({ gptbot: { robots: 'blocked' } }),
+        }),
+      ],
+    });
+    open();
+    const builder = () => container.querySelector('[data-slot="robots-builder"]');
+    const output = () =>
+      container.querySelector('[data-slot="robots-builder-output"]')?.textContent ?? '';
+    const button = (label: string) =>
+      [...(builder()?.querySelectorAll('button') ?? [])].find((b) => b.textContent === label);
+    expect(output()).toBe('');
+    act(() => button('Build robots.txt rules')?.click());
+    // GPTBot starts kept out, as robots.txt keeps it out; the rest let in.
+    expect(output()).toContain('User-agent: GPTBot\nDisallow: /');
+    expect(output()).toContain('User-agent: ClaudeBot\n');
+    expect(builder()?.textContent).toContain('Training bots');
+
+    act(() => button('Block training bots only')?.click());
+    expect(output()).toContain(
+      'User-agent: GPTBot\nUser-agent: ClaudeBot\nUser-agent: Google-Extended\nDisallow: /',
+    );
+
+    const textarea = builder()?.querySelector('textarea') as HTMLTextAreaElement;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(
+        textarea,
+        'User-agent: *\nDisallow: /admin\n\nSitemap: https://example.com/sitemap.xml',
+      );
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(output().startsWith('User-agent: *\nDisallow: /admin\n\nSitemap:')).toBe(true);
+    expect(output()).toContain('User-agent: OAI-SearchBot');
+    // The bots the file lets in follow its * rules, now by name.
+    expect(output()).toContain('User-agent: MistralAI-User\nDisallow: /admin');
+    // The cells above stay the audit's.
+    expect(cells()).toHaveLength(6);
   });
 
   it('shows an audit from before the live test as it was', () => {

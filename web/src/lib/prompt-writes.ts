@@ -11,6 +11,10 @@ import {
   checkPromptCollectionPlatforms,
   isManagedCollectionPlatform,
 } from '@/lib/collection-platforms';
+import { parseFunnelStage, type FunnelStage } from '@/lib/funnel-stages';
+import { askNewPromptVolumes } from '@/lib/new-prompt-volumes';
+import { normalizeTags } from '@/lib/prompt-tags';
+import { readAllRpcRows } from '@/lib/supabase/rpc-pages';
 
 /**
  * Saving new prompts for a brand (PROMPT-005's import, Chat's and MCP's
@@ -43,6 +47,21 @@ export function filterByPlan(
     ),
     models: models.filter((m) => allowedModels.has(m)),
   };
+}
+
+/**
+ * What a new prompt is tracked on when nobody picked (owner, 2026-12-23):
+ * every platform the plan includes (the ones with tracking slots where the
+ * plan has them), never another prompt's. No API models unless the plan
+ * names them. The screens ask first and send their pick; this is for the
+ * paths that can't ask (Chat, MCP) and callers that send none.
+ */
+export function planPromptEngines(plan: Plan): { platforms: string[]; models: string[] } {
+  const allowed = promptPlatformsAllowed(plan);
+  const platforms = (allowed ? [...allowed] : ALL_SCRAPERS.map((s) => s.id)).filter(
+    (p) => p !== 'chatgpt-shopping',
+  );
+  return { platforms, models: plan.limits.allowedModels ? [...plan.limits.allowedModels] : [] };
 }
 
 /**
@@ -115,6 +134,10 @@ export interface ImportPromptRow {
   platforms: string[];
   models: string[];
   regions: string[];
+  /** The funnel stage it was written for ("By topic"), kept on the prompt (00610). */
+  funnelStage?: FunnelStage | null;
+  /** Custom tags (a file's Tags column), kept on the prompt (00634); at most 10. */
+  tags?: string[];
 }
 
 /** One saved row: tracked, or waiting for a spot when the plan's locations ran out. */
@@ -125,7 +148,11 @@ export interface ImportedPromptRow {
 }
 
 export type ImportPromptRowsResult =
-  | { imported: ImportedPromptRow[] }
+  | {
+      imported: ImportedPromptRow[];
+      /** Rows not saved because the brand already tracks the text, or an earlier row had it. */
+      duplicates: number;
+    }
   | { error: string; code?: typeof NO_TOPICS };
 
 /**
@@ -172,15 +199,25 @@ export async function importPromptRowsWith(
   }
 
   const { organizationId: orgId } = await getBrandContext(supabase, brandId);
-  const [plan, { data: brandRow }, { data: existing }, { data: topicRows }] = await Promise.all([
+  const [plan, { data: brandRow }, existingRead, { data: topicRows }] = await Promise.all([
     getOrgPlan(orgId, supabase),
     supabase.from('brands').select('shopping_mode_enabled').eq('id', brandId).single(),
-    supabase
-      .from('prompts')
-      .select('text, prompt_sets!inner(brand_id)')
-      .eq('prompt_sets.brand_id', brandId),
+    // Every text the brand tracks, page by page: PostgREST returns at most
+    // 1,000 rows a request, and a brand with more would let duplicates in.
+    readAllRpcRows<{ text: string }>((from, to) =>
+      supabase
+        .from('prompts')
+        .select('text, prompt_sets!inner(brand_id)')
+        .eq('prompt_sets.brand_id', brandId)
+        .order('id', { ascending: true })
+        .range(from, to),
+    ).then(
+      (rows) => ({ rows, error: null }),
+      (err: Error) => ({ rows: [], error: err }),
+    ),
     supabase.from('topics').select('id, name').eq('brand_id', brandId),
   ]);
+  if (existingRead.error) return { error: existingRead.error.message };
   const shopping = !!brandRow?.shopping_mode_enabled;
   let collectionPlatforms: ReadonlySet<string>;
   try {
@@ -194,7 +231,8 @@ export async function importPromptRowsWith(
     return { error: error instanceof Error ? error.message : 'Platform access could not be read.' };
   }
   const keyOf = textKey;
-  const seen = new Set((existing ?? []).map((p) => keyOf(p.text as string)));
+  const seen = new Set(existingRead.rows.map((p) => keyOf(p.text)));
+  let duplicates = 0;
   const topicIds = new Map((topicRows ?? []).map((t) => [keyOf(t.name as string), t.id as string]));
   // A topic by its id only when it is one of this brand's, under its name now
   // (renamed since the caller read it). Any other id counts as none: the row
@@ -204,7 +242,10 @@ export async function importPromptRowsWith(
   const clean = rows.flatMap((r) => {
     const text = r.text.trim().replace(/\s+/g, ' ');
     if (!text || text.length > 500) return [];
-    if (seen.has(keyOf(text))) return [];
+    if (seen.has(keyOf(text))) {
+      duplicates += 1;
+      return [];
+    }
     seen.add(keyOf(text));
     const regions = [...new Set(r.regions.map((c) => c.trim().toUpperCase()))].filter(
       isValidLocation,
@@ -250,6 +291,10 @@ export async function importPromptRowsWith(
       platforms: r.platforms,
       models: r.models,
       regions: r.regions,
+      // Unknown to import_prompts before 00610, and so left out there.
+      funnel_stage: parseFunnelStage(r.funnelStage) ?? '',
+      // Unknown to import_prompts before 00634, and so left out there.
+      tags: normalizeTags(r.tags ?? []),
     })),
   });
   if (error) return { error: error.message };
@@ -277,7 +322,8 @@ export async function importPromptRowsWith(
       for (const row of chunk) if (waiting.has(row.id)) row.waiting = true;
     }
   }
-  return { imported };
+  if (inserted?.length) await askNewPromptVolumes(brandId);
+  return { imported, duplicates };
 }
 
 export type AddTopicPromptsResult =
@@ -306,8 +352,9 @@ export type AddTopicPromptsResult =
  * Add prompts to one of a brand's topics (Chat's and MCP's add_prompts,
  * CHAT-20 §9 row 20), after the caller has checked the role. The topic comes
  * first: one of the brand's active topics, by its id (a new one is
- * add_topic's). Each prompt is tracked as the brand's newest active prompt
- * is (its platforms and models, else ChatGPT) at the brand's location,
+ * add_topic's). Each prompt is tracked on `engines` (the platforms the
+ * person picked), else every platform the plan includes (planPromptEngines),
+ * at the brand's location,
  * through importPromptRowsWith. A text the brand already tracks is skipped
  * (the natural key, §11c). `startRuns` submits the tracked ones for their
  * first run and says whether it started; without it they wait for the next
@@ -319,6 +366,7 @@ export async function addTopicPromptsWith(
   topicId: string,
   texts: string[],
   startRuns?: (promptIds: string[]) => Promise<boolean>,
+  engines?: { platforms: string[]; models?: string[] },
 ): Promise<AddTopicPromptsResult> {
   const { data: topic, error: topicError } = await supabase
     .from('topics')
@@ -337,32 +385,18 @@ export async function addTopicPromptsWith(
   }
 
   const sets = await brandSetIds(supabase, brandId);
-  const [existingRead, latestRead] = sets.length
-    ? await Promise.all([
-        supabase.from('prompts').select('text').in('prompt_set_id', sets),
-        supabase
-          .from('prompts')
-          .select('platforms, models')
-          .in('prompt_set_id', sets)
-          .eq('is_active', true)
-          .order('created_at', { ascending: false })
-          .limit(1)
-          .maybeSingle(),
-      ])
-    : [
-        { data: [], error: null },
-        { data: null, error: null },
-      ];
-  const readError = existingRead.error ?? latestRead.error;
-  if (readError) return { ok: false, reason: 'failed', message: readError.message };
+  const existingRead = sets.length
+    ? await supabase.from('prompts').select('text').in('prompt_set_id', sets)
+    : { data: [], error: null };
+  if (existingRead.error) {
+    return { ok: false, reason: 'failed', message: existingRead.error.message };
+  }
 
   const { organizationId, region } = await getBrandContext(supabase, brandId);
-  const latest = latestRead.data as { platforms?: unknown; models?: unknown } | null;
-  const platforms =
-    Array.isArray(latest?.platforms) && latest.platforms.length > 0
-      ? (latest.platforms as string[])
-      : ['chatgpt-web'];
-  const models = Array.isArray(latest?.models) ? (latest.models as string[]) : [];
+  const { platforms, models } =
+    engines && engines.platforms.length + (engines.models?.length ?? 0) > 0
+      ? { platforms: engines.platforms, models: engines.models ?? [] }
+      : planPromptEngines(await getOrgPlan(organizationId, supabase));
   const tracked = new Set(
     ((existingRead.data ?? []) as { text: string }[]).map((p) => textKey(p.text)),
   );

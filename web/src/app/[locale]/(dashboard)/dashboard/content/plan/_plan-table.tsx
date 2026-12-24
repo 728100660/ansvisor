@@ -28,6 +28,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { PriorityBadge } from '@/components/action-center/action-table';
 import { DRAFT_METHOD_BADGE, DRAFT_STATUS_BADGE } from '@/components/content/draft-badges';
+import { PreviewBadge } from '@/components/content/maturity-notice';
 import { contentEditorPath, isPageType } from '@/lib/content/drafts';
 import { platformNames } from '@/lib/content/impact';
 import { pagePath } from '@/lib/content/overlap';
@@ -100,7 +101,9 @@ export function PlanTable({
   const week = weekEnd(now);
 
   return (
-    <Table>
+    // On the list's card: the rows scroll inside it under a header that stays
+    // (owner, 11 Dec 2026), so the card's tabs and chips stay in view.
+    <Table stickyHeader scrollHint>
       <TableHeader>
         <TableRow>
           <TableHead className="w-10 ps-6">#</TableHead>
@@ -141,6 +144,8 @@ export function PlanTable({
                     {t('priority')}
                   </Badge>
                 )}
+                {/* From an opportunity written on demand in the brand's first week. */}
+                {row.preview && <PreviewBadge className="shrink-0" />}
               </p>
               <p className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
                 {isPageType(row.pageType) && (

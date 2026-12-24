@@ -6,6 +6,7 @@ import { CONTENT_READ_MAX_TOKENS } from '../content-brief.js';
 import { keptSite, sourceClassModelId } from '../content-source-class.js';
 import { logger } from '../logger.js';
 import { reserveAiBudget } from '../plan-guard.js';
+import { sweepBudgetCheck } from '../sweep-ai-budget.js';
 import { objectOptions } from '../structured-output.js';
 
 /**
@@ -96,9 +97,18 @@ async function readRole({ orgId, site, modelId }) {
 }
 
 /**
+ * Whether `orgId`'s sites wait: its Action Center job turned off or capped
+ * by staff (scale plan PR 6), or its AI budget used up (PR 7). A read that
+ * fails counts as a wait, logged.
+ */
+function budgetUsedUp(orgId) {
+  return sweepBudgetCheck('[source-roles]', { job: 'action_center' })(orgId);
+}
+
+/**
  * The roles of these sites: kept reads first, the model for up to
- * MAX_ROLE_READS of the rest. A site whose read failed or waits for the next
- * night is missing from the map: the caller treats it as not known yet.
+ * MAX_ROLE_READS of the rest, while the workspace's AI budget has room. A
+ * site whose read failed or waits for the next night is missing from the map: the caller treats it as not known yet.
  *
  * @param {{ orgId: string, sites: string[] }} input
  * @returns {Promise<Map<string, string>>}
@@ -123,6 +133,9 @@ export async function readSiteRoles({ orgId, sites }) {
 
   const reading = asked.filter((site) => !roles.has(site)).slice(0, MAX_ROLE_READS);
   if (!reading.length || !orgId) return roles;
+  // A workspace whose AI budget is used up asks nothing: one read for the
+  // pass, not a refused hold per site. Its sites wait for a pass with room.
+  if (await budgetUsedUp(orgId)) return roles;
   const modelId = sourceClassModelId();
   const reads = [];
   for (let at = 0; at < reading.length; at += AT_ONCE) {

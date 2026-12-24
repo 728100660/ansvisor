@@ -71,8 +71,8 @@ const suggestion = (id: string, topic: string | null, estVolume: number) => ({
   relevance: 0.9,
 });
 
-describe('Opportunities — estimated volume (PROMPT-013)', () => {
-  it("shows the suggestions' AI-guessed volume as a grey range, never a bare number", async () => {
+describe('Opportunities — no guessed AI searches (owner, 2026-12-14)', () => {
+  it("ranks by the suggestions' guessed searches without showing them", async () => {
     await act(async () =>
       root.render(
         <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
@@ -92,14 +92,14 @@ describe('Opportunities — estimated volume (PROMPT-013)', () => {
         </NextIntlClientProvider>,
       ),
     );
-    const ranges = [
-      ...container.querySelectorAll<HTMLButtonElement>('button[aria-label*="a month, estimated"]'),
-    ];
-    // The topic's 1,200 and the lone prompt's 350, each half to twice, low.
-    expect(ranges.map((r) => r.textContent)).toEqual(['600–2,400/mo', '170–700/mo']);
-    expect(ranges.every((r) => r.className.includes('text-muted-foreground'))).toBe(true);
-    expect(container.textContent).toContain('2 prompts\u00a0·\u00a0600–2,400/mo');
+    expect(container.querySelector('button[aria-label*="a month, estimated"]')).toBeNull();
+    expect(container.textContent).toContain('2 prompts');
+    expect(container.textContent).not.toContain('/mo');
     expect(container.textContent).not.toContain('~');
+    // The topic, with the bigger guess, still comes first.
+    expect(container.textContent!.indexOf('Espresso')).toBeLessThan(
+      container.textContent!.indexOf('Prompt s3'),
+    );
   });
 });
 
@@ -209,7 +209,10 @@ describe('Opportunities on a read-only workspace (plan not active)', () => {
     await render(false);
     await act(async () => button('Review & track').click());
     await act(async () => button('Track 2 prompts').click());
-    expect(trackSuggestions).toHaveBeenCalledWith(['s1', 's2']);
+    expect(trackSuggestions).toHaveBeenCalledWith(
+      ['s1', 's2'],
+      expect.objectContaining({ platforms: expect.any(Array) }),
+    );
     expect(openUpgrade).not.toHaveBeenCalled();
     // No blank tab: the page stays, and the toast opens Tracked Prompts when asked.
     expect(window.open).not.toHaveBeenCalled();
@@ -344,9 +347,9 @@ describe('Opportunities — review a topic before tracking it', () => {
     expect(review.getAttribute('aria-expanded')).toBe('true');
     expect(title.getAttribute('aria-expanded')).toBe('true');
     expect(title.getAttribute('aria-controls')).toBe(panelId);
-    // Each prompt with its own volume range, as the card formats it.
+    // Each prompt by its text alone, with no guessed searches.
     expect(document.getElementById(panelId)!.textContent).toContain('Prompt s1');
-    expect(document.getElementById(panelId)!.textContent).toContain('400–1,600/mo');
+    expect(document.getElementById(panelId)!.textContent).not.toContain('/mo');
 
     await act(async () => title.click());
     expect(document.getElementById(panelId)).toBeNull();
@@ -365,7 +368,10 @@ describe('Opportunities — review a topic before tracking it', () => {
     await act(async () => boxes()[1].click());
     expect(button('Track 2 prompts')).toBeDefined();
     await act(async () => button('Track 2 prompts')!.click());
-    expect(trackSuggestions).toHaveBeenCalledWith(['s1', 's3']);
+    expect(trackSuggestions).toHaveBeenCalledWith(
+      ['s1', 's3'],
+      expect.objectContaining({ platforms: expect.any(Array) }),
+    );
   });
 
   it('turns Track off when nothing is ticked', async () => {
@@ -413,7 +419,10 @@ describe('Opportunities — review a topic before tracking it', () => {
     // The rest can still be ticked: they wait, the plan full.
     await act(async () => boxes()[2].click());
     await act(async () => button('Track 3 prompts')!.click());
-    expect(trackSuggestions).toHaveBeenCalledWith(['s1', 's2', 's3']);
+    expect(trackSuggestions).toHaveBeenCalledWith(
+      ['s1', 's2', 's3'],
+      expect.objectContaining({ platforms: expect.any(Array) }),
+    );
   });
 
   it('keeps a lone prompt’s direct Track, with what it uses', async () => {
@@ -422,7 +431,10 @@ describe('Opportunities — review a topic before tracking it', () => {
     expect(button('Review & track')).toBeUndefined();
     expect(container.textContent).toContain('uses 1 prompt location');
     await act(async () => button('Track')!.click());
-    expect(trackSuggestions).toHaveBeenCalledWith(['s9']);
+    expect(trackSuggestions).toHaveBeenCalledWith(
+      ['s9'],
+      expect.objectContaining({ platforms: expect.any(Array) }),
+    );
     expect(boxes()).toHaveLength(0);
   });
 });
@@ -520,8 +532,16 @@ describe('Opportunities — a topic of more than 25 prompts', () => {
     await render(onTracked);
     await act(async () => button('Review & track').click());
     await act(async () => button('Track 30 prompts').click());
-    expect(trackSuggestions).toHaveBeenNthCalledWith(1, ids.slice(0, 25));
-    expect(trackSuggestions).toHaveBeenNthCalledWith(2, ids.slice(25));
+    expect(trackSuggestions).toHaveBeenNthCalledWith(
+      1,
+      ids.slice(0, 25),
+      expect.objectContaining({ platforms: expect.any(Array) }),
+    );
+    expect(trackSuggestions).toHaveBeenNthCalledWith(
+      2,
+      ids.slice(25),
+      expect.objectContaining({ platforms: expect.any(Array) }),
+    );
     // 29 added, 2 of them waiting: 27 are tracked and take room on the plan.
     expect(onTracked).toHaveBeenCalledWith(27);
     expect(warning).toHaveBeenCalledWith('27 added, 2 waiting · plan full', expect.anything());

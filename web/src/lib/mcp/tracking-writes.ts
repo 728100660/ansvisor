@@ -7,6 +7,7 @@ import {
 } from '@/lib/competitors/store';
 import { pausePromptsWith, type Client as PromptClient } from '@/lib/prompt-pause';
 import { addTopicPromptsWith } from '@/lib/prompt-writes';
+import { recordPromptChange } from '@/lib/activity-log/record';
 import {
   addTopicWith,
   readActiveTopic,
@@ -31,7 +32,7 @@ const admin = supabaseAdmin as unknown as TopicClient & CompetitorClient & Promp
 
 async function allowed(auth: McpAuthContext, brandId: string): Promise<boolean> {
   if (!auth.organizationId) return false;
-  requireManager(auth);
+  requireManager(auth, 'prompts');
   return brandAllowed(auth, brandId);
 }
 
@@ -55,7 +56,7 @@ export async function renameTopicFor(
   params: { topicId: string; name: string },
 ) {
   if (!auth.organizationId) return null;
-  requireManager(auth);
+  requireManager(auth, 'prompts');
   const topic = await readActiveTopic(admin, params.topicId);
   if (!topic || !(await brandAllowed(auth, topic.brand_id))) return null;
   return answer(await renameTopicWith(admin, topic.id, params.name));
@@ -101,9 +102,17 @@ export async function addPromptsFor(
   params: { brandId: string; topicId: string; prompts: string[] },
 ) {
   if (!(await allowed(auth, params.brandId))) return null;
-  const result = answer(
-    await addTopicPromptsWith(admin, params.brandId, params.topicId, params.prompts),
-  );
+  const added = await addTopicPromptsWith(admin, params.brandId, params.topicId, params.prompts);
+  // The activity log (00602): in the key's own workspace, the brand checked above.
+  if (added.ok && auth.organizationId) {
+    await recordPromptChange('added', {
+      organizationId: auth.organizationId,
+      brandId: params.brandId,
+      actorId: auth.userId,
+      prompts: [...added.added, ...(added.waiting ?? [])],
+    });
+  }
+  const result = answer(added);
   if ('error' in result) return result;
   const rest: Record<string, unknown> = { ...result };
   delete rest.analysisStarted;
