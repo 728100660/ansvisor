@@ -6,6 +6,7 @@ const db = {
   results: [],
   calls: [],
   restoreRows: {},
+  rpc: vi.fn(),
 };
 
 function builder(table) {
@@ -35,7 +36,10 @@ function builder(table) {
       query.payload = payload;
       return chain;
     },
-    single: () => chain,
+    single: () => {
+      query.maybeSingle = true;
+      return chain;
+    },
     maybeSingle: () => {
       query.maybeSingle = true;
       return chain;
@@ -90,10 +94,10 @@ function answer(query) {
   throw new Error(`unexpected ${query.table} ${query.operation}`);
 }
 
-vi.mock('../../config/supabase.js', () => ({ default: { from: (table) => builder(table) } }));
+vi.mock('../../config/supabase.js', () => ({ default: { from: (table) => builder(table), rpc: (...args) => db.rpc(...args) } }));
 vi.mock('../run-settlement.js', () => ({ settleTrackingRun: vi.fn() }));
 
-const { persistEvent, persistResult, restoreCollectionStore } = await import('./runtime.js');
+const { collectionService, persistEvent, persistResult, restoreCollectionStore } = await import('./runtime.js');
 
 beforeEach(() => {
   db.events.length = 0;
@@ -101,6 +105,48 @@ beforeEach(() => {
   db.results.length = 0;
   db.calls.length = 0;
   db.restoreRows = {};
+  db.rpc.mockReset();
+  vi.unstubAllEnvs();
+});
+
+describe('collection runtime allocated prompt admission', () => {
+  const input = { organizationId: 'org-1', brandId: 'brand-1', promptId: 'prompt-1', platforms: ['doubao-web'] };
+  beforeEach(() => {
+    vi.stubEnv('IS_CLOUD', 'true');
+    db.restoreRows = {
+      brands: [{ id: 'brand-1', organization_id: 'org-1', is_demo: false }],
+      prompts: [{ id: 'prompt-1', prompt_set_id: 'set-1', is_active: true, platforms: ['doubao-web'] }],
+      prompt_sets: [{ id: 'set-1', brand_id: 'brand-1' }],
+      organizations: [{ id: 'org-1', tobeseen_enabled: true }],
+    };
+    db.rpc.mockImplementation(async name => ({ data: name === 'brand_tobeseen_platforms'
+      ? [{ platform: 'doubao-web', admitted: true, slot_limit: 250 }]
+      : [{ platform: 'doubao-web', slots: 250 }], error: null }));
+  });
+
+  it('collects an allocated prompt at exactly full quota', async () => {
+    await expect(collectionService.admit(input)).resolves.toEqual([]);
+  });
+
+  it('keeps manual batches subject to remaining capacity', async () => {
+    await expect(collectionService.admit({ ...input, promptId: null })).resolves.toEqual([
+      { platform: 'doubao-web', reason: 'workspace platform slot limit exceeded' },
+    ]);
+  });
+
+  it.each([{ is_active: false }, { platforms: ['gemini-web'] }])('rejects unallocated or paused prompts %j', async change => {
+    Object.assign(db.restoreRows.prompts[0], change);
+    await expect(collectionService.admit(input)).resolves.toEqual([
+      { platform: 'doubao-web', reason: 'platform is not allocated to this active prompt' },
+    ]);
+  });
+
+  it('rejects a prompt belonging to another brand', async () => {
+    db.restoreRows.prompt_sets[0].brand_id = 'foreign-brand';
+    await expect(collectionService.admit(input)).resolves.toEqual([
+      { platform: 'doubao-web', reason: 'prompt does not belong to the requested brand' },
+    ]);
+  });
 });
 
 describe('ToBeSeen runtime persistence', () => {

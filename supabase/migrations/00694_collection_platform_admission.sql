@@ -242,8 +242,10 @@ declare
   candidates text[];
   platform_id text;
   slots integer;
-  locations integer;
-  used bigint;
+  locations numeric;
+  old_locations numeric;
+  used numeric;
+  weekly_allowed boolean;
   resuming boolean := false;
   restoring boolean := false;
   workspace_enabled boolean;
@@ -261,6 +263,8 @@ begin
       and not ('wenxin-web' = any(new.platforms))
       and new.is_active is not distinct from old.is_active
       and new.regions is not distinct from old.regions
+      and new.daily_runs is not distinct from old.daily_runs
+      and new.tracking_frequency is not distinct from old.tracking_frequency
       and new.prompt_set_id = old.prompt_set_id then return new; end if;
 
   select b.id, b.organization_id, b.is_demo into target_brand_id, target_org_id, target_demo
@@ -274,7 +278,15 @@ begin
   perform pg_advisory_xact_lock(hashtextextended('collection_admission:' || target_org_id, 0));
   select * into org from public.organizations where id = target_org_id for share;
   workspace_enabled := org.tobeseen_enabled;
-  locations := greatest(coalesce(array_length(new.regions, 1), 0), 1);
+  weekly_allowed := public.weekly_tracking_allowed(org.plan, org.weekly_tracking);
+  locations := greatest(coalesce(cardinality(new.regions), 0), 1)
+    * case when new.tracking_frequency = 'weekly' and weekly_allowed
+        then 1::numeric / public.weekly_prompt_divisor() else new.daily_runs end;
+  if tg_op = 'UPDATE' then
+    old_locations := greatest(coalesce(cardinality(old.regions), 0), 1)
+      * case when old.tracking_frequency = 'weekly' and weekly_allowed
+          then 1::numeric / public.weekly_prompt_divisor() else old.daily_runs end;
+  end if;
   candidates := new.platforms || (case when restoring then new.waiting_platforms else '{}' end);
 
   for platform_id in select distinct p
@@ -311,15 +323,19 @@ begin
           using errcode = '23514';
       end if;
     else
-      -- A repeated save or a location reduction keeps an existing allocation,
+      -- A repeated save or a weighted usage reduction keeps an allocation,
       -- even while a separate plan-change pass settles a reduced allowance.
       if tg_op = 'UPDATE' and old.is_active and new.is_active
           and old.prompt_set_id = new.prompt_set_id and platform_id = any(old.platforms)
-          and locations <= greatest(coalesce(cardinality(old.regions), 0), 1) then
+          and locations <= old_locations then
         continue;
       end if;
       if slots >= 0 and new.is_active then
-        select coalesce(sum(greatest(coalesce(array_length(p.regions, 1), 0), 1)), 0)
+        -- Match 00659's daily runs and weekly fractions. Comparing their sum
+        -- to the integer limit also enforces its final ceiling exactly.
+        select coalesce(sum(greatest(coalesce(cardinality(p.regions), 0), 1)
+          * case when p.tracking_frequency = 'weekly' and weekly_allowed
+              then 1::numeric / public.weekly_prompt_divisor() else p.daily_runs end), 0)
           into used
           from public.prompts p
           join public.prompt_sets ps on ps.id = p.prompt_set_id
@@ -358,7 +374,7 @@ end;
 $$;
 
 create trigger prompts_allocate_tobeseen_slots
-  before insert or update of platforms, regions, is_active, prompt_set_id on public.prompts
+  before insert or update of platforms, regions, is_active, prompt_set_id, daily_runs, tracking_frequency on public.prompts
   for each row execute function public.allocate_tobeseen_prompt_slots();
 
 -- Apply an entire selection under one organization lock. The invoker's

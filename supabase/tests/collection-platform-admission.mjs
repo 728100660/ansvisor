@@ -25,7 +25,7 @@ await db.exec(`
   create table organizations (
     id uuid primary key, plan text default 'growth', subscription_status text default 'active',
     plan_overrides jsonb, add_on_slots jsonb default '{}', add_on_prompts int default 0,
-    trial_without_card bool default false, no_card_trial_plan text
+    trial_without_card bool default false, no_card_trial_plan text, weekly_tracking text
   );
   create table brands(id uuid primary key, organization_id uuid references organizations, is_demo bool default false);
   create table brand_platforms (
@@ -38,6 +38,9 @@ await db.exec(`
     id uuid default gen_random_uuid() primary key, prompt_set_id uuid references prompt_sets,
     platforms text[] not null default '{}', waiting_platforms text[] not null default '{}',
     regions text[] default '{}', models text[] default '{}', is_active bool not null default true,
+    daily_runs smallint not null default 1, tracking_frequency text not null default 'daily',
+    check (daily_runs between 1 and 4),
+    check (tracking_frequency = 'daily' or daily_runs = 1),
     created_at timestamptz not null default now(), waiting_since timestamptz,
     check (not (platforms && waiting_platforms)), check (waiting_since is null or not is_active)
   );
@@ -46,6 +49,12 @@ await db.exec(`
   create policy brand_platform_access on public.brand_platforms to authenticated
     using (current_setting('test.brand_access', true) = 'yes');
 `);
+// Exercise the upstream eligibility and divisor definitions with this migration.
+const weeklyMigration = await readFile(new URL('../migrations/00659_weekly_tracking.sql', import.meta.url), 'utf8');
+for (const name of ['weekly_prompt_divisor', 'weekly_tracking_allowed']) {
+  const start = weeklyMigration.indexOf(`create or replace function public.${name}(`);
+  await db.exec(weeklyMigration.slice(start, weeklyMigration.indexOf('$$;', start) + 3));
+}
 await db.exec(await readFile(new URL('../migrations/00694_collection_platform_admission.sql', import.meta.url), 'utf8'));
 
 const changeSlots = (count, enabled = true) => query(
@@ -58,10 +67,10 @@ const revoke = platform => query(
   'update brand_platforms set is_enabled = false where brand_id = $1 and platform = $2 returning id',
   [brand, platform],
 );
-const addPrompt = async ({ at = stamp, regions = ['CN'], platforms = [], waiting = [], models = [], active = true } = {}) => (await query(
-  `insert into prompts(prompt_set_id, created_at, regions, platforms, waiting_platforms, models, is_active, waiting_since)
-   values ($1,$2,$3,$4,$5,$6,$7,case when $7 then null else $8::timestamptz end) returning id`,
-  [set, at, regions, platforms, waiting, models, active, stamp],
+const addPrompt = async ({ at = stamp, regions = ['CN'], platforms = [], waiting = [], models = [], active = true, runs = 1, frequency = 'daily' } = {}) => (await query(
+  `insert into prompts(prompt_set_id, created_at, regions, platforms, waiting_platforms, models, is_active, waiting_since, daily_runs, tracking_frequency)
+   values ($1,$2,$3,$4,$5,$6,$7,case when $7 then null else $8::timestamptz end,$9,$10) returning id`,
+  [set, at, regions, platforms, waiting, models, active, stamp, runs, frequency],
 ))[0].id;
 const prompt = async id => (await query('select * from prompts where id = $1', [id]))[0];
 const resume = ids => query('select * from allocate_prompt_batch($1)', [ids]);
@@ -69,10 +78,11 @@ const append = (ids, platforms) => query('select * from allocate_prompt_batch($1
 const directResume = async id => (await query(
   'update prompts set is_active = true, waiting_since = null where id = $1 returning *', [id],
 ))[0];
-const assertWaiting = (row, platform) => {
+const assertWaiting = (row, platform, since = stamp) => {
   assert.equal(row.is_active, false);
   assert.deepEqual(row.waiting_platforms, [platform]);
-  assert.equal(row.waiting_since.toISOString(), stamp);
+  assert.ok(row.waiting_since instanceof Date);
+  if (since) assert.equal(row.waiting_since.toISOString(), since);
 };
 
 try {
@@ -179,6 +189,34 @@ try {
   await append([older], ['gemini-web']);
   assert.deepEqual((await prompt(older)).platforms, ['chatgpt-web', wenxin, 'gemini-web']);
   assert.deepEqual((await prompt(newer)).waiting_platforms, [wenxin]);
+
+  // Multi-run changes must reallocate even when regions/platforms are stable.
+  await query('delete from prompts');
+  await changeSlots(3);
+  const twice = await addPrompt({ platforms: [wenxin], runs: 2 });
+  const lastSlot = await addPrompt({ platforms: [wenxin] });
+  await query('update prompts set daily_runs = 3 where id = $1', [lastSlot]);
+  assertWaiting(await prompt(lastSlot), wenxin, null);
+  assert.equal((await prompt(twice)).is_active, true);
+  await query('update prompts set daily_runs = 1 where id = $1', [lastSlot]);
+  assert.equal((await resume([lastSlot]))[0].is_active, true);
+
+  // Weekly fractions share a whole slot. Converting a weekly prompt back to
+  // daily cannot retain a cheaper allocation, and staff's off override counts
+  // every weekly prompt as daily, just as upstream's usage RPC does.
+  await query('delete from prompts');
+  await changeSlots(1);
+  const weeklies = [];
+  for (let i = 0; i < 5; i++) weeklies.push(await addPrompt({ platforms: [wenxin], frequency: 'weekly' }));
+  const overflow = await addPrompt({ platforms: [wenxin], frequency: 'weekly' });
+  assertWaiting(await prompt(overflow), wenxin, null);
+  await query("update prompts set tracking_frequency = 'daily' where id = $1", [weeklies[0]]);
+  assertWaiting(await prompt(weeklies[0]), wenxin, null);
+  await query("update prompts set tracking_frequency = 'weekly' where id = $1", [weeklies[0]]);
+  assert.equal((await resume([weeklies[0]]))[0].is_active, true);
+  await query("update organizations set weekly_tracking = 'off' where id = $1", [org]);
+  assertWaiting(await directResume(overflow), wenxin, null);
+  await query("update organizations set weekly_tracking = null where id = $1", [org]);
 
   // Two simultaneously requested restorations share the remaining slot.
   // PGlite queues queries on a single connection, so this checks result

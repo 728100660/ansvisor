@@ -55,7 +55,7 @@ export async function collectionPreflightFailures(brand, org, slotted, requested
         reason = 'platform is not admitted for the brand';
       } else if (dispatcherAvailable === false) {
         reason = 'ToBeSeen dispatcher is unavailable';
-      } else if (setting.slot_limit >= 0 && (used.get(platform) ?? 0) >= setting.slot_limit) {
+      } else if (setting.slot_limit >= 0 && (used.get(platform) ?? 0) > setting.slot_limit) {
         reason = 'workspace platform slot limit exceeded';
       }
       return reason ? { platform, reason } : null;

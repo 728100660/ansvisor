@@ -7,6 +7,7 @@ const config = readCollectionConfig();
 export const collectionCallbackEndpointRef = config.endpointRef;
 
 async function admitBatch(input) {
+  let allocatedPlatforms = null;
   const { data: brand, error: brandError } = await supabaseAdmin
     .from('brands')
     .select('id, organization_id, is_demo')
@@ -18,7 +19,7 @@ async function admitBatch(input) {
   if (input.promptId) {
     const { data: prompt, error: promptError } = await supabaseAdmin
       .from('prompts')
-      .select('id, prompt_set_id')
+      .select('id, prompt_set_id, is_active, platforms')
       .eq('id', input.promptId)
       .maybeSingle();
     if (promptError || !prompt) {
@@ -32,6 +33,7 @@ async function admitBatch(input) {
     if (promptSetError || !promptSet || promptSet.brand_id !== input.brandId) {
       return input.platforms.map(platform => ({ platform, reason: 'prompt does not belong to the requested brand' }));
     }
+    allocatedPlatforms = prompt.is_active ? new Set(prompt.platforms ?? []) : new Set();
   }
   if (process.env.IS_CLOUD !== 'true') return [];
   const { data: org, error: orgError } = await supabaseAdmin
@@ -55,7 +57,12 @@ async function admitBatch(input) {
   return input.platforms.flatMap(platform => {
     const setting = rows.get(platform);
     if (!setting?.admitted) return [{ platform, reason: 'platform is not admitted for the brand' }];
-    if (setting.slot_limit >= 0 && (used.get(platform) ?? 0) >= setting.slot_limit) {
+    if (allocatedPlatforms && !allocatedPlatforms.has(platform)) {
+      return [{ platform, reason: 'platform is not allocated to this active prompt' }];
+    }
+    const slotsUsed = used.get(platform) ?? 0;
+    if (setting.slot_limit >= 0 && (slotsUsed > setting.slot_limit
+        || (!allocatedPlatforms && slotsUsed === setting.slot_limit))) {
       return [{ platform, reason: 'workspace platform slot limit exceeded' }];
     }
     return [];

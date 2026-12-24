@@ -93766,8 +93766,10 @@ declare
   candidates text[];
   platform_id text;
   slots integer;
-  locations integer;
-  used bigint;
+  locations numeric;
+  old_locations numeric;
+  used numeric;
+  weekly_allowed boolean;
   resuming boolean := false;
   restoring boolean := false;
   workspace_enabled boolean;
@@ -93785,6 +93787,8 @@ begin
       and not ('wenxin-web' = any(new.platforms))
       and new.is_active is not distinct from old.is_active
       and new.regions is not distinct from old.regions
+      and new.daily_runs is not distinct from old.daily_runs
+      and new.tracking_frequency is not distinct from old.tracking_frequency
       and new.prompt_set_id = old.prompt_set_id then return new; end if;
 
   select b.id, b.organization_id, b.is_demo into target_brand_id, target_org_id, target_demo
@@ -93798,7 +93802,15 @@ begin
   perform pg_advisory_xact_lock(hashtextextended('collection_admission:' || target_org_id, 0));
   select * into org from public.organizations where id = target_org_id for share;
   workspace_enabled := org.tobeseen_enabled;
-  locations := greatest(coalesce(array_length(new.regions, 1), 0), 1);
+  weekly_allowed := public.weekly_tracking_allowed(org.plan, org.weekly_tracking);
+  locations := greatest(coalesce(cardinality(new.regions), 0), 1)
+    * case when new.tracking_frequency = 'weekly' and weekly_allowed
+        then 1::numeric / public.weekly_prompt_divisor() else new.daily_runs end;
+  if tg_op = 'UPDATE' then
+    old_locations := greatest(coalesce(cardinality(old.regions), 0), 1)
+      * case when old.tracking_frequency = 'weekly' and weekly_allowed
+          then 1::numeric / public.weekly_prompt_divisor() else old.daily_runs end;
+  end if;
   candidates := new.platforms || (case when restoring then new.waiting_platforms else '{}' end);
 
   for platform_id in select distinct p
@@ -93835,15 +93847,19 @@ begin
           using errcode = '23514';
       end if;
     else
-      -- A repeated save or a location reduction keeps an existing allocation,
+      -- A repeated save or a weighted usage reduction keeps an allocation,
       -- even while a separate plan-change pass settles a reduced allowance.
       if tg_op = 'UPDATE' and old.is_active and new.is_active
           and old.prompt_set_id = new.prompt_set_id and platform_id = any(old.platforms)
-          and locations <= greatest(coalesce(cardinality(old.regions), 0), 1) then
+          and locations <= old_locations then
         continue;
       end if;
       if slots >= 0 and new.is_active then
-        select coalesce(sum(greatest(coalesce(array_length(p.regions, 1), 0), 1)), 0)
+        -- Match 00659's daily runs and weekly fractions. Comparing their sum
+        -- to the integer limit also enforces its final ceiling exactly.
+        select coalesce(sum(greatest(coalesce(cardinality(p.regions), 0), 1)
+          * case when p.tracking_frequency = 'weekly' and weekly_allowed
+              then 1::numeric / public.weekly_prompt_divisor() else p.daily_runs end), 0)
           into used
           from public.prompts p
           join public.prompt_sets ps on ps.id = p.prompt_set_id
@@ -93882,7 +93898,7 @@ end;
 $$;
 
 create trigger prompts_allocate_tobeseen_slots
-  before insert or update of platforms, regions, is_active, prompt_set_id on public.prompts
+  before insert or update of platforms, regions, is_active, prompt_set_id, daily_runs, tracking_frequency on public.prompts
   for each row execute function public.allocate_tobeseen_prompt_slots();
 
 -- Apply an entire selection under one organization lock. The invoker's
@@ -94054,6 +94070,7 @@ create table if not exists public.collection_units (
   actual_region text,
   plan_date date not null,
   slot_key text not null,
+  slot_day date not null,
   ordinal integer not null default 0,
   status text not null default 'reserved',
   retryable boolean not null default false,
@@ -94067,7 +94084,7 @@ create table if not exists public.collection_units (
   error_message text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
-  unique(organization_id, brand_id, prompt_id, platform, requested_region, plan_date, ordinal),
+  unique(organization_id, brand_id, prompt_id, platform, requested_region, slot_day, ordinal),
   unique(organization_id, slot_key)
 );
 
@@ -94165,7 +94182,7 @@ create table if not exists public.collection_budget_reservations (
   unique(organization_id, credential_id, plan_date, batch_id)
 );
 
-create unique index if not exists collection_units_daily_target_uidx on public.collection_units(organization_id, brand_id, coalesce(prompt_id, '00000000-0000-0000-0000-000000000000'::uuid), platform, coalesce(requested_region, ''), plan_date, ordinal);
+create unique index if not exists collection_units_daily_target_uidx on public.collection_units(organization_id, brand_id, coalesce(prompt_id, '00000000-0000-0000-0000-000000000000'::uuid), platform, coalesce(requested_region, ''), slot_day, ordinal);
 
 -- Keep every cross-table write in one organization. Foreign keys protect row
 -- existence, while these checks prevent a valid row from another tenant being
@@ -94325,14 +94342,15 @@ begin
     end if;
     insert into public.collection_units(
       id, organization_id, brand_id, batch_id, prompt_id, provider, platform,
-      run_id, requested_region, actual_region, plan_date, slot_key, status, retryable, retry_count,
+      run_id, requested_region, actual_region, plan_date, slot_key, slot_day, ordinal, status, retryable, retry_count,
       task_ref, event_id, prompt_result_id, error_message, credential_id, updated_at
     ) values (
       (unit->>'id')::uuid, (p_snapshot->>'organizationId')::uuid, (p_snapshot->>'brandId')::uuid,
       (p_snapshot->>'id')::uuid, nullif(unit->>'promptId','')::uuid, 'tobeseen',
       unit->>'platform', nullif(unit->>'runId','')::uuid, nullif(unit->>'region',''),
       nullif(unit->>'actualRegion',''), (p_snapshot->>'planDate')::date,
-      unit->>'slotKey', unit->>'status', coalesce((unit->>'retryable')::boolean,false),
+      unit->>'slotKey', coalesce(nullif(unit->>'slotDay', '')::date, (p_snapshot->>'planDate')::date),
+      coalesce((unit->>'ordinal')::integer, 0), unit->>'status', coalesce((unit->>'retryable')::boolean,false),
       coalesce((unit->>'retryCount')::integer,0), nullif(unit->>'taskRef','')::uuid,
       unit->>'eventId', nullif(unit->>'resultId','')::uuid,
       unit->>'error', credential, now()
