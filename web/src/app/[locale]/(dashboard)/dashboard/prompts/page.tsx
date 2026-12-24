@@ -4287,7 +4287,10 @@ function AllPromptsTab({
     open: boolean;
     preset: BulkPlatformsPreset | null;
   }>({ open: false, preset: null });
-  const { visibleScrapers: platformChoices, allowedScraperIds } = useAllowedEngines(false, activeBrandId);
+  const { visibleScrapers: platformChoices, allowedScraperIds } = useAllowedEngines(
+    false,
+    activeBrandId,
+  );
   // A Locations view cell opens the panel on its location (PROMPT-015b).
   const [panelRegion, setPanelRegion] = useState<string | null>(null);
   const openPositionsPanel = useCallback(

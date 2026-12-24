@@ -63,7 +63,11 @@ vi.mock('@/hooks/use-user-role', () => ({
 // Whether the plan has the Shopping page (ChatGPT Shopping is tracked).
 const plan = vi.hoisted(() => ({ shopping: true }));
 const collection = vi.hoisted(() => ({
-  read: vi.fn(async (): Promise<{ platform: string; enabled: boolean; admitted: boolean; slot_limit: number }[]> => []),
+  read: vi.fn(
+    async (): Promise<
+      { platform: string; enabled: boolean; admitted: boolean; slot_limit: number }[]
+    > => [],
+  ),
   toggle: vi.fn(async () => {}),
   subscriptionActive: true,
 }));
@@ -73,7 +77,10 @@ vi.mock('@/lib/actions/brand-platform', () => ({
 }));
 vi.mock('@/components/providers/plan-provider', async (original) => ({
   ...(await original<typeof import('@/components/providers/plan-provider')>()),
-  usePlanContext: () => ({ tobeseenEnabled: false, subscriptionActive: collection.subscriptionActive }),
+  usePlanContext: () => ({
+    tobeseenEnabled: false,
+    subscriptionActive: collection.subscriptionActive,
+  }),
 }));
 vi.mock('@/hooks/use-feature-gate', () => ({
   useFeatureGate: () => ({

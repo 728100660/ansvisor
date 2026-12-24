@@ -55,13 +55,16 @@ export async function setBrandCollectionPlatform(
     throw new Error('This platform is unavailable for the brand.');
   }
   const query = supabase.from('brand_platforms');
-  const { data, error } = await (enabled
-    ? query.upsert(
-        { brand_id: brandId, platform, is_enabled: true },
-        { onConflict: 'brand_id,platform' },
-      )
-    : query.update({ is_enabled: false }).eq('brand_id', brandId).eq('platform', platform)
-  ).select('id').single();
+  const { data, error } = await (
+    enabled
+      ? query.upsert(
+          { brand_id: brandId, platform, is_enabled: true },
+          { onConflict: 'brand_id,platform' },
+        )
+      : query.update({ is_enabled: false }).eq('brand_id', brandId).eq('platform', platform)
+  )
+    .select('id')
+    .single();
   if (error || !data) throw new Error(error?.message ?? 'Platform not available');
   revalidatePath('/dashboard/brands');
 }

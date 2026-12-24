@@ -635,9 +635,6 @@ describe('ToBeSeen dispatch admission', () => {
       { platform: 'doubao-web', reason: 'admission could not be verified: timeout' },
       { platform: 'kimi-web', reason: 'admission could not be verified: timeout' },
     ]);
-    expect(legacyCollectionPlatforms(requested)).toEqual([
-      'gemini-web',
-      'wenxin-web',
-    ]);
+    expect(legacyCollectionPlatforms(requested)).toEqual(['gemini-web', 'wenxin-web']);
   });
 });

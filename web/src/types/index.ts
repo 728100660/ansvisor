@@ -271,25 +271,14 @@ export interface PromptVolume {
 }
 
 export type ContentOpportunityStatus =
-  | 'new'
-  | 'reviewed'
-  | 'sent'
-  | 'in_progress'
-  | 'done'
-  | 'dismissed'
-  | 'archived';
+  'new' | 'reviewed' | 'sent' | 'in_progress' | 'done' | 'dismissed' | 'archived';
 
 export type ContentOpportunityImpact = 'high' | 'medium' | 'low';
 
 export type ContentOpportunityType = 'owned' | 'earned';
 
 export type ContentOpportunityDecision =
-  | 'create'
-  | 'optimize'
-  | 'expand'
-  | 'refresh'
-  | 'consolidate'
-  | 'defend';
+  'create' | 'optimize' | 'expand' | 'refresh' | 'consolidate' | 'defend';
 
 export interface ContentOpportunitySourceData {
   promptText?: string;

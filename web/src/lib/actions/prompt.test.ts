@@ -54,7 +54,13 @@ let bulkRows: {
 /** Slots in use per platform, as org_platform_slot_usage answers (00564). */
 let slotUsageRows: { platform: string; slots: number }[] = [];
 let wenxinRevoked = false;
-let allocatedRows: { id: string; is_active: boolean; changed: boolean; enabled?: boolean; waiting?: boolean }[] = [];
+let allocatedRows: {
+  id: string;
+  is_active: boolean;
+  changed: boolean;
+  enabled?: boolean;
+  waiting?: boolean;
+}[] = [];
 let resumeKeepsWaiting = false;
 const capacity = vi.hoisted(() => ({ settleSlots: vi.fn() }));
 vi.mock('@/lib/prompt-capacity', () => capacity);
@@ -100,7 +106,15 @@ vi.mock('@/lib/supabase/server', () => ({
   createClient: vi.fn(async () => ({
     // The position sums come as one jsonb value (00153), which PostgREST's
     // 1000-row cap doesn't cut; the old row-returning RPC would have been cut.
-    rpc: (fn: string, args?: { p_date_to?: string; p_updates?: unknown[]; p_prompt_ids?: string[]; p_add_platforms?: string[] }) => {
+    rpc: (
+      fn: string,
+      args?: {
+        p_date_to?: string;
+        p_updates?: unknown[];
+        p_prompt_ids?: string[];
+        p_add_platforms?: string[];
+      },
+    ) => {
       const call = { fn, ranged: false };
       if (fn.startsWith('prompt_position_summaries')) positionCalls.push(call);
       if (fn.startsWith('prompt_summaries_')) summaryCalls.push({ fn, args });
@@ -131,7 +145,9 @@ vi.mock('@/lib/supabase/server', () => ({
           if (changed) writes.push({ is_active: true, waiting_since: null });
           const is_active = !resumeKeepsWaiting;
           return {
-            data: [{ is_active, changed, prompt: { ...promptRow, id: args.p_prompt_ids[0], is_active } }],
+            data: [
+              { is_active, changed, prompt: { ...promptRow, id: args.p_prompt_ids[0], is_active } },
+            ],
             error: null,
           };
         }
@@ -341,7 +357,9 @@ describe('setPromptActive', () => {
     promptRow = { regions: ['US'], is_active: false };
     usedLocations = 0;
     resumeKeepsWaiting = true;
-    expect(await setPromptActive('p1', true)).toMatchObject({ error: expect.stringContaining('still waiting') });
+    expect(await setPromptActive('p1', true)).toMatchObject({
+      error: expect.stringContaining('still waiting'),
+    });
   });
 
   it('counts only prompts the database actually restored in a batch', async () => {
@@ -579,7 +597,9 @@ describe('bulkUpdatePromptPlatforms (00564)', () => {
     expect(writes).toEqual([]);
     wenxinRevoked = false;
     expect(await bulkUpdatePromptPlatforms(['p1', 'p2'], 'add', ['wenxin-web'])).toEqual({
-      updated: 2, unchanged: 0, blocked: 0,
+      updated: 2,
+      unchanged: 0,
+      blocked: 0,
     });
   });
 

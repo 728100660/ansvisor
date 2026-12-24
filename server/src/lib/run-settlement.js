@@ -89,7 +89,7 @@ async function countRunPending(brandId, startedAt, runId = null) {
   const { data: domesticRows, error: domesticError } = domesticResult;
   if (cloroError || domesticError) return null;
   const terminal = new Set(['succeeded', 'failed', 'budget_blocked', 'cancelled']);
-  const domesticCount = (domesticRows ?? []).filter(row => !terminal.has(row.status)).length;
+  const domesticCount = (domesticRows ?? []).filter((row) => !terminal.has(row.status)).length;
   return (cloroCount ?? 0) + domesticCount;
 }
 

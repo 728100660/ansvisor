@@ -2,7 +2,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // A stand-in for the few PostgREST chains run-settlement uses. Each table
 // answers from `db`, which a test rewrites between polls.
-const db = { results: 0, resultRuns: new Map(), pending: 0, pendingRuns: new Map(), rowExists: true, stamped: null, deleted: false };
+const db = {
+  results: 0,
+  resultRuns: new Map(),
+  pending: 0,
+  pendingRuns: new Map(),
+  rowExists: true,
+  stamped: null,
+  deleted: false,
+};
 
 function builder(table) {
   const q = { table, op: 'select' };
@@ -32,11 +40,17 @@ function builder(table) {
 function answer(q) {
   if (q.table === 'prompt_results') {
     const run = q.filters?.find(([column]) => column === 'tracking_run_id')?.[1];
-    return { count: run && db.resultRuns.size ? (db.resultRuns.get(run) ?? 0) : db.results, error: null };
+    return {
+      count: run && db.resultRuns.size ? (db.resultRuns.get(run) ?? 0) : db.results,
+      error: null,
+    };
   }
   if (q.table === 'cloro_pending_tasks') {
     const run = q.filters?.find(([column]) => column === 'tracking_run_id')?.[1];
-    return { count: run && db.pendingRuns.has(run) ? db.pendingRuns.get(run) : db.pending, error: null };
+    return {
+      count: run && db.pendingRuns.has(run) ? db.pendingRuns.get(run) : db.pending,
+      error: null,
+    };
   }
   if (q.table === 'collection_units') return { data: [], error: null };
   if (q.table === 'tracking_runs' && q.op === 'update') {

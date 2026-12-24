@@ -36,7 +36,7 @@
 
 ### 云端准入和两套额度
 
-沿用 ansvisor tracking slots。依据 `web/src/config/tracking-slots.ts`、`server/src/config/tracking-slots.js` 及其 JSON 镜像、`supabase/migrations/00564_tracking_slots.sql`、`web/src/lib/guards/plan-row.ts`。每个活跃问题 × 位置 × 平台占一个每日跟踪槽位。ToBeSeen 的 slots 表示调度时点，与订阅槽位分开。
+沿用 ansvisor tracking slots。依据 `web/src/config/tracking-slots.ts`、`server/src/config/tracking-slots.js` 及其 JSON 镜像、`supabase/migrations/00564_tracking_slots.sql`、`web/src/lib/guards/plan-row.ts`。每日活跃问题按位置数乘以 `daily_runs` 占用平台槽位。每周跟踪按上游 `00659` 的组织资格和 `weekly_prompt_divisor()` 计算，符合资格时每个位置占五分之一，组织每个平台汇总后向上取整。ToBeSeen 的 slots 表示供应商调度时点。
 
 #### Owner 决定的额度摘要
 

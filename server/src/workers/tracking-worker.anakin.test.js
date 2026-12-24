@@ -9,8 +9,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const STARTED = '2026-10-29T10:00:00.000Z';
 const db = vi.hoisted(() => ({
-  stampedRuns: [], pendingPolls: [], pendingRows: [], platforms: [], regions: [], models: [], org: null, rpc: vi.fn(),
-  planUpdateError: false, planWriteEvents: [],
+  stampedRuns: [],
+  pendingPolls: [],
+  pendingRows: [],
+  platforms: [],
+  regions: [],
+  models: [],
+  org: null,
+  rpc: vi.fn(),
+  planUpdateError: false,
+  planWriteEvents: [],
   planPayload: null,
 }));
 
@@ -44,7 +52,8 @@ vi.mock('../config/supabase.js', () => {
       case 'tracking_runs':
         if (did('insert')) return { data: { id: 'r1', started_at: STARTED }, error: null };
         if (did('update')) {
-          if (db.planUpdateError) return { data: null, error: { message: 'injected plan update failure' } };
+          if (db.planUpdateError)
+            return { data: null, error: { message: 'injected plan update failure' } };
           db.planWriteEvents.push('plan');
           return { data: { id: 'r1' }, error: null };
         }
@@ -115,7 +124,11 @@ vi.mock('../lib/cloro-countries.js', async (importOriginal) => ({
 }));
 const settleTrackingRun = vi.hoisted(() => vi.fn());
 vi.mock('../lib/run-settlement.js', () => ({ settleTrackingRun }));
-const collectionService = vi.hoisted(() => ({ enabled: false, createBatch: vi.fn(), dispatchBatch: vi.fn() }));
+const collectionService = vi.hoisted(() => ({
+  enabled: false,
+  createBatch: vi.fn(),
+  dispatchBatch: vi.fn(),
+}));
 vi.mock('../lib/tobeseen/runtime.js', () => ({ collectionService }));
 const refreshRunDays = vi.hoisted(() => vi.fn());
 vi.mock('../lib/insights-rollups.js', () => ({ refreshRunDays }));
@@ -152,7 +165,9 @@ beforeEach(() => {
     db.planWriteEvents.push('tobeseen');
     return { id: 'batch-1' };
   });
-  collectionService.dispatchBatch.mockReset().mockResolvedValue({ units: [{ status: 'accepted' }] });
+  collectionService.dispatchBatch
+    .mockReset()
+    .mockResolvedValue({ units: [{ status: 'accepted' }] });
   db.org = null;
   db.rpc.mockReset().mockResolvedValue({ data: [], error: null });
   runPrompt.mockClear();
@@ -184,9 +199,10 @@ describe('processTrackingJob on Anakin', () => {
     db.platforms = ['chatgpt-web', 'doubao-web', 'kimi-web'];
     db.rpc.mockImplementation(async (name) => ({
       error: null,
-      data: name === 'brand_tobeseen_platforms'
-        ? [{ platform: 'doubao-web', admitted: true, slot_limit: 250 }]
-        : [],
+      data:
+        name === 'brand_tobeseen_platforms'
+          ? [{ platform: 'doubao-web', admitted: true, slot_limit: 250 }]
+          : [],
     }));
 
     await expect(processTrackingJob({ brandId: 'b1', source: 'manual' })).rejects.toThrow(
@@ -236,7 +252,9 @@ describe('processTrackingJob on Anakin', () => {
     await running;
 
     expect(db.planWriteEvents[0]).toBe('plan');
-    expect(db.planWriteEvents).toEqual(expect.arrayContaining(['tobeseen', 'anakin', 'cloro', 'api']));
+    expect(db.planWriteEvents).toEqual(
+      expect.arrayContaining(['tobeseen', 'anakin', 'cloro', 'api']),
+    );
     expect(db.planWriteEvents.at(-1)).toBe('settle');
     expect(db.planPayload).toEqual({
       planned_tasks: 4,
@@ -248,43 +266,59 @@ describe('processTrackingJob on Anakin', () => {
     expect(settleTrackingRun.mock.calls[0][0]).toMatchObject({ plannedTasks: 4 });
   });
 
-  it.each([true, false])('keeps cron overseas and paid legacy Wenxin with ToBeSeen flag %s', async (enabled) => {
-    vi.stubEnv('IS_CLOUD', 'true');
-    db.org = {
-      plan: 'growth', subscription_status: 'active', tobeseen_enabled: enabled,
-      add_on_slots: { 'wenxin-web': 2 },
-    };
-    db.platforms = ['chatgpt-web', 'doubao-web', 'wenxin-web'];
-    db.rpc.mockImplementation(async (name) => name === 'brand_tobeseen_platforms'
-      ? { data: [], error: null }
-      : { data: null, error: { message: 'slot usage read failed' } });
-    const run = processTrackingJob({ brandId: 'b1', source: 'cron' });
-    for (let i = 0; i < 4; i++) await vi.advanceTimersByTimeAsync(15_000);
-    await run;
-    expect(anakinSubmit.mock.calls.map(([task]) => task.scraperId)).toEqual(['chatgpt-web', 'wenxin-web']);
-    expect(cloroSubmit).not.toHaveBeenCalled();
-  });
+  it.each([true, false])(
+    'keeps cron overseas and paid legacy Wenxin with ToBeSeen flag %s',
+    async (enabled) => {
+      vi.stubEnv('IS_CLOUD', 'true');
+      db.org = {
+        plan: 'growth',
+        subscription_status: 'active',
+        tobeseen_enabled: enabled,
+        add_on_slots: { 'wenxin-web': 2 },
+      };
+      db.platforms = ['chatgpt-web', 'doubao-web', 'wenxin-web'];
+      db.rpc.mockImplementation(async (name) =>
+        name === 'brand_tobeseen_platforms'
+          ? { data: [], error: null }
+          : { data: null, error: { message: 'slot usage read failed' } },
+      );
+      const run = processTrackingJob({ brandId: 'b1', source: 'cron' });
+      for (let i = 0; i < 4; i++) await vi.advanceTimersByTimeAsync(15_000);
+      await run;
+      expect(anakinSubmit.mock.calls.map(([task]) => task.scraperId)).toEqual([
+        'chatgpt-web',
+        'wenxin-web',
+      ]);
+      expect(cloroSubmit).not.toHaveBeenCalled();
+    },
+  );
 
-  it.each(['manual', 'cron'])('skips revoked legacy Wenxin in %s while still sending ChatGPT', async (source) => {
-    vi.stubEnv('IS_CLOUD', 'true');
-    db.org = {
-      plan: 'growth', subscription_status: 'active', tobeseen_enabled: false,
-      add_on_slots: { 'wenxin-web': 2 },
-    };
-    db.platforms = ['chatgpt-web', 'wenxin-web'];
-    db.rpc.mockImplementation(async (name) => ({
-      data: name === 'brand_tobeseen_platforms'
-        ? [{ platform: 'wenxin-web', admitted: false, explicitly_disabled: true }]
-        : [],
-      error: null,
-    }));
-    const run = processTrackingJob({ brandId: 'b1', source });
-    for (let i = 0; i < 4; i++) await vi.advanceTimersByTimeAsync(15_000);
-    await run;
-    expect(db.rpc).toHaveBeenCalledWith('brand_tobeseen_platforms', { p_brand_id: 'b1' });
-    expect(anakinSubmit.mock.calls.map(([task]) => task.scraperId)).toEqual(['chatgpt-web']);
-    expect(cloroSubmit).not.toHaveBeenCalled();
-  });
+  it.each(['manual', 'cron'])(
+    'skips revoked legacy Wenxin in %s while still sending ChatGPT',
+    async (source) => {
+      vi.stubEnv('IS_CLOUD', 'true');
+      db.org = {
+        plan: 'growth',
+        subscription_status: 'active',
+        tobeseen_enabled: false,
+        add_on_slots: { 'wenxin-web': 2 },
+      };
+      db.platforms = ['chatgpt-web', 'wenxin-web'];
+      db.rpc.mockImplementation(async (name) => ({
+        data:
+          name === 'brand_tobeseen_platforms'
+            ? [{ platform: 'wenxin-web', admitted: false, explicitly_disabled: true }]
+            : [],
+        error: null,
+      }));
+      const run = processTrackingJob({ brandId: 'b1', source });
+      for (let i = 0; i < 4; i++) await vi.advanceTimersByTimeAsync(15_000);
+      await run;
+      expect(db.rpc).toHaveBeenCalledWith('brand_tobeseen_platforms', { p_brand_id: 'b1' });
+      expect(anakinSubmit.mock.calls.map(([task]) => task.scraperId)).toEqual(['chatgpt-web']);
+      expect(cloroSubmit).not.toHaveBeenCalled();
+    },
+  );
 
   it('refuses a domestic request with the workspace switch off before sending the overseas subset', async () => {
     vi.stubEnv('IS_CLOUD', 'true');

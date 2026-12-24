@@ -108,18 +108,29 @@ export async function loadOrgPlanRow(orgId) {
   const read = (columns) =>
     supabaseAdmin.from('organizations').select(columns).eq('id', orgId).single();
   // The no-card trial's columns too (00582): its plan is the trial's.
-  const trial = 'subscription_status, trial_without_card, no_card_trial_plan, no_card_trial_extended_at';
+  const trial =
+    'subscription_status, trial_without_card, no_card_trial_plan, no_card_trial_extended_at';
   const columns = `plan, plan_overrides, add_on_slots, add_on_prompts, tobeseen_enabled, max_daily_runs, weekly_tracking, ${trial}`;
   const { data, error } = await read(columns);
   if (!error) return data;
   // Older schemas can lack these optional columns. Remove only the named column.
   let fallbackColumns = columns;
   let failure = error;
-  for (const column of ['tobeseen_enabled', 'add_on_prompts', 'weekly_tracking', 'max_daily_runs', 'add_on_slots', 'no_card_trial_extended_at']) {
+  for (const column of [
+    'tobeseen_enabled',
+    'add_on_prompts',
+    'weekly_tracking',
+    'max_daily_runs',
+    'add_on_slots',
+    'no_card_trial_extended_at',
+  ]) {
     if (!(failure.message ?? '').includes(column)) continue;
     fallbackColumns = fallbackColumns.replace(`${column}, `, '').replace(`, ${column}`, '');
     const result = await read(fallbackColumns);
-    if (!result.error) return fallbackColumns.includes('add_on_slots') ? result.data : { ...result.data, add_on_slots: {} };
+    if (!result.error)
+      return fallbackColumns.includes('add_on_slots')
+        ? result.data
+        : { ...result.data, add_on_slots: {} };
     failure = result.error;
   }
   return null;
@@ -497,14 +508,23 @@ async function trackBrand(
     logger.warn({ brandId, ...failure }, 'collection platform skipped');
   }
   if (wenxinBlockReason) {
-    logger.warn({ brandId, platform: WENXIN_PLATFORM, reason: wenxinBlockReason }, 'collection platform skipped');
+    logger.warn(
+      { brandId, platform: WENXIN_PLATFORM, reason: wenxinBlockReason },
+      'collection platform skipped',
+    );
   }
   const allowedPlatformsFor = (prompt) =>
-    runnablePlatforms(legacyCollectionPlatforms(prompt.platforms, !!wenxinBlockReason,
-      collectionService.enabled && (!isCloud() || plan?.tobeseenEnabled === true)), {
-      shoppingEnabled,
-      slotted,
-    });
+    runnablePlatforms(
+      legacyCollectionPlatforms(
+        prompt.platforms,
+        !!wenxinBlockReason,
+        collectionService.enabled && (!isCloud() || plan?.tobeseenEnabled === true),
+      ),
+      {
+        shoppingEnabled,
+        slotted,
+      },
+    );
 
   // Tracking-run ledger (00044): FULL runs stamp a row so the insights 24h
   // view can anchor to the last COMPLETED run instead of a wall-clock window
@@ -535,7 +555,9 @@ async function trackBrand(
     // domestic units that may still be waiting for callback or pull recovery.
     const { data: activeRun } = await supabaseAdmin
       .from('tracking_runs')
-      .select('id, started_at, planned_tasks, planned_domestic_tasks, planned_overseas_rpa_tasks, planned_api_tasks')
+      .select(
+        'id, started_at, planned_tasks, planned_domestic_tasks, planned_overseas_rpa_tasks, planned_api_tasks',
+      )
       .eq('brand_id', brandId)
       .is('completed_at', null)
       .order('started_at', { ascending: false })
@@ -545,10 +567,10 @@ async function trackBrand(
     const { data: runRow, error: runErr } = reusableActiveRun
       ? { data: reusableActiveRun, error: null }
       : await supabaseAdmin
-        .from('tracking_runs')
-        .insert({ brand_id: brandId, source: source || 'manual' })
-        .select('id, started_at')
-        .single();
+          .from('tracking_runs')
+          .insert({ brand_id: brandId, source: source || 'manual' })
+          .select('id, started_at')
+          .single();
     if (runErr) {
       // Ledger failure must never block tracking itself.
       logger.warn({ err: runErr, brandId }, 'failed to create tracking_runs row');
@@ -571,9 +593,13 @@ async function trackBrand(
   // neither: its answers would be the country's, recorded as the city's.
   const locationsFor = (prompt) =>
     prompt.regions && prompt.regions.length > 0 ? prompt.regions : [null];
-  const domesticLocationsFor = (prompt) => [...new Set(locationsFor(prompt)
-    .filter(region => region === null || region === 'CN' || /^\d{6}$/u.test(region))
-    .map(region => region === 'CN' ? null : region))];
+  const domesticLocationsFor = (prompt) => [
+    ...new Set(
+      locationsFor(prompt)
+        .filter((region) => region === null || region === 'CN' || /^\d{6}$/u.test(region))
+        .map((region) => (region === 'CN' ? null : region)),
+    ),
+  ];
   const unknownCities = [
     ...new Set(prompts.flatMap((prompt) => locationsFor(prompt).filter(isUnknownCity))),
   ];
@@ -684,7 +710,7 @@ async function trackBrand(
       }
       if (collectionService.enabled) {
         for (const platform of prompt.platforms ?? []) {
-          if (!TOBESEEN_PLATFORMS.some(row => row.id === platform)) continue;
+          if (!TOBESEEN_PLATFORMS.some((row) => row.id === platform)) continue;
           for (const region of domesticLocationsFor(prompt)) {
             ask(answerKey({ promptId: prompt.id, platform, region }));
           }
@@ -707,26 +733,46 @@ async function trackBrand(
   const trackingDay = runNow.toISOString().slice(0, 10);
   const domesticCandidates = collectionService.enabled
     ? prompts.flatMap((prompt) => {
-        const platforms = (prompt.platforms ?? []).filter(platform => domesticIds.has(platform)
-          && !blockedDomesticPlatforms.has(platform)
-          && (plan?.tobeseenEnabled === true || !isCloud()));
+        const platforms = (prompt.platforms ?? []).filter(
+          (platform) =>
+            domesticIds.has(platform) &&
+            !blockedDomesticPlatforms.has(platform) &&
+            (plan?.tobeseenEnabled === true || !isCloud()),
+        );
         const regions = domesticLocationsFor(prompt);
-        return platforms.flatMap(platform => regions.flatMap(region => {
-          const key = answerKey({ promptId: prompt.id, platform, region });
-          if (answered(prompt, key)) return [];
-          const units = [...(collectionService.store?.units?.values() ?? [])].filter(unit =>
-            unit.organizationId === brand.organization_id && unit.brandId === brandId
-            && unit.promptId === prompt.id && unit.platform === platform && unit.region === region
-            && (unit.slotDay ?? collectionService.store.getBatch(unit.batchId)?.planDate) === trackingDay);
-          const pending = units.some(unit => !['succeeded', 'failed', 'budget_blocked', 'cancelled'].includes(unit.status));
-          // A pending or ambiguous supplier write keeps its round until reconciliation.
-          if (pending) return [];
-          const failed = units.find(unit => unit.status === 'failed' && unit.retryable !== false);
-          if (catchUp && failed) return [{ prompt, platform, region, retryBatchId: failed.batchId }];
-          const ordinal = Math.max(answeredToday.get(key) ?? 0, ...units.map(unit => (unit.ordinal ?? 0) + 1));
-          if (ordinal >= runsDue(prompt)) return [];
-          return [{ prompt, platform, region, ordinal }];
-        }));
+        return platforms.flatMap((platform) =>
+          regions.flatMap((region) => {
+            const key = answerKey({ promptId: prompt.id, platform, region });
+            if (answered(prompt, key)) return [];
+            const units = [...(collectionService.store?.units?.values() ?? [])].filter(
+              (unit) =>
+                unit.organizationId === brand.organization_id &&
+                unit.brandId === brandId &&
+                unit.promptId === prompt.id &&
+                unit.platform === platform &&
+                unit.region === region &&
+                (unit.slotDay ?? collectionService.store.getBatch(unit.batchId)?.planDate) ===
+                  trackingDay,
+            );
+            const pending = units.some(
+              (unit) =>
+                !['succeeded', 'failed', 'budget_blocked', 'cancelled'].includes(unit.status),
+            );
+            // A pending or ambiguous supplier write keeps its round until reconciliation.
+            if (pending) return [];
+            const failed = units.find(
+              (unit) => unit.status === 'failed' && unit.retryable !== false,
+            );
+            if (catchUp && failed)
+              return [{ prompt, platform, region, retryBatchId: failed.batchId }];
+            const ordinal = Math.max(
+              answeredToday.get(key) ?? 0,
+              ...units.map((unit) => (unit.ordinal ?? 0) + 1),
+            );
+            if (ordinal >= runsDue(prompt)) return [];
+            return [{ prompt, platform, region, ordinal }];
+          }),
+        );
       })
     : [];
   let domesticPlannedTasks = domesticCandidates.length;
@@ -793,13 +839,19 @@ async function trackBrand(
       .maybeSingle();
     runPlanPersisted = !planError && savedPlan?.id === trackingRunId;
     if (!runPlanPersisted) {
-      const error = planError ?? new Error('tracking run plan update did not return its target row');
-      logger.error({ err: error, brandId, runId: trackingRunId }, 'failed to persist complete tracking run plan');
+      const error =
+        planError ?? new Error('tracking run plan update did not return its target row');
+      logger.error(
+        { err: error, brandId, runId: trackingRunId },
+        'failed to persist complete tracking run plan',
+      );
       throw new Error(`failed to persist complete tracking run plan: ${error.message}`);
     }
   }
   if (isFullRun && !runPlanPersisted) {
-    throw new Error('failed to persist complete tracking run plan: tracking run row is unavailable');
+    throw new Error(
+      'failed to persist complete tracking run plan: tracking run row is unavailable',
+    );
   }
 
   // Only after the full plan is durable may any ToBeSeen outbox become
@@ -811,20 +863,26 @@ async function trackBrand(
         await collectionService.retryFailed(retryBatchId);
         continue;
       }
-      const domesticBatch = await collectionService.createBatch({
-        organizationId: brand.organization_id,
-        brandId,
-        promptId: prompt.id,
-        runId: trackingRunId,
-        clientRequestId,
-        question: prompt.text,
-        platforms: [platform],
-        region,
-        source,
-      }, { day: trackingDay, ordinal });
+      const domesticBatch = await collectionService.createBatch(
+        {
+          organizationId: brand.organization_id,
+          brandId,
+          promptId: prompt.id,
+          runId: trackingRunId,
+          clientRequestId,
+          question: prompt.text,
+          platforms: [platform],
+          region,
+          source,
+        },
+        { day: trackingDay, ordinal },
+      );
       await collectionService.dispatchBatch(domesticBatch.id);
     } catch (error) {
-      logger.warn({ err: error, brandId, promptId: prompt.id, platform, region }, 'ToBeSeen collection dispatch skipped');
+      logger.warn(
+        { err: error, brandId, promptId: prompt.id, platform, region },
+        'ToBeSeen collection dispatch skipped',
+      );
     }
   }
 
@@ -1685,25 +1743,26 @@ async function trackBrand(
   // run whose row never stamped did not move the 24h anchor, so its pulse
   // would recompute the previous run's window and mail numbers the recipient
   // already has.
-  const settlement = trackingRunId && runPlanPersisted
-    ? await settleTrackingRun(
-        {
-          brandId,
-          runId: trackingRunId,
-          startedAt: trackingRunStartedAt,
-          plannedTasks: totalTasks,
-        },
-        // A first run (or one on the first day) also hands over its rollup
-        // refresher: the stamp waits for it, and late answers keep the
-        // rollups moving. A first run checks for its stamp more often.
-        progressive
-          ? {
-              ...(firstRun ? { pollMs: FIRST_RUN_LATE_POLL_MS } : {}),
-              rollups: firstRunRollups,
-            }
-          : undefined,
-      )
-    : { stamped: false, lateStamp: null, resultCount: null };
+  const settlement =
+    trackingRunId && runPlanPersisted
+      ? await settleTrackingRun(
+          {
+            brandId,
+            runId: trackingRunId,
+            startedAt: trackingRunStartedAt,
+            plannedTasks: totalTasks,
+          },
+          // A first run (or one on the first day) also hands over its rollup
+          // refresher: the stamp waits for it, and late answers keep the
+          // rollups moving. A first run checks for its stamp more often.
+          progressive
+            ? {
+                ...(firstRun ? { pollMs: FIRST_RUN_LATE_POLL_MS } : {}),
+                rollups: firstRunRollups,
+              }
+            : undefined,
+        )
+      : { stamped: false, lateStamp: null, resultCount: null };
 
   return {
     // A webhook's answers are stored by /cloro/callback, never through

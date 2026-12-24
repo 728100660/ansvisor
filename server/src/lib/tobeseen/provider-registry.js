@@ -16,7 +16,11 @@ function tbsConfig(env, { fetchImpl } = {}) {
   const apiKey = env.TOBESEEN_API_KEY;
   let provider;
   try {
-    provider = new ToBeSeenApiProvider({ apiKey, baseUrl: env.TOBESEEN_BASE_URL || undefined, fetchImpl });
+    provider = new ToBeSeenApiProvider({
+      apiKey,
+      baseUrl: env.TOBESEEN_BASE_URL || undefined,
+      fetchImpl,
+    });
   } catch {
     return null;
   }
@@ -27,17 +31,33 @@ function tbsConfig(env, { fetchImpl } = {}) {
   if (secret && secret !== apiKey && /^[a-z\d_-]{16,128}$/iu.test(endpointRef ?? '')) {
     try {
       const url = new URL(env.TOBESEEN_CALLBACK_URL);
-      if (url.protocol === 'https:' && url.hostname.includes('.') && !isIP(url.hostname)
-          && !url.hostname.endsWith('.localhost') && !url.hostname.endsWith('.local')
-          && url.pathname === `/callbacks/tobeseen/${endpointRef}` && !url.username && !url.password
-          && !url.search && !url.hash) callbackUrl = url.href;
+      if (
+        url.protocol === 'https:' &&
+        url.hostname.includes('.') &&
+        !isIP(url.hostname) &&
+        !url.hostname.endsWith('.localhost') &&
+        !url.hostname.endsWith('.local') &&
+        url.pathname === `/callbacks/tobeseen/${endpointRef}` &&
+        !url.username &&
+        !url.password &&
+        !url.search &&
+        !url.hash
+      )
+        callbackUrl = url.href;
     } catch {
       // Missing or invalid optional callback configuration uses polling only.
     }
   }
   const credentialId = `tbs-${createHash('sha256').update(apiKey).digest('hex')}`;
-  return { provider, durableWrites: true, opaqueCursor: true, credentialId, callbackUrl, callbackSecret: callbackUrl ? secret : null,
-    endpointRef: callbackUrl ? endpointRef : null };
+  return {
+    provider,
+    durableWrites: true,
+    opaqueCursor: true,
+    credentialId,
+    callbackUrl,
+    callbackSecret: callbackUrl ? secret : null,
+    endpointRef: callbackUrl ? endpointRef : null,
+  };
 }
 
 const providers = new Map([

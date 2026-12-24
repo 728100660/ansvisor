@@ -1,6 +1,10 @@
 import { randomUUID as id } from 'node:crypto';
 import { CollectionError } from './collection-error.js';
-import { buildDailySupplierPayload, decodeDailyAnswer, verifyCallbackSignature } from './daily-task.js';
+import {
+  buildDailySupplierPayload,
+  decodeDailyAnswer,
+  verifyCallbackSignature,
+} from './daily-task.js';
 
 const nowIso = () => new Date().toISOString();
 
@@ -16,10 +20,16 @@ export class LocalToBeSeenProvider {
     this.retries = new Map();
   }
 
-  buildTask(intent) { return buildDailySupplierPayload(intent); }
+  buildTask(intent) {
+    return buildDailySupplierPayload(intent);
+  }
 
   decodeCallback(payload) {
-    return { ...payload, eventId: payload?.eventId ?? payload?.resultId, taskId: payload?.taskId ?? payload?.result?.taskId };
+    return {
+      ...payload,
+      eventId: payload?.eventId ?? payload?.resultId,
+      taskId: payload?.taskId ?? payload?.result?.taskId,
+    };
   }
 
   normalizeEvent(event) {
@@ -27,9 +37,19 @@ export class LocalToBeSeenProvider {
     const status = String(event.status ?? 'processing').toUpperCase();
     return { ...event, status: legacy[status] ?? status.toLowerCase() };
   }
-  verifyCallback(input) { return verifyCallbackSignature(input); }
-  callbackHeaders(headers) { return { timestamp: headers['x-geo-timestamp'], signature: headers['x-geo-signature'], headerEventId: headers['x-geo-event-id'] }; }
-  decodeAnswer(result, platform) { return decodeDailyAnswer(result, platform); }
+  verifyCallback(input) {
+    return verifyCallbackSignature(input);
+  }
+  callbackHeaders(headers) {
+    return {
+      timestamp: headers['x-geo-timestamp'],
+      signature: headers['x-geo-signature'],
+      headerEventId: headers['x-geo-event-id'],
+    };
+  }
+  decodeAnswer(result, platform) {
+    return decodeDailyAnswer(result, platform);
+  }
 
   reserve(count) {
     const amount = Math.max(0, Number(count) || 0);
@@ -60,8 +80,19 @@ export class LocalToBeSeenProvider {
     }
     this.calls.push({ operation: 'create', payload: JSON.parse(JSON.stringify(payload)) });
     const taskId = id();
-    this.tasks.set(taskId, { taskId, instructionId: payload.instructionId, payload, retryCount: 0 });
-    const accepted = { taskId, version: 1, activeVersion: 1, nextRunAt: payload.sentAt, requestId: id() };
+    this.tasks.set(taskId, {
+      taskId,
+      instructionId: payload.instructionId,
+      payload,
+      retryCount: 0,
+    });
+    const accepted = {
+      taskId,
+      version: 1,
+      activeVersion: 1,
+      nextRunAt: payload.sentAt,
+      requestId: id(),
+    };
     this.instructions.set(payload.instructionId, { frozen, accepted });
     return accepted;
   }
@@ -75,7 +106,7 @@ export class LocalToBeSeenProvider {
     const prior = this.retries.get(eventId);
     if (prior) return prior;
     this.calls.push({ operation: 'retry', eventId });
-    const event = this.events.find(item => item.eventId === eventId);
+    const event = this.events.find((item) => item.eventId === eventId);
     if (!event) throw new CollectionError('event not found', 404);
     event.status = 'PROCESSING';
     event.retryCount = (event.retryCount ?? 0) + 1;
@@ -84,10 +115,22 @@ export class LocalToBeSeenProvider {
     return result;
   }
 
-  emitResult(taskId, result, { eventId = id(), status = 'MONITOR_RESULT', returnedAt = nowIso() } = {}) {
+  emitResult(
+    taskId,
+    result,
+    { eventId = id(), status = 'MONITOR_RESULT', returnedAt = nowIso() } = {},
+  ) {
     const task = this.tasks.get(taskId);
     if (!task) throw new CollectionError('task not found', 404);
-    const event = { eventId, taskId, instructionId: task.instructionId, status, returnedAt, result, retryCount: 0 };
+    const event = {
+      eventId,
+      taskId,
+      instructionId: task.instructionId,
+      status,
+      returnedAt,
+      result,
+      retryCount: 0,
+    };
     this.events.push(event);
     return event;
   }

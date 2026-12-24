@@ -1139,7 +1139,9 @@ function CollectionPlatformsCard({ brandId }: { brandId: string }) {
               id={`collection-${row.platform}`}
               checked={row.enabled}
               disabled={
-                saving || !canManage || (!row.enabled && (!subscriptionActive || row.slot_limit === 0))
+                saving ||
+                !canManage ||
+                (!row.enabled && (!subscriptionActive || row.slot_limit === 0))
               }
               onCheckedChange={(checked) => void toggle(row.platform, checked === true)}
             />

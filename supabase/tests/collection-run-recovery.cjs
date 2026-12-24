@@ -47,6 +47,13 @@ const assert = require("node:assert/strict"),
       oldBrand +
       "')",
   );
+  const catchUpMigration = fs.readFileSync("supabase/migrations/00692_tracking_catch_up.sql", "utf8");
+  const missesStart = catchUpMigration.indexOf("create table if not exists public.tracking_cell_misses");
+  await db.exec(catchUpMigration.slice(missesStart, catchUpMigration.indexOf("\n);", missesStart) + 3));
+  for (const name of ["record_tracking_miss", "claim_tracking_retries"]) {
+    const start = catchUpMigration.indexOf("create or replace function public." + name + "(");
+    await db.exec(catchUpMigration.slice(start, catchUpMigration.indexOf("$$;", start) + 3));
+  }
   await db.exec(
     fs.readFileSync(
       "supabase/migrations/00695_tobeseen_collection.sql",
@@ -99,11 +106,14 @@ const assert = require("node:assert/strict"),
   };
   const { default: admin } = await import(src("config/supabase.js"));
   let fail = "";
-  admin.rpc = async (name, { p_snapshot } = {}) => {
+  admin.rpc = async (name, { p_snapshot, p_brand_id, p_now } = {}) => {
     if (name === "persist_rpa_batch_snapshot")
       await q("select public.persist_rpa_batch_snapshot($1::jsonb)", [
         JSON.stringify(p_snapshot),
       ]);
+    if (name === "claim_tracking_retries") return { data: await q(
+      "select * from public.claim_tracking_retries($1,$2)", [p_brand_id, p_now],
+    ) };
     return { data: [] };
   };
   admin.from = (t) => {
@@ -144,6 +154,14 @@ const assert = require("node:assert/strict"),
       },
       gte(c, v) {
         where.push(c + ">=$" + args.push(v));
+        return a;
+      },
+      lte(c, v) {
+        where.push(c + "<=$" + args.push(v));
+        return a;
+      },
+      limit(count) {
+        paging = " limit " + count;
         return a;
       },
       is(c, v) {
@@ -231,7 +249,38 @@ const assert = require("node:assert/strict"),
       ),
     );
   const mode = process.argv[2];
-  if (mode === "entry") {
+  if (mode === "catchup") {
+    const unit = s.store.unitsForBatch(b.id)[0];
+    const task = [...s.store.tasks.values()][0];
+    const event = s.provider.emitResult(task.taskId, {}, { status: "MONITOR_EXCEPTION" });
+    await s.sync();
+    let misses = await q("select * from tracking_cell_misses");
+    assert.equal(misses.length, 1);
+    assert.equal(misses[0].reason, "failed");
+    assert.equal(misses[0].attempts, 1);
+    assert.ok(misses[0].next_retry_at);
+    await s.flush(b.id);
+    misses = await q("select * from tracking_cell_misses");
+    assert.equal(misses[0].attempts, 1);
+    await q("update tracking_cell_misses set next_retry_at=now()-interval '1 minute'");
+    const { runRetryPass } = await import(src("lib/tracking-catch-up.js"));
+    const stats = await runRetryPass({
+      state: async () => "go",
+      queue: async (brandId, catchUp, promptIds) => {
+        assert.equal(brandId, brand);
+        assert.deepEqual(promptIds, [prompt]);
+        assert.deepEqual(catchUp, { kind: "retry", cells: [prompt + "|kimi-web||"] });
+        await s.retryFailed(b.id);
+      },
+    });
+    assert.equal(stats.queued, 1);
+    assert.deepEqual(s.provider.calls.map(call => call.operation), ["create", "retry"]);
+    assert.equal(s.store.unitsForBatch(b.id)[0].id, unit.id);
+    s.provider.emitResult(task.taskId, { conversation: { answer: "caught up" } }, { eventId: event.eventId });
+    await s.sync();
+    assert.equal(s.status(b.id, org).units[0].status, "succeeded");
+    console.log("00692 retry pass claimed the durable domestic miss and retried its original task without a second create");
+  } else if (mode === "entry") {
     require("node:net").Socket.prototype.connect = function () {
       throw Error("offline");
     };

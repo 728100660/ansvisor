@@ -145,7 +145,15 @@ export async function handleScraperResult({
  * @param {string|null} [args.trackingRunId]
  * @param {ReturnType<typeof parseResponse>} args.metrics
  */
-export function resultRow({ aiResponse, scraperId, promptId, brandId, region, trackingRunId = null, metrics }) {
+export function resultRow({
+  aiResponse,
+  scraperId,
+  promptId,
+  brandId,
+  region,
+  trackingRunId = null,
+  metrics,
+}) {
   return {
     prompt_id: promptId,
     brand_id: brandId,

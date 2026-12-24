@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Optional ToBeSeen domestic web collection.** Explicit workspace and brand admission, a configurable provider adapter, durable task recovery and answer provenance, with daily rounds, weekly tracking and same-task catch-up retries. Collection defaults to disabled.
 - **TinyFish (TinySearch) as an optional web-research provider.** With `TINYFISH_API_KEY` set, adding `tinyfish` to `WEB_RESEARCH_PROVIDERS` lets TinySearch carry the suggestion research. Opt-in, so Tavily stays the default
 - **SearchApi as an optional web-research provider.** With `SEARCHAPI_API_KEY` set, adding `searchapi` to `WEB_RESEARCH_PROVIDERS` lets Google results from SearchApi carry the suggestion research. Opt-in, so Tavily stays the default
 

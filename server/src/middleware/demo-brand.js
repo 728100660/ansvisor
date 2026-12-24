@@ -134,7 +134,6 @@ export const DEMO_GUARDED = [
   guard('POST /rpa/batches', brandIn('body')),
   guard('POST /rpa/batches/:id/retry-failed', rowIn('rpa_batches', 'path')),
 
-
   // Site Audit (audits.js).
   guard('POST /audits', brandIn('body')),
   guard('POST /audits/bulk', brandIn('body')),

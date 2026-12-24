@@ -114,6 +114,26 @@ create table if not exists public.collection_units (
   unique(organization_id, slot_key)
 );
 
+-- Feed 00692's existing automatic retry pass atomically with a failed
+-- collection unit. Replaying a snapshot cannot schedule another retry.
+create function public.record_collection_unit_miss()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if new.status <> 'failed' or new.prompt_id is null
+      or new.slot_day <> (now() at time zone 'utc')::date then return null; end if;
+  if tg_op = 'UPDATE' and old.status = 'failed' then return null; end if;
+  perform public.record_tracking_miss(
+    new.brand_id, new.prompt_id, new.platform, new.requested_region, 'failed',
+    interval '20 minutes', case when new.retryable then 2 else 0 end
+  );
+  return null;
+end;
+$$;
+
+create trigger collection_units_record_miss
+  after insert or update of status on public.collection_units
+  for each row execute function public.record_collection_unit_miss();
+
 alter table public.rpa_tasks add constraint rpa_tasks_unit_fk
   foreign key (collection_unit_id) references public.collection_units(id) on delete cascade;
 alter table public.collection_units add constraint collection_units_task_fk

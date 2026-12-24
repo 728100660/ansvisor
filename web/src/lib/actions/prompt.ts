@@ -1050,7 +1050,13 @@ export async function bulkUpdatePromptPlatforms(
       await settleOrgSlots(orgId);
     }
     revalidatePath('/dashboard/brands');
-    return { updated, unchanged: results.length - updated, blocked: change.blocked, enabled, waiting };
+    return {
+      updated,
+      unchanged: results.length - updated,
+      blocked: change.blocked,
+      enabled,
+      waiting,
+    };
   }
 
   let updated = 0;
@@ -1458,8 +1464,9 @@ export async function setPromptActive(
     if (error || !row) return { error: 'Prompt not found', code: 'not_found' };
     const refused = await resumeLimitError(supabase, [row as ResumeRow]);
     if (refused) return refused;
-    const resumedOrg = (row.prompt_sets as unknown as { brands: { organization_id: string } } | null)
-      ?.brands?.organization_id;
+    const resumedOrg = (
+      row.prompt_sets as unknown as { brands: { organization_id: string } } | null
+    )?.brands?.organization_id;
     const { data, error: resumeError } = await supabase.rpc('allocate_prompt_batch', {
       p_prompt_ids: [id],
     });
@@ -1942,8 +1949,7 @@ export async function setPromptsDailyRuns(
 
 /** How often prompts are asked (00638, 00659): daily (1 to 4 runs) or weekly on a day. */
 export type PromptFrequencyChoice =
-  | { frequency: 'daily'; runs?: number }
-  | { frequency: 'weekly'; weeklyDay: number };
+  { frequency: 'daily'; runs?: number } | { frequency: 'weekly'; weeklyDay: number };
 
 export type SetPromptsFrequencyResult = SetPromptsDailyRunsResult;
 

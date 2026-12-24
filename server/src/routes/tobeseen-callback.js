@@ -13,9 +13,9 @@ router.post('/:endpointRef', async (req, res) => {
     const result = await collectionService.callback({ rawBody: req.body, headers: req.headers });
     return res.status(result.staged ? 202 : 200).json({ received: true });
   } catch (error) {
-    if (error instanceof CollectionError) return res.status(error.status).json({ error: error.code, message: error.message });
+    if (error instanceof CollectionError)
+      return res.status(error.status).json({ error: error.code, message: error.message });
     return res.status(500).json({ error: 'server_error', message: error.message });
   }
 });
 export default router;
-

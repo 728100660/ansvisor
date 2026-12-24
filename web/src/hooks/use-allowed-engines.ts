@@ -15,7 +15,7 @@ import { useBrandStore } from '@/stores/use-brand-store';
  */
 export function useAllowedEngines(shoppingEnabled: boolean, brandId?: string | null) {
   const activeBrandId = useBrandStore((state) => state.activeBrandId);
-  brandId = brandId ?? activeBrandId;
+  const resolvedBrandId = brandId ?? activeBrandId;
   const {
     planId,
     allowedModelIds: planAllowedModelIds,
@@ -23,46 +23,51 @@ export function useAllowedEngines(shoppingEnabled: boolean, brandId?: string | n
     tobeseenEnabled,
   } = usePlanContext();
   const planScraperIds = useMemo(
-    () => promptPlatformIds ?? PLANS[planId].limits.allowedScrapers ?? ALL_SCRAPERS.map((s) => s.id),
+    () =>
+      promptPlatformIds ?? PLANS[planId].limits.allowedScrapers ?? ALL_SCRAPERS.map((s) => s.id),
     [planId, promptPlatformIds],
   );
   const checksLegacyWenxin = !tobeseenEnabled && planScraperIds.includes(WENXIN_PLATFORM);
-  const [collection, setCollection] = useState<{ brandId: string; ids: string[]; wenxinBlocked: boolean }>();
+  const [collection, setCollection] = useState<{
+    brandId: string;
+    ids: string[];
+    wenxinBlocked: boolean;
+  }>();
   useEffect(() => {
-    if ((!tobeseenEnabled && !checksLegacyWenxin) || !brandId) return;
+    if ((!tobeseenEnabled && !checksLegacyWenxin) || !resolvedBrandId) return;
     let live = true;
-    void getBrandCollectionPlatforms(brandId).then(
+    void getBrandCollectionPlatforms(resolvedBrandId).then(
       (rows) => {
         if (live)
           setCollection({
-            brandId,
+            brandId: resolvedBrandId,
             ids: rows.filter((row) => row.admitted).map((row) => row.platform),
-            wenxinBlocked: rows.some((row) => row.platform === WENXIN_PLATFORM && row.explicitly_disabled),
+            wenxinBlocked: rows.some(
+              (row) => row.platform === WENXIN_PLATFORM && row.explicitly_disabled,
+            ),
           });
       },
       () => {
-        if (live) setCollection({ brandId, ids: [], wenxinBlocked: true });
+        if (live) setCollection({ brandId: resolvedBrandId, ids: [], wenxinBlocked: true });
       },
     );
     return () => {
       live = false;
     };
-  }, [brandId, tobeseenEnabled, checksLegacyWenxin]);
+  }, [resolvedBrandId, tobeseenEnabled, checksLegacyWenxin]);
 
   // Where the plan has tracking slots, the platforms with slots (00564).
   const allowedScraperIds = useMemo(() => {
-    const brandCollection = collection?.brandId === brandId ? collection : undefined;
+    const brandCollection = collection?.brandId === resolvedBrandId ? collection : undefined;
     const legacy = planScraperIds.filter(
       (id) =>
         !isDomesticIncluded(id) &&
         (id !== WENXIN_PLATFORM ||
-          (!tobeseenEnabled && (!brandId || brandCollection?.wenxinBlocked === false))) &&
+          (!tobeseenEnabled && (!resolvedBrandId || brandCollection?.wenxinBlocked === false))) &&
         (shoppingEnabled || id !== 'chatgpt-shopping'),
     );
-    return tobeseenEnabled && brandCollection
-      ? [...legacy, ...brandCollection.ids]
-      : legacy;
-  }, [planScraperIds, shoppingEnabled, tobeseenEnabled, collection, brandId]);
+    return tobeseenEnabled && brandCollection ? [...legacy, ...brandCollection.ids] : legacy;
+  }, [planScraperIds, shoppingEnabled, tobeseenEnabled, collection, resolvedBrandId]);
   const allowedModelIds = useMemo(
     () => planAllowedModelIds ?? ALL_MODELS.map((m) => m.id),
     [planAllowedModelIds],
@@ -78,4 +83,3 @@ export function useAllowedEngines(shoppingEnabled: boolean, brandId?: string | n
 
   return { allowedScraperIds, allowedModelIds, visibleScrapers, visibleModels };
 }
-

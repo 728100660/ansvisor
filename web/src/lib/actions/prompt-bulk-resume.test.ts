@@ -26,9 +26,16 @@ vi.mock('@/lib/supabase/server', () => ({
     rpc: async (name: string, args: { p_prompt_ids?: string[] }) => {
       if (name === 'allocate_prompt_batch') {
         writes.push({ rpc: name, ids: args.p_prompt_ids });
-        return { data: rows.filter(row => args.p_prompt_ids?.includes(row.id)).map(row => ({
-          id: row.id, is_active: true, changed: !row.is_active,
-        })), error: null };
+        return {
+          data: rows
+            .filter((row) => args.p_prompt_ids?.includes(row.id))
+            .map((row) => ({
+              id: row.id,
+              is_active: true,
+              changed: !row.is_active,
+            })),
+          error: null,
+        };
       }
       return { data: [{ brand_id: 'b1', locations: usedLocations }], error: null };
     },
