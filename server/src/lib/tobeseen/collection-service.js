@@ -88,7 +88,7 @@ export class CollectionService {
     if (this.persistEvent) await this.persistEvent(event);
   }
 
-  async createBatch(input) {
+  async createBatch(input, tracking = null) {
     this.ensureEnabled();
     return this.withLock(this.durableWrites ? 'supplierWrites' : `create:${input.organizationId ?? ''}`, async () => {
     const before = typeof this.store.snapshotState === 'function' ? this.store.snapshotState() : null;
@@ -104,7 +104,13 @@ export class CollectionService {
     const submittedAt = this.clock();
     const planDate = shanghaiDate(submittedAt);
     const promptId = input.promptId ? String(input.promptId) : null;
-    const payloadHash = sha(JSON.stringify({ organizationId, brandId, promptId, question, platforms, region, planDate }));
+    if (tracking && (!/^\d{4}-\d{2}-\d{2}$/u.test(tracking.day) || !Number.isInteger(tracking.ordinal) || tracking.ordinal < 0 || tracking.ordinal > 3)) {
+      throw new CollectionError('invalid tracking run slot');
+    }
+    const slotDay = tracking?.day ?? planDate;
+    const ordinal = tracking?.ordinal ?? 0;
+    const payload = { organizationId, brandId, promptId, question, platforms, region };
+    const payloadHash = sha(JSON.stringify(tracking ? { ...payload, slotDay, ordinal } : { ...payload, planDate }));
     const existing = this.store.findBatch(organizationId, clientRequestId);
     if (existing) {
       if (existing.payloadHash !== payloadHash) throw new CollectionError('clientRequestId already belongs to a different payload', 409, 'idempotency_conflict');
@@ -114,14 +120,14 @@ export class CollectionService {
       const failures = await this.admit({ ...input, organizationId, brandId, promptId, question, platforms, region, planDate });
       if (failures?.length) throw new CollectionError(`collection preflight failed: ${failures.map(failure => `${failure.platform}: ${failure.reason}`).join(', ')}`, 409, 'preflight_failed');
     }
-    const slotKeys = platforms.map(platform => sha(`${organizationId}:${brandId}:${input.promptId ?? question}:${platform}:${region ?? 'CN'}:${planDate}`));
+    const slotKeys = platforms.map(platform => sha(`${organizationId}:${brandId}:${input.promptId ?? question}:${platform}:${region ?? 'CN'}:${slotDay}${tracking ? `:${ordinal}` : ''}`));
     const duplicateSlot = slotKeys.find(slotKey => this.store.findUnitBySlotKey(slotKey));
     if (duplicateSlot) throw new CollectionError('a collection unit already exists for this target and day', 409, 'daily_duplicate');
     const batch = this.store.insertBatch({ id: id('batch'), organizationId, brandId, promptId, trackingRunId: input.runId ?? input.trackingRunId ?? null, clientRequestId, payloadHash, question, platforms, region, status: 'reserved', planDate, createdAt: nowIso() });
-    for (const platform of platforms) {
+    for (const [index, platform] of platforms.entries()) {
       const instructionId = crypto.randomUUID();
       const payload = this.provider.buildTask({ instructionId, organizationId, question, platform, region, submittedAt, planDate, callbackUrl: this.callbackUrl });
-      const unit = this.store.insertUnit({ id: id('unit'), batchId: batch.id, organizationId, brandId, promptId, runId: batch.trackingRunId, platform, region, status: 'reserved', attempt: 1, slotKey: sha(`${organizationId}:${brandId}:${input.promptId ?? question}:${platform}:${region ?? 'CN'}:${batch.planDate}`) });
+      const unit = this.store.insertUnit({ id: id('unit'), batchId: batch.id, organizationId, brandId, promptId, runId: batch.trackingRunId, platform, region, status: 'reserved', attempt: 1, slotKey: slotKeys[index], slotDay, ordinal });
       const task = this.store.insertTask({ id: id('intent'), unitId: unit.id, batchId: batch.id, organizationId, promptId, requestedRegion: region, instructionId, platform, payload, status: 'queued', attempt: 1 });
       this.store.insertOutbox({ id: id('outbox'), taskId: task.id, operation: 'create', status: 'ready', uniqueKey: `${batch.id}:${unit.id}:create` });
     }

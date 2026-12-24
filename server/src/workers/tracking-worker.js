@@ -57,9 +57,6 @@ import { TOBESEEN_PLATFORMS } from '../lib/tobeseen/collection-service.js';
 
 /** The platforms the API models' answers are stored under (resolveModelPlatform). */
 const API_MODEL_PLATFORMS = new Set(['claude', 'gemini', 'chatgpt']);
-const shanghaiDate = (value = new Date()) => new Intl.DateTimeFormat('en-CA', {
-  timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
-}).format(value);
 import { missReasonOf, recordMiss } from '../lib/tracking-misses.js';
 import {
   catchUpSkips,
@@ -682,6 +679,14 @@ async function trackBrand(
           ask(answerKey({ promptId: prompt.id, platform: scraperId, region }));
         }
       }
+      if (collectionService.enabled) {
+        for (const platform of prompt.platforms ?? []) {
+          if (!TOBESEEN_PLATFORMS.some(row => row.id === platform)) continue;
+          for (const region of locationsFor(prompt).filter(value => value === null || /^\d{6}$/u.test(value))) {
+            ask(answerKey({ promptId: prompt.id, platform, region }));
+          }
+        }
+      }
     }
     const claim = claimAnswers(brandId, toAsk);
     holdClaim(claim);
@@ -696,13 +701,29 @@ async function trackBrand(
 
   const domesticIds = new Set(TOBESEEN_PLATFORMS.map(({ id }) => id));
   const blockedDomesticPlatforms = new Set(preflightFailures.map(({ platform }) => platform));
+  const trackingDay = runNow.toISOString().slice(0, 10);
   const domesticCandidates = collectionService.enabled
     ? prompts.flatMap((prompt) => {
         const platforms = (prompt.platforms ?? []).filter(platform => domesticIds.has(platform)
           && !blockedDomesticPlatforms.has(platform)
           && (plan?.tobeseenEnabled === true || !isCloud()));
         const regions = locationsFor(prompt).filter(region => region === null || /^\d{6}$/u.test(region));
-        return platforms.flatMap(platform => regions.map(region => ({ prompt, platform, region })));
+        return platforms.flatMap(platform => regions.flatMap(region => {
+          const key = answerKey({ promptId: prompt.id, platform, region });
+          if (answered(prompt, key)) return [];
+          const units = [...(collectionService.store?.units?.values() ?? [])].filter(unit =>
+            unit.organizationId === brand.organization_id && unit.brandId === brandId
+            && unit.promptId === prompt.id && unit.platform === platform && unit.region === region
+            && (unit.slotDay ?? collectionService.store.getBatch(unit.batchId)?.planDate) === trackingDay);
+          const pending = units.some(unit => !['succeeded', 'failed', 'budget_blocked', 'cancelled'].includes(unit.status));
+          // A pending or ambiguous supplier write keeps its round until reconciliation.
+          if (pending) return [];
+          const failed = units.find(unit => unit.status === 'failed' && unit.retryable !== false);
+          if (catchUp && failed) return [{ prompt, platform, region, retryBatchId: failed.batchId }];
+          const ordinal = Math.max(answeredToday.get(key) ?? 0, ...units.map(unit => (unit.ordinal ?? 0) + 1));
+          if (ordinal >= runsDue(prompt)) return [];
+          return [{ prompt, platform, region, ordinal }];
+        }));
       })
     : [];
   let domesticPlannedTasks = domesticCandidates.length;
@@ -780,9 +801,13 @@ async function trackBrand(
 
   // Only after the full plan is durable may any ToBeSeen outbox become
   // dispatchable or an overseas/API supplier receive work.
-  for (const { prompt, platform, region } of domesticCandidates) {
-    const clientRequestId = `tracking:${brandId}:${prompt.id}:${platform}:${region ?? 'CN'}:${shanghaiDate()}`;
+  for (const { prompt, platform, region, ordinal, retryBatchId } of domesticCandidates) {
+    const clientRequestId = `tracking:${brandId}:${prompt.id}:${platform}:${region ?? 'CN'}:${trackingDay}:${ordinal}`;
     try {
+      if (retryBatchId) {
+        await collectionService.retryFailed(retryBatchId);
+        continue;
+      }
       const domesticBatch = await collectionService.createBatch({
         organizationId: brand.organization_id,
         brandId,
@@ -793,7 +818,7 @@ async function trackBrand(
         platforms: [platform],
         region,
         source,
-      });
+      }, { day: trackingDay, ordinal });
       await collectionService.dispatchBatch(domesticBatch.id);
     } catch (error) {
       logger.warn({ err: error, brandId, promptId: prompt.id, platform, region }, 'ToBeSeen collection dispatch skipped');

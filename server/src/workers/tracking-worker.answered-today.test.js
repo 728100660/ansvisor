@@ -17,6 +17,7 @@ const db = vi.hoisted(() => ({
   override: null,
   plan: 'growth',
   // Today's empty cells kept (00692), or an error reading them.
+  domestic: false,
   misses: [],
   missesError: null,
 }));
@@ -38,8 +39,8 @@ vi.mock('../config/supabase.js', () => {
           data: [
             {
               id: 'p1',
-              text: 'best x',
-              platforms: ['chatgpt-web'],
+              text: '咖啡机怎么样？',
+              platforms: db.domestic ? ['doubao-web'] : ['chatgpt-web'],
               daily_runs: db.dailyRuns,
               tracking_frequency: db.frequency,
               weekly_day: db.weeklyDay,
@@ -60,6 +61,8 @@ vi.mock('../config/supabase.js', () => {
             plan_overrides: null,
             add_on_slots: {},
             max_daily_runs: db.maxRuns,
+            tobeseen_enabled: db.domestic,
+            subscription_status: 'active',
             weekly_tracking: db.override,
           },
           error: null,
@@ -76,7 +79,7 @@ vi.mock('../config/supabase.js', () => {
     default: {
       rpc: async (fn, args) => {
         db.rpc.push([fn, args.p_day_from ?? args.p_reason ?? null, args.p_day_to ?? null]);
-        return { error: null };
+        return { data: fn === 'brand_tobeseen_platforms' ? [{ platform: 'doubao-web', admitted: true, slot_limit: 250 }] : [], error: null };
       },
       from: (table) => {
         const ops = [];
@@ -140,6 +143,8 @@ vi.mock('../lib/site-pages.js', () => ({ refreshSitePages: vi.fn() }));
 vi.mock('../lib/target-url-stats.js', () => ({ updateTargetUrlStats: vi.fn() }));
 vi.mock('../lib/citation-rows.js', () => ({ persistCitationRows: vi.fn() }));
 
+const collectionService = vi.hoisted(() => ({ enabled: false, store: { units: new Map(), getBatch: () => null }, createBatch: vi.fn(), dispatchBatch: vi.fn(), retryFailed: vi.fn() }));
+vi.mock('../lib/tobeseen/runtime.js', () => ({ collectionService }));
 const cloud = vi.hoisted(() => ({ on: true }));
 vi.mock('../config/plans.js', async (importOriginal) => ({
   ...(await importOriginal()),
@@ -167,6 +172,12 @@ beforeEach(() => {
   db.rpc = [];
   db.answeredAt = new Date().toISOString();
   cloud.on = true;
+  db.domestic = false;
+  collectionService.enabled = false;
+  collectionService.store.units.clear();
+  collectionService.createBatch.mockReset().mockResolvedValue({ id: 'batch-1' });
+  collectionService.dispatchBatch.mockReset().mockResolvedValue({});
+  collectionService.retryFailed.mockReset().mockResolvedValue({});
   db.dailyRuns = 1;
   db.maxRuns = 1;
   db.frequency = 'daily';
@@ -272,6 +283,49 @@ describe('a prompt on more than one run a day', () => {
  * and its new prompts' run) both read today's answers before either asked
  * anything. The second leaves out what the first is asking (answer-claims.js).
  */
+describe('domestic tracking rounds', () => {
+  beforeEach(() => {
+    vi.stubEnv('IS_CLOUD', 'true');
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-16T15:30:00Z'));
+    db.domestic = true;
+    db.dailyRuns = 2;
+    db.maxRuns = 2;
+    collectionService.enabled = true;
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('uses the next due UTC round and skips it before that round is due', async () => {
+    answeredToday.keys = new Set([answerKey({ promptId: 'p1', platform: 'doubao-web' })]);
+    vi.setSystemTime(new Date('2026-12-16T10:00:00Z'));
+    await run({});
+    expect(collectionService.createBatch).not.toHaveBeenCalled();
+    vi.setSystemTime(new Date('2026-12-16T15:30:00Z'));
+    await run({});
+    expect(collectionService.createBatch).toHaveBeenCalledWith(expect.objectContaining({ promptId: 'p1' }), { day: '2026-12-16', ordinal: 1 });
+  });
+
+  it('keeps an ambiguous pending round without another supplier create', async () => {
+    collectionService.store.units.set('u1', { organizationId: 'o1', brandId: 'b1', promptId: 'p1', platform: 'doubao-web', region: null, slotDay: '2026-12-16', ordinal: 0, status: 'submission_unknown' });
+    await run({});
+    expect(collectionService.createBatch).not.toHaveBeenCalled();
+  });
+
+  it('retries the existing failed round for its catch-up cell without stamping a run', async () => {
+    collectionService.store.units.set('u1', { organizationId: 'o1', brandId: 'b1', promptId: 'p1', platform: 'doubao-web', region: null, slotDay: '2026-12-16', ordinal: 0, status: 'failed', retryable: true, batchId: 'failed-batch' });
+    await run({ catchUp: { kind: 'retry', cells: [answerKey({ promptId: 'p1', platform: 'doubao-web' })] } });
+    expect(collectionService.retryFailed).toHaveBeenCalledWith('failed-batch');
+    expect(collectionService.createBatch).not.toHaveBeenCalled();
+    expect(settleTrackingRun).not.toHaveBeenCalled();
+  });
+
+  it('leaves answered and unrequested catch-up cells alone', async () => {
+    await run({ catchUp: { kind: 'retry', cells: [] } });
+    expect(collectionService.createBatch).not.toHaveBeenCalled();
+    expect(collectionService.retryFailed).not.toHaveBeenCalled();
+  });
+});
+
 describe('two runs of a brand at once', () => {
   /** Holds every run at today's answers until `count` runs have read them. */
   const readTogether = (count) => {

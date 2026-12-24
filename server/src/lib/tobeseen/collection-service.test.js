@@ -48,6 +48,20 @@ describe('ToBeSeen local collection lifecycle', () => {
     await expect(batch(service, { question: '换一个中文问题', ...input })).rejects.toMatchObject({ code: 'idempotency_conflict' });
   });
 
+  it('keeps each UTC tracking round idempotent across Shanghai midnight', async () => {
+    const { service } = setup();
+    let time = Date.parse('2026-12-24T15:59:00Z');
+    service.clock = () => time;
+    const input = { organizationId: org, brandId: brand, promptId: 'p1', clientRequestId: 'round-0', question: '咖啡机怎么样？', platforms: ['doubao-web'] };
+    const first = await service.createBatch(input, { day: '2026-12-24', ordinal: 0 });
+    time = Date.parse('2026-12-24T16:01:00Z');
+    expect((await service.createBatch(input, { day: '2026-12-24', ordinal: 0 })).id).toBe(first.id);
+    await expect(service.createBatch({ ...input, clientRequestId: 'other' }, { day: '2026-12-24', ordinal: 0 })).rejects.toMatchObject({ code: 'daily_duplicate' });
+    const second = await service.createBatch({ ...input, clientRequestId: 'round-1' }, { day: '2026-12-24', ordinal: 1 });
+    expect(service.store.unitsForBatch(second.id)[0]).toMatchObject({ slotDay: '2026-12-24', ordinal: 1 });
+    expect(service.store.unitsForBatch(first.id)[0].slotKey).not.toBe(service.store.unitsForBatch(second.id)[0].slotKey);
+  });
+
   it('handles callback and pull duplicates with content precedence and exact projection', async () => {
     const { service, provider } = setup();
     const created = await batch(service);

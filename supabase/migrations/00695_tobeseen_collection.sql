@@ -96,6 +96,7 @@ create table if not exists public.collection_units (
   actual_region text,
   plan_date date not null,
   slot_key text not null,
+  slot_day date not null,
   ordinal integer not null default 0,
   status text not null default 'reserved',
   retryable boolean not null default false,
@@ -109,7 +110,7 @@ create table if not exists public.collection_units (
   error_message text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
-  unique(organization_id, brand_id, prompt_id, platform, requested_region, plan_date, ordinal),
+  unique(organization_id, brand_id, prompt_id, platform, requested_region, slot_day, ordinal),
   unique(organization_id, slot_key)
 );
 
@@ -207,7 +208,7 @@ create table if not exists public.collection_budget_reservations (
   unique(organization_id, credential_id, plan_date, batch_id)
 );
 
-create unique index if not exists collection_units_daily_target_uidx on public.collection_units(organization_id, brand_id, coalesce(prompt_id, '00000000-0000-0000-0000-000000000000'::uuid), platform, coalesce(requested_region, ''), plan_date, ordinal);
+create unique index if not exists collection_units_daily_target_uidx on public.collection_units(organization_id, brand_id, coalesce(prompt_id, '00000000-0000-0000-0000-000000000000'::uuid), platform, coalesce(requested_region, ''), slot_day, ordinal);
 
 -- Keep every cross-table write in one organization. Foreign keys protect row
 -- existence, while these checks prevent a valid row from another tenant being
@@ -367,14 +368,15 @@ begin
     end if;
     insert into public.collection_units(
       id, organization_id, brand_id, batch_id, prompt_id, provider, platform,
-      run_id, requested_region, actual_region, plan_date, slot_key, status, retryable, retry_count,
+      run_id, requested_region, actual_region, plan_date, slot_key, slot_day, ordinal, status, retryable, retry_count,
       task_ref, event_id, prompt_result_id, error_message, credential_id, updated_at
     ) values (
       (unit->>'id')::uuid, (p_snapshot->>'organizationId')::uuid, (p_snapshot->>'brandId')::uuid,
       (p_snapshot->>'id')::uuid, nullif(unit->>'promptId','')::uuid, 'tobeseen',
       unit->>'platform', nullif(unit->>'runId','')::uuid, nullif(unit->>'region',''),
       nullif(unit->>'actualRegion',''), (p_snapshot->>'planDate')::date,
-      unit->>'slotKey', unit->>'status', coalesce((unit->>'retryable')::boolean,false),
+      unit->>'slotKey', coalesce(nullif(unit->>'slotDay', '')::date, (p_snapshot->>'planDate')::date),
+      coalesce((unit->>'ordinal')::integer, 0), unit->>'status', coalesce((unit->>'retryable')::boolean,false),
       coalesce((unit->>'retryCount')::integer,0), nullif(unit->>'taskRef','')::uuid,
       unit->>'eventId', nullif(unit->>'resultId','')::uuid,
       unit->>'error', credential, now()
