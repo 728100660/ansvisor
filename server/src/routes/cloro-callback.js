@@ -245,6 +245,7 @@ router.post('/', async (req, res) => {
         promptId: pending.prompt_id,
         brandId: pending.brand_id,
         region: pending.region,
+        trackingRunId: pending.tracking_run_id ?? null,
         brandInfo,
         competitors,
       });

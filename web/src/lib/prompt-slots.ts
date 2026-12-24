@@ -1,4 +1,4 @@
-import { slotPlatform } from '@/config/tracking-slots';
+import { isSlotMetered } from '@/config/tracking-slots';
 import { promptLocationCount } from '@/lib/prompt-locations';
 
 /**
@@ -16,13 +16,13 @@ export interface SlottedPrompt {
   regions: readonly unknown[] | null;
 }
 
-/** Slots used per platform by these (tracked) prompts. Only platforms slots are sold for. */
+/** Slots used per metered platform by these tracked prompts. */
 export function slotUsage(prompts: readonly SlottedPrompt[]): Map<string, number> {
   const used = new Map<string, number>();
   for (const prompt of prompts) {
     const locations = promptLocationCount(prompt.regions);
     for (const platform of new Set(prompt.platforms)) {
-      if (!slotPlatform(platform)) continue;
+      if (!isSlotMetered(platform)) continue;
       used.set(platform, (used.get(platform) ?? 0) + locations);
     }
   }

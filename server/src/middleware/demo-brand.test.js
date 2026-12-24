@@ -502,6 +502,7 @@ describe('coverage of the write routes', () => {
       // The Slack app's clicks (SLACK_SIGNING_SECRET): its post's demo brand is refused before
       // anything, and the web decides with the app's own demo check.
       'slack-interactivity.js',
+      'tobeseen-callback.js',
       'traffic.js',
       'webhook-content-callback.js',
       'webhook-content-draft-callback.js',

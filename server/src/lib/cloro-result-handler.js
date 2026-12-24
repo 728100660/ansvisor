@@ -40,6 +40,7 @@ import { noteAnswerOutsideRun } from './out-of-run-rollups.js';
  * @param {string} args.promptId
  * @param {string} args.brandId
  * @param {string|null} args.region
+ * @param {string|null} [args.trackingRunId]
  * @param {{ brandName: string, domains: string[], aliases?: string[] }} args.brandInfo
  *   aliases: the brand's other names (00575), matched as its name
  * @param {Array<{ id: string, name: string, domain: string }>} args.competitors
@@ -51,6 +52,7 @@ export async function handleScraperResult({
   promptId,
   brandId,
   region,
+  trackingRunId = null,
   brandInfo,
   competitors,
 }) {
@@ -69,7 +71,7 @@ export async function handleScraperResult({
 
   const { data: inserted, error } = await supabaseAdmin
     .from('prompt_results')
-    .insert(resultRow({ aiResponse, scraperId, promptId, brandId, region, metrics }))
+    .insert(resultRow({ aiResponse, scraperId, promptId, brandId, region, trackingRunId, metrics }))
     .select('id, created_at')
     .single();
 
@@ -131,9 +133,10 @@ export async function handleScraperResult({
  * @param {string} args.promptId
  * @param {string} args.brandId
  * @param {string|null} args.region
+ * @param {string|null} [args.trackingRunId]
  * @param {ReturnType<typeof parseResponse>} args.metrics
  */
-export function resultRow({ aiResponse, scraperId, promptId, brandId, region, metrics }) {
+export function resultRow({ aiResponse, scraperId, promptId, brandId, region, trackingRunId = null, metrics }) {
   return {
     prompt_id: promptId,
     brand_id: brandId,
@@ -146,6 +149,7 @@ export function resultRow({ aiResponse, scraperId, promptId, brandId, region, me
     visibility_score: metrics.visibilityScore,
     model_used: aiResponse.model,
     region: region ?? null,
+    tracking_run_id: trackingRunId,
     competitor_mentions: metrics.competitorMentions,
     mention_position: metrics.mentionPosition,
     mentioned_entity_count: metrics.mentionedEntityCount,

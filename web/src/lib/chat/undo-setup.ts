@@ -145,15 +145,17 @@ const pausePrompts: UndoRule = {
       const full = locationLimitMessage(planFromOrgRow(org), usage.total, adding);
       if (full) return { refused: 'quota_exceeded', message: full };
     }
-    const { error } = await supabaseAdmin
-      .from('prompts')
-      .update({ is_active: true })
-      .in(
-        'id',
-        paused.map((row) => row.id),
-      )
-      .eq('is_active', false);
+    const { data: resumed, error } = await supabaseAdmin.rpc('allocate_prompt_batch', {
+      p_prompt_ids: paused.map((row) => row.id),
+    });
     if (error) throw new Error(`Could not resume the prompts: ${error.message}`);
+    const restored = (resumed ?? []).filter((row: { is_active: boolean }) => row.is_active).length;
+    if (restored !== paused.length) {
+      return {
+        refused: 'quota_exceeded',
+        message: `Resumed ${restored} of ${paused.length} prompts. The others are still waiting for an available platform or model.`,
+      };
+    }
     return 'ok';
   },
   href: () => '/dashboard/prompts',

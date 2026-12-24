@@ -210,7 +210,22 @@ export const ADD_ON_SCRAPER_GROUP = {
 } as const;
 
 /** Every engine a prompt can be set to: the plans' own and the slot-only ones. */
-export const PROMPT_SCRAPER_GROUPS = [...SCRAPER_GROUPS, ADD_ON_SCRAPER_GROUP] as const;
+const TOBESEEN_SCRAPER_GROUP = {
+  provider: 'ToBeSeen',
+  scrapers: [
+    { id: 'doubao-web', label: ENGINE_NAMES['doubao-web'], platform: 'doubao' },
+    { id: 'deepseek-web', label: ENGINE_NAMES['deepseek-web'], platform: 'deepseek' },
+    { id: 'kimi-web', label: ENGINE_NAMES['kimi-web'], platform: 'kimi' },
+    { id: 'qianwen-web', label: ENGINE_NAMES['qianwen-web'], platform: 'qianwen' },
+    { id: 'yuanbao-web', label: ENGINE_NAMES['yuanbao-web'], platform: 'yuanbao' },
+  ],
+} as const;
+
+export const PROMPT_SCRAPER_GROUPS = [
+  ...SCRAPER_GROUPS,
+  ADD_ON_SCRAPER_GROUP,
+  TOBESEEN_SCRAPER_GROUP,
+] as const;
 
 export const PROMPT_SCRAPERS = PROMPT_SCRAPER_GROUPS.flatMap((g) =>
   g.scrapers.map((s) => ({ ...s, provider: g.provider })),

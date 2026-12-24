@@ -580,6 +580,14 @@ describe('the tracking setup: prompts, topics and competitors (W2-06)', () => {
     expect(prompt(PROMPT).is_active).toBe(false);
     expect(logRow(row.id).status).toBe('done');
     db.rpcs.org_prompt_location_usage = () => [{ brand_id: BRAND, locations: 0 }];
+    db.rpcs.allocate_prompt_batch = () => [prompt(PROMPT)];
+    expect(await undo(row.id)).toMatchObject({ code: 'quota_exceeded' });
+    expect(prompt(PROMPT).is_active).toBe(false);
+    expect(logRow(row.id).status).toBe('done');
+    db.rpcs.allocate_prompt_batch = () => {
+      prompt(PROMPT).is_active = true;
+      return [prompt(PROMPT)];
+    };
     expect(await undo(row.id)).toMatchObject({ code: 'ok' });
     expect(prompt(PROMPT).is_active).toBe(true);
   });

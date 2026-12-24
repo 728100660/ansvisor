@@ -9,7 +9,11 @@ import { ORG_PLAN_COLUMNS, getOrgPlan, planFromOrgRow } from '@/lib/guards/plan-
 import { promptPlatformsAllowed } from '@/lib/guards/plan-row';
 import { freeSlots, stillWaiting } from '@/lib/prompt-slots';
 import { planBulkPlatformChange } from '@/lib/prompt-platform-change';
-import { slotPlatform } from '@/config/tracking-slots';
+import { isSlotMetered, WENXIN_PLATFORM } from '@/config/tracking-slots';
+import {
+  checkPromptCollectionPlatforms,
+  isManagedCollectionPlatform,
+} from '@/lib/collection-platforms';
 import { platformLabel } from '@/config/platform-labels';
 import { dbClient } from '@/lib/supabase/scoped';
 import { effectivePlanForBrand } from '@/lib/demo/demo-brand';
@@ -224,6 +228,17 @@ export async function savePromptSet(input: SavePromptSetInput): Promise<SaveProm
     input.brandId,
   );
   const plan = await getOrgPlan(orgId);
+  let collectionPlatforms: ReadonlySet<string>;
+  try {
+    collectionPlatforms = await checkPromptCollectionPlatforms(
+      supabase,
+      input.brandId,
+      plan,
+      input.prompts.flatMap((prompt) => prompt.platforms),
+    );
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : 'Platform access could not be read.' };
+  }
 
   // Count existing active locations for this org, excluding this brand's own
   // (its whole set is replaced below, so a re-save doesn't compete with
@@ -296,7 +311,7 @@ export async function savePromptSet(input: SavePromptSetInput): Promise<SaveProm
     for (const p of input.prompts) {
       const active = p.isActive ?? true;
       const waits = active && activeSeen++ >= fitting;
-      const filtered = filterByPlan(plan, p.platforms, p.models ?? []);
+      const filtered = filterByPlan(plan, p.platforms, p.models ?? [], collectionPlatforms);
       const platforms = stripShoppingWhenDisabled(filtered.platforms, shoppingEnabled);
       if (platforms.length === 0 && filtered.models.length === 0) {
         return {
@@ -338,7 +353,10 @@ export async function savePromptSet(input: SavePromptSetInput): Promise<SaveProm
 
   await settleOrgSlots(orgId, plan);
   const promptSet = mapPromptSetRow(set as Record<string, unknown>, insertedPrompts);
-  const waiting = adding - fitting;
+  const waiting = Math.max(
+    insertedPrompts.filter((prompt) => prompt.waiting_since != null).length,
+    adding - fitting,
+  );
   return waiting > 0 ? { promptSet, waiting } : { promptSet };
 }
 
@@ -405,7 +423,13 @@ export async function updatePrompt(
 
   if ((updates.platforms !== undefined || updates.models !== undefined) && ctx) {
     const plan = await getOrgPlan(ctx.organizationId);
-    const filtered = filterByPlan(plan, updates.platforms ?? [], updates.models ?? []);
+    const approved = await checkPromptCollectionPlatforms(
+      supabase,
+      ctx.brandId,
+      plan,
+      updates.platforms ?? [],
+    );
+    const filtered = filterByPlan(plan, updates.platforms ?? [], updates.models ?? [], approved);
     const platforms = stripShoppingWhenDisabled(filtered.platforms, ctx.shoppingEnabled);
     if (platforms.length === 0 && filtered.models.length === 0) {
       throw new Error('At least one platform or model must be selected.');
@@ -414,7 +438,9 @@ export async function updatePrompt(
       // A platform added past its tracking slots is refused (00564); one
       // that waited and is picked again runs, so it leaves the waiting list.
       if (plan.slots && ctx.active) {
-        const added = platforms.filter((p) => slotPlatform(p) && !ctx!.platforms.includes(p));
+        const added = platforms.filter(
+          (p) => isSlotMetered(p) && !approved.has(p) && !ctx!.platforms.includes(p),
+        );
         if (added.length) {
           const used = await getOrgSlotUsage(supabase, ctx.organizationId);
           const need = promptLocationCount(ctx.regions);
@@ -742,6 +768,9 @@ export interface BulkPlatformSummary {
   unchanged: number;
   /** Skipped: removing would have left them with nothing to run. */
   blocked: number;
+  /** Prompts that gained a selected platform and prompts still waiting on one. */
+  enabled?: number;
+  waiting?: number;
 }
 
 export type BulkUpdatePromptPlatformsResult =
@@ -787,18 +816,22 @@ export async function bulkUpdatePromptPlatforms(
     regions: string[];
     is_active: boolean;
     organizationId: string;
+    brandId: string;
   }[] = [];
   for (let i = 0; i < ids.length; i += BULK_LOCATION_READ_CHUNK) {
     const { data, error } = await supabase
       .from('prompts')
       .select(
-        'id, platforms, waiting_platforms, models, regions, is_active, prompt_sets!inner(brands!inner(organization_id))',
+        'id, platforms, waiting_platforms, models, regions, is_active, prompt_sets!inner(brand_id, brands!inner(organization_id))',
       )
       .in('id', ids.slice(i, i + BULK_LOCATION_READ_CHUNK));
     if (error) return { error: error.message };
     for (const row of data ?? []) {
-      const orgId = (row.prompt_sets as unknown as { brands: { organization_id: string } } | null)
-        ?.brands?.organization_id;
+      const set = row.prompt_sets as unknown as {
+        brand_id: string;
+        brands: { organization_id: string };
+      } | null;
+      const orgId = set?.brands?.organization_id;
       if (!orgId) continue;
       rows.push({
         id: row.id as string,
@@ -808,17 +841,31 @@ export async function bulkUpdatePromptPlatforms(
         regions: (row.regions as string[] | null) ?? [],
         is_active: row.is_active !== false,
         organizationId: orgId,
+        brandId: set!.brand_id,
       });
     }
   }
   if (rows.length === 0)
     return { error: 'None of the selected prompts are available.', code: 'prompts_unavailable' };
   const orgId = rows[0].organizationId;
+  let managed: string[] = [];
 
   if (action === 'add') {
     const plan = await getOrgPlan(orgId);
+    managed = platforms.filter((platform) => isManagedCollectionPlatform(plan, platform));
+    if (managed.length || platforms.includes(WENXIN_PLATFORM)) {
+      try {
+        for (const brandId of new Set(rows.map((row) => row.brandId))) {
+          await checkPromptCollectionPlatforms(supabase, brandId, plan, platforms);
+        }
+      } catch (error) {
+        return {
+          error: error instanceof Error ? error.message : 'Platform access could not be read.',
+        };
+      }
+    }
     const allowed = promptPlatformsAllowed(plan);
-    const outside = allowed ? platforms.filter((p) => !allowed.has(p)) : [];
+    const outside = allowed ? platforms.filter((p) => !managed.includes(p) && !allowed.has(p)) : [];
     if (outside.length) {
       return {
         error: `${outside.map(platformLabel).join(', ')} ${outside.length === 1 ? "isn't" : "aren't"} in your plan. Add slots in Settings › Billing.`,
@@ -839,7 +886,9 @@ export async function bulkUpdatePromptPlatforms(
     if (plan.slots) {
       const used = await getOrgSlotUsage(supabase, orgId);
       const short = [...change.needed].filter(
-        ([platform, needed]) => freeSlots(plan.slots!, used, platform) < needed,
+        ([platform, needed]) =>
+          !isManagedCollectionPlatform(plan, platform) &&
+          freeSlots(plan.slots!, used, platform) < needed,
       );
       if (short.length) {
         return {
@@ -854,6 +903,23 @@ export async function bulkUpdatePromptPlatforms(
         };
       }
     }
+  }
+
+  if (managed.length) {
+    const { data, error } = await supabase.rpc('allocate_prompt_batch', {
+      p_prompt_ids: rows.map((row) => row.id),
+      p_add_platforms: platforms,
+    });
+    if (error) return { error: error.message };
+    const results = data ?? [];
+    const updated = results.filter((row) => row.changed).length;
+    const enabled = results.filter((row) => row.enabled).length;
+    const waiting = results.filter((row) => row.waiting).length;
+    if ([...change.needed.keys()].some((platform) => !managed.includes(platform))) {
+      await settleOrgSlots(orgId);
+    }
+    revalidatePath('/dashboard/brands');
+    return { updated, unchanged: results.length - updated, blocked: change.blocked, enabled, waiting };
   }
 
   let updated = 0;
@@ -988,7 +1054,13 @@ export async function addPromptToSet(input: AddPromptInput): Promise<AddPromptTo
   // across every brand of the organization.
   const usage = await getOrgLocationUsage(supabase, orgId);
   const waiting = placeNewPrompt(plan, usage.total, 1) === 'wait';
-  const filtered = filterByPlan(plan, input.platforms, input.models ?? []);
+  let approved: ReadonlySet<string>;
+  try {
+    approved = await checkPromptCollectionPlatforms(supabase, ps.brand_id, plan, input.platforms);
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : 'Platform access could not be read.' };
+  }
+  const filtered = filterByPlan(plan, input.platforms, input.models ?? [], approved);
   if (filtered.platforms.length === 0 && filtered.models.length === 0) {
     return { error: 'At least one platform or model must be selected.', code: 'no_platform' };
   }
@@ -1047,12 +1119,11 @@ export async function addPromptToSet(input: AddPromptInput): Promise<AddPromptTo
     source: 'single',
   });
   const prompt = mapPromptRow(data as Record<string, unknown>);
-  return waiting ? { prompt, waiting: true } : { prompt };
+  return waiting || data.waiting_since ? { prompt, waiting: true } : { prompt };
 }
 
 export type AddPromptToBrandResult =
-  | { prompt: Prompt; waiting?: true }
-  | { error: string; code?: PromptAddFailureCode };
+  { prompt: Prompt; waiting?: true } | { error: string; code?: PromptAddFailureCode };
 
 /**
  * Add a single prompt to a brand from the main Prompts page (#460). Same
@@ -1174,15 +1245,6 @@ async function resumeLimitError(
 }
 
 /**
- * The write that pauses or resumes prompts. Resuming also ends any wait for
- * a spot (00535): the database refuses an active prompt that is still
- * waiting, and a waiting prompt is resumed like a paused one, metered first.
- */
-function activeColumns(isActive: boolean) {
-  return isActive ? { is_active: true, waiting_since: null } : { is_active: false };
-}
-
-/**
  * Pause or resume one prompt — the only way a prompt's active state changes
  * after it is created. Pausing frees its locations on the plan (00128).
  * Resuming brings them all back (activationDelta), so it is measured like
@@ -1197,7 +1259,6 @@ export async function setPromptActive(
   await assertWritable();
   const supabase = await createClient();
 
-  let resumedOrg: string | undefined;
   if (isActive) {
     const { data: row, error } = await supabase
       .from('prompts')
@@ -1207,18 +1268,29 @@ export async function setPromptActive(
     if (error || !row) return { error: 'Prompt not found', code: 'not_found' };
     const refused = await resumeLimitError(supabase, [row as ResumeRow]);
     if (refused) return refused;
-    resumedOrg = (row.prompt_sets as unknown as { brands: { organization_id: string } } | null)
+    const resumedOrg = (row.prompt_sets as unknown as { brands: { organization_id: string } } | null)
       ?.brands?.organization_id;
+    const { data, error: resumeError } = await supabase.rpc('allocate_prompt_batch', {
+      p_prompt_ids: [id],
+    });
+    const resumed = data?.[0];
+    if (resumeError || !resumed?.prompt) {
+      return { error: resumeError?.message ?? 'Failed to update the prompt' };
+    }
+    if (!resumed.is_active) {
+      return { error: 'This prompt is still waiting for an available platform or model.' };
+    }
+    if (resumedOrg && resumed.changed) await settleOrgSlots(resumedOrg);
+    return { prompt: mapPromptRow(resumed.prompt as Record<string, unknown>) };
   }
 
   const { data, error } = await supabase
     .from('prompts')
-    .update(activeColumns(isActive))
+    .update({ is_active: false })
     .eq('id', id)
     .select()
     .single();
   if (error || !data) return { error: error?.message ?? 'Failed to update the prompt' };
-  if (resumedOrg) await settleOrgSlots(resumedOrg);
   return { prompt: mapPromptRow(data as Record<string, unknown>) };
 }
 
@@ -1403,15 +1475,20 @@ export async function setPromptsActive(
     if (error) return { error: error.message };
     const refused = await resumeLimitError(supabase, (rows ?? []) as ResumeRow[]);
     if (refused) return refused;
+    const { data, error: resumeError } = await supabase.rpc('allocate_prompt_batch', {
+      p_prompt_ids: ids,
+    });
+    if (resumeError) return { error: resumeError.message };
+    return { updated: (data ?? []).filter((row) => row.changed && row.is_active).length };
   }
 
   const { data, error } = await supabase
     .from('prompts')
-    .update(activeColumns(isActive))
+    .update({ is_active: false })
     .in('id', ids)
-    .select('id');
+    .select('id, is_active');
   if (error) return { error: error.message };
-  return { updated: data?.length ?? 0 };
+  return { updated: (data ?? []).filter((row) => row.is_active === isActive).length };
 }
 
 /**

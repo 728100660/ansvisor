@@ -1,4 +1,4 @@
-import { slotPlatform } from '@/config/tracking-slots';
+import { isSlotMetered } from '@/config/tracking-slots';
 import { promptLocationCount } from '@/lib/prompt-locations';
 
 /**
@@ -50,7 +50,7 @@ export function planBulkPlatformChange(
       if (row.is_active) {
         const locations = promptLocationCount(row.regions);
         for (const p of adding) {
-          if (slotPlatform(p)) result.needed.set(p, (result.needed.get(p) ?? 0) + locations);
+          if (isSlotMetered(p)) result.needed.set(p, (result.needed.get(p) ?? 0) + locations);
         }
       }
       result.changes.push({

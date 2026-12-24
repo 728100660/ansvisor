@@ -62,6 +62,19 @@ vi.mock('@/hooks/use-user-role', () => ({
 
 // Whether the plan has the Shopping page (ChatGPT Shopping is tracked).
 const plan = vi.hoisted(() => ({ shopping: true }));
+const collection = vi.hoisted(() => ({
+  read: vi.fn(async (): Promise<{ platform: string; enabled: boolean; admitted: boolean; slot_limit: number }[]> => []),
+  toggle: vi.fn(async () => {}),
+  subscriptionActive: true,
+}));
+vi.mock('@/lib/actions/brand-platform', () => ({
+  getBrandCollectionPlatforms: collection.read,
+  setBrandCollectionPlatform: collection.toggle,
+}));
+vi.mock('@/components/providers/plan-provider', async (original) => ({
+  ...(await original<typeof import('@/components/providers/plan-provider')>()),
+  usePlanContext: () => ({ tobeseenEnabled: false, subscriptionActive: collection.subscriptionActive }),
+}));
 vi.mock('@/hooks/use-feature-gate', () => ({
   useFeatureGate: () => ({
     canUse: (feature: string) => feature !== 'shopping_analytics' || plan.shopping,
@@ -135,8 +148,72 @@ afterEach(() => {
   vi.mocked(toast.warning).mockClear();
   Object.assign(role, { canAdmin: true, canManage: true });
   setBrandShoppingMode.mockReset();
+  collection.read.mockReset().mockResolvedValue([]);
+  collection.toggle.mockClear();
+  collection.subscriptionActive = true;
   document.body.replaceChildren();
   vi.restoreAllMocks();
+});
+
+it('shows a revoked collection entitlement and lets a manager remove the old enablement', async () => {
+  collection.subscriptionActive = false;
+  collection.read.mockResolvedValue([
+    { platform: 'wenxin-web', enabled: true, admitted: false, slot_limit: 0 },
+  ]);
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  await act(async () => {
+    root.render(
+      <Suspense>
+        <BrandSettingsPage
+          params={Promise.resolve({ id: brand.id })}
+          searchParams={Promise.resolve({ tab: 'tracking' })}
+        />
+      </Suspense>,
+    );
+  });
+  const toggle = container.querySelector<HTMLButtonElement>('#collection-wenxin-web')!;
+  expect(toggle.getAttribute('aria-checked')).toBe('true');
+  expect(toggle.disabled).toBe(false);
+  expect(container.textContent).toContain('collectionUnavailable');
+  collection.read.mockResolvedValue([
+    { platform: 'wenxin-web', enabled: false, admitted: false, slot_limit: 0 },
+  ]);
+  await act(async () => toggle.click());
+  expect(collection.toggle).toHaveBeenCalledWith(brand.id, 'wenxin-web', false);
+  expect(toggle.getAttribute('aria-checked')).toBe('false');
+  expect(toggle.disabled).toBe(true);
+  await act(async () => root.unmount());
+});
+
+it('can re-enable explicitly disabled paid Wenxin while ToBeSeen is off', async () => {
+  collection.read.mockResolvedValue([
+    { platform: 'wenxin-web', enabled: false, admitted: false, slot_limit: 2 },
+  ]);
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  await act(async () => {
+    root.render(
+      <Suspense>
+        <BrandSettingsPage
+          params={Promise.resolve({ id: brand.id })}
+          searchParams={Promise.resolve({ tab: 'tracking' })}
+        />
+      </Suspense>,
+    );
+  });
+  const toggle = container.querySelector<HTMLButtonElement>('#collection-wenxin-web')!;
+  expect(toggle.getAttribute('aria-checked')).toBe('false');
+  expect(toggle.disabled).toBe(false);
+  collection.read.mockResolvedValue([
+    { platform: 'wenxin-web', enabled: true, admitted: true, slot_limit: 2 },
+  ]);
+  await act(async () => toggle.click());
+  expect(collection.toggle).toHaveBeenCalledWith(brand.id, 'wenxin-web', true);
+  expect(toggle.getAttribute('aria-checked')).toBe('true');
+  await act(async () => root.unmount());
 });
 
 describe('brand settings location selects', () => {

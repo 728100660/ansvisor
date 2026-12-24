@@ -33,13 +33,23 @@ import {
   progressiveRollups,
 } from '../lib/first-run-rollups.js';
 import { flushOutOfRunRollups, noteOutOfRunAnswer } from '../lib/out-of-run-rollups.js';
-import { slottedPlatforms } from '../config/tracking-slots.js';
+import { slottedPlatforms, WENXIN_PLATFORM } from '../config/tracking-slots.js';
+import {
+  collectionPreflightFailures,
+  legacyCollectionPlatforms,
+  legacyWenxinBlockReason,
+} from '../lib/collection-admission.js';
 import { answerKey, answeredTodayKeys } from '../lib/answered-today.js';
 import logger from '../lib/logger.js';
 import { queueFanoutIntents } from '../lib/fanout-intent-cache.js';
+import { collectionService } from '../lib/tobeseen/runtime.js';
+import { TOBESEEN_PLATFORMS } from '../lib/tobeseen/collection-service.js';
 
 /** The platforms the API models' answers are stored under (resolveModelPlatform). */
 const API_MODEL_PLATFORMS = new Set(['claude', 'gemini', 'chatgpt']);
+const shanghaiDate = (value = new Date()) => new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+}).format(value);
 
 function resolveModelPlatform(model) {
   if (model.startsWith('claude-')) return 'claude';
@@ -62,12 +72,13 @@ function resolveModelPlatform(model) {
  * and has no slots of its own. Null or absent: nothing is limited (self-host).
  */
 export function runnablePlatforms(platforms, { shoppingEnabled, slotted } = {}) {
-  return (platforms ?? []).filter(
+  const eligible = (platforms ?? []).filter(
     (platform) =>
-      !unavailablePlatforms().includes(platform) &&
       (shoppingEnabled || platform !== 'chatgpt-shopping') &&
       (!slotted || platform === 'chatgpt-shopping' || slotted.has(platform)),
   );
+  const unavailable = unavailablePlatforms();
+  return eligible.filter((platform) => !unavailable.includes(platform));
 }
 
 /**
@@ -81,13 +92,18 @@ export async function loadOrgPlanRow(orgId) {
     supabaseAdmin.from('organizations').select(columns).eq('id', orgId).single();
   // The no-card trial's columns too (00582): its plan is the trial's.
   const trial = 'subscription_status, trial_without_card, no_card_trial_plan';
-  const { data, error } = await read(`plan, plan_overrides, add_on_slots, ${trial}`);
+  const columns = `plan, plan_overrides, add_on_slots, ${trial}`;
+  const { data, error } = await read(`${columns}, add_on_prompts, tobeseen_enabled`);
   if (!error) return data;
-  if (/add_on_slots/.test(error.message ?? '')) {
-    const again = await read(`plan, plan_overrides, ${trial}`);
-    return again.data ? { ...again.data, add_on_slots: {} } : null;
+  if (/tobeseen_enabled|add_on_prompts/.test(error.message ?? '')) {
+    const legacy = await read(columns);
+    if (!legacy.error) return legacy.data;
+    if (!/add_on_slots/.test(legacy.error.message ?? '')) return null;
+  } else if (!/add_on_slots/.test(error.message ?? '')) {
+    return null;
   }
-  return null;
+  const again = await read(`plan, plan_overrides, ${trial}`);
+  return again.data ? { ...again.data, add_on_slots: {} } : null;
 }
 
 /**
@@ -97,7 +113,18 @@ export async function loadOrgPlanRow(orgId) {
  * task of a Growth-started trial was dropped as unslotted.
  */
 export function runPlan(org) {
-  return applyNoCardTrial(applyPlanOverrides(getPlan(org?.plan), org), org);
+  const plan = applyNoCardTrial(applyPlanOverrides(getPlan(org?.plan), org), org);
+  if (!isCloud() || org?.tobeseen_enabled !== true) return plan;
+  const paidPlan = ['growth', 'enterprise'].includes(plan.id);
+  const tobeseenEnabled = paidPlan && ['active', 'trialing'].includes(org.subscription_status);
+  const domesticIncluded =
+    tobeseenEnabled && org.subscription_status === 'active' && !plan.noCardTrial;
+  const extra = org.add_on_prompts;
+  const maxPrompts =
+    domesticIncluded && plan.id === 'growth' && Number.isInteger(extra) && extra > 0
+      ? plan.limits.maxPrompts + extra
+      : plan.limits.maxPrompts;
+  return { ...plan, tobeseenEnabled, domesticIncluded, limits: { ...plan.limits, maxPrompts } };
 }
 
 /**
@@ -333,57 +360,7 @@ export async function processTrackingJob({ brandId, promptId, promptIds, source,
     return { resultCount: 0 };
   }
 
-  // Tracking-run ledger (00044): FULL runs stamp a row so the insights 24h
-  // view can anchor to the last COMPLETED run instead of a wall-clock window
-  // that empties and refills every morning. Single/subset-prompt runs must
-  // NOT stamp — a completed single-prompt "run" would swing the dashboard
-  // window onto one prompt's worth of data.
-  //
-  // By the time this function returns, this run's scraper results are already
-  // inserted (webhook mode drains its own submitted task_ids above; polling
-  // mode is inline), so completion is stamped at the end of this function —
-  // no webhook-side bookkeeping needed. The stall/deadline caps in the drain
-  // loop bound how long a stuck Cloro queue can delay the stamp.
-  const isFullRun = !promptId && (!promptIds || promptIds.length === 0);
-  let trackingRunId = null;
-  let trackingRunStartedAt = null;
-  // A brand's first full run (no run of it ever stamped) fills the rollups as
-  // its answers land, and checks for its stamp more often
-  // (first-run-rollups.js). Read before this run's own row exists. Not the
-  // job's `afterPayment`, which only orders the queue: a new brand's first
-  // run need not follow a payment.
-  const firstRun = isFullRun && (await isFirstRun(brandId));
-  // Any full run on the brand's first day does too: with no complete day to
-  // keep, its answers show as they land (prompts added later that day).
-  const progressive = isFullRun && (firstRun || (await isFirstDay(brandId)));
-  if (isFullRun) {
-    // A run that died mid-flight (crash, abort) leaves an uncompleted row;
-    // clear those so at most one in-progress row exists per brand.
-    await supabaseAdmin
-      .from('tracking_runs')
-      .delete()
-      .eq('brand_id', brandId)
-      .is('completed_at', null);
-
-    const { data: runRow, error: runErr } = await supabaseAdmin
-      .from('tracking_runs')
-      .insert({ brand_id: brandId, source: source || 'manual' })
-      .select('id, started_at')
-      .single();
-    if (runErr) {
-      // Ledger failure must never block tracking itself.
-      logger.warn({ err: runErr, brandId }, 'failed to create tracking_runs row');
-    } else {
-      trackingRunId = runRow.id;
-      trackingRunStartedAt = runRow.started_at;
-    }
-  }
-
-  // 3. Fetch competitors for this brand, with the names and domains merged
-  // into each (00543), which count as theirs.
-  const competitors = await loadTrackedCompetitors(brandId);
-
-  // 3b. Cloud: API-model tracking is plan-gated (Growth has no Claude;
+  // Cloud: API-model tracking is plan-gated (Growth has no Claude;
   // Enterprise is per-customer via organizations.plan_overrides.allowedModels).
   // Prompts can still carry disallowed model ids from an earlier plan, so
   // filter at run time instead of trusting the stored arrays. `null` means
@@ -394,8 +371,9 @@ export async function processTrackingJob({ brandId, promptId, promptIds, source,
   // (00564). A prompt can still list one it has no slots for (a plan change,
   // an older save), so it's filtered here: every platform run is paid.
   let slotted = null;
+  let org = {};
   if (isCloud()) {
-    const org = await loadOrgPlanRow(brand.organization_id);
+    org = await loadOrgPlanRow(brand.organization_id);
     plan = runPlan(org);
     allowedModels = plan.limits.allowedModels ?? null;
     if (allowedModels) {
@@ -413,8 +391,85 @@ export async function processTrackingJob({ brandId, promptId, promptIds, source,
     return allowedModels ? models.filter((m) => allowedModels.includes(m)) : models;
   };
 
+  const requested = prompts.flatMap((prompt) => prompt.platforms ?? []);
+  const admissionRequested = isCloud() ? requested : [];
+  const [preflightFailures, wenxinBlockReason] = await Promise.all([
+    collectionPreflightFailures(brand, org, slotted, admissionRequested, collectionService.enabled),
+    legacyWenxinBlockReason(brandId, slotted, admissionRequested),
+  ]);
+  if (preflightFailures.length && source !== 'cron') {
+    const details = preflightFailures.map(({ platform, reason }) => platform + ': ' + reason);
+    throw new Error('Collection preflight failed: ' + details.join(', '));
+  }
+  for (const failure of preflightFailures) {
+    logger.warn({ brandId, ...failure }, 'collection platform skipped');
+  }
+  if (wenxinBlockReason) {
+    logger.warn({ brandId, platform: WENXIN_PLATFORM, reason: wenxinBlockReason }, 'collection platform skipped');
+  }
   const allowedPlatformsFor = (prompt) =>
-    runnablePlatforms(prompt.platforms, { shoppingEnabled, slotted });
+    runnablePlatforms(legacyCollectionPlatforms(prompt.platforms, !!wenxinBlockReason,
+      collectionService.enabled && (!isCloud() || plan?.tobeseenEnabled === true)), {
+      shoppingEnabled,
+      slotted,
+    });
+
+  // Tracking-run ledger (00044): FULL runs stamp a row so the insights 24h
+  // view can anchor to the last COMPLETED run instead of a wall-clock window
+  // that empties and refills every morning. Single/subset-prompt runs must
+  // NOT stamp — a completed single-prompt "run" would swing the dashboard
+  // window onto one prompt's worth of data.
+  //
+  // By the time this function returns, this run's scraper results are already
+  // inserted (webhook mode drains its own submitted task_ids above; polling
+  // mode is inline), so completion is stamped at the end of this function —
+  // no webhook-side bookkeeping needed. The stall/deadline caps in the drain
+  // loop bound how long a stuck Cloro queue can delay the stamp.
+  const isFullRun = !promptId && (!promptIds || promptIds.length === 0);
+  let trackingRunId = null;
+  let trackingRunStartedAt = null;
+  let persistedRunPlan = null;
+  // A brand's first full run (no run of it ever stamped) fills the rollups as
+  // its answers land, and checks for its stamp more often
+  // (first-run-rollups.js). Read before this run's own row exists. Not the
+  // job's `afterPayment`, which only orders the queue: a new brand's first
+  // run need not follow a payment.
+  const firstRun = isFullRun && (await isFirstRun(brandId));
+  // Any full run on the brand's first day does too: with no complete day to
+  // keep, its answers show as they land (prompts added later that day).
+  const progressive = isFullRun && (firstRun || (await isFirstDay(brandId)));
+  if (isFullRun) {
+    // Reuse an active run after a worker restart. Deleting it loses the
+    // domestic units that may still be waiting for callback or pull recovery.
+    const { data: activeRun } = await supabaseAdmin
+      .from('tracking_runs')
+      .select('id, started_at, planned_tasks, planned_domestic_tasks, planned_overseas_rpa_tasks, planned_api_tasks')
+      .eq('brand_id', brandId)
+      .is('completed_at', null)
+      .order('started_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    const reusableActiveRun = Number.isInteger(activeRun?.planned_tasks) ? activeRun : null;
+    const { data: runRow, error: runErr } = reusableActiveRun
+      ? { data: reusableActiveRun, error: null }
+      : await supabaseAdmin
+        .from('tracking_runs')
+        .insert({ brand_id: brandId, source: source || 'manual' })
+        .select('id, started_at')
+        .single();
+    if (runErr) {
+      // Ledger failure must never block tracking itself.
+      logger.warn({ err: runErr, brandId }, 'failed to create tracking_runs row');
+    } else {
+      trackingRunId = runRow.id;
+      trackingRunStartedAt = runRow.started_at;
+      if (Number.isInteger(runRow.planned_tasks)) persistedRunPlan = runRow;
+    }
+  }
+
+  // 3. Fetch competitors for this brand, with the names and domains merged
+  // into each (00543), which count as theirs.
+  const competitors = await loadTrackedCompetitors(brandId);
 
   // A prompt's tracked locations (#691): country codes, US state codes
   // (`US-CA`) and city codes (`TR~ISTANBUL`, PROMPT-015d) alike. No locations
@@ -474,9 +529,23 @@ export async function processTrackingJob({ brandId, promptId, promptIds, source,
         ),
     );
 
+  const domesticIds = new Set(TOBESEEN_PLATFORMS.map(({ id }) => id));
+  const blockedDomesticPlatforms = new Set(preflightFailures.map(({ platform }) => platform));
+  const domesticCandidates = collectionService.enabled
+    ? prompts.flatMap((prompt) => {
+        const platforms = (prompt.platforms ?? []).filter(platform => domesticIds.has(platform)
+          && !blockedDomesticPlatforms.has(platform)
+          && (plan?.tobeseenEnabled === true || !isCloud()));
+        const regions = locationsFor(prompt).filter(region => region === null || /^\d{6}$/u.test(region));
+        return platforms.flatMap(platform => regions.map(region => ({ prompt, platform, region })));
+      })
+    : [];
+  let domesticPlannedTasks = domesticCandidates.length;
   // 4. Count total tasks: one per prompt × engine × location that engine can
   // actually run: a city only by Google's engines, a US state by every one.
-  let totalTasks = 0;
+  let totalTasks = domesticPlannedTasks;
+  let apiPlannedTasks = 0;
+  let overseasRpaPlannedTasks = 0;
   let unsupported = 0;
   let answeredAlready = 0;
   for (const prompt of prompts) {
@@ -484,12 +553,14 @@ export async function processTrackingJob({ brandId, promptId, promptIds, source,
     for (const modelName of allowedModelsFor(prompt)) {
       const runnable = modelLocations(prompt, modelName).length;
       totalTasks += runnable;
+      apiPlannedTasks += runnable;
       answeredAlready += locationsForModels(locations).length - runnable;
     }
     for (const scraperId of allowedPlatformsFor(prompt)) {
       const supported = supportedScraperLocations(prompt, scraperId).length;
       const runnable = scraperLocations(prompt, scraperId).length;
       totalTasks += runnable;
+      overseasRpaPlannedTasks += runnable;
       unsupported += locationsForScraper(locations, scraperId).length - supported;
       answeredAlready += supported - runnable;
     }
@@ -505,6 +576,63 @@ export async function processTrackingJob({ brandId, promptId, promptIds, source,
       { brandId, skipped: unsupported },
       'engine × country pairs the engine does not support, skipped',
     );
+  }
+
+  if (persistedRunPlan) {
+    totalTasks = persistedRunPlan.planned_tasks;
+    domesticPlannedTasks = persistedRunPlan.planned_domestic_tasks ?? 0;
+    overseasRpaPlannedTasks = persistedRunPlan.planned_overseas_rpa_tasks ?? 0;
+    apiPlannedTasks = persistedRunPlan.planned_api_tasks ?? 0;
+  }
+
+  // Recovery must use the same complete mixed plan as this worker, including
+  // domestic collection, overseas RPA, and direct API tasks. Do not let a run
+  // settle unless that plan is durable.
+  let runPlanPersisted = !isFullRun || Boolean(persistedRunPlan);
+  if (trackingRunId && !persistedRunPlan) {
+    const { data: savedPlan, error: planError } = await supabaseAdmin
+      .from('tracking_runs')
+      .update({
+        planned_tasks: totalTasks,
+        planned_domestic_tasks: domesticPlannedTasks,
+        planned_overseas_rpa_tasks: overseasRpaPlannedTasks,
+        planned_api_tasks: apiPlannedTasks,
+      })
+      .eq('id', trackingRunId)
+      .is('completed_at', null)
+      .select('id')
+      .maybeSingle();
+    runPlanPersisted = !planError && savedPlan?.id === trackingRunId;
+    if (!runPlanPersisted) {
+      const error = planError ?? new Error('tracking run plan update did not return its target row');
+      logger.error({ err: error, brandId, runId: trackingRunId }, 'failed to persist complete tracking run plan');
+      throw new Error(`failed to persist complete tracking run plan: ${error.message}`);
+    }
+  }
+  if (isFullRun && !runPlanPersisted) {
+    throw new Error('failed to persist complete tracking run plan: tracking run row is unavailable');
+  }
+
+  // Only after the full plan is durable may any ToBeSeen outbox become
+  // dispatchable or an overseas/API supplier receive work.
+  for (const { prompt, platform, region } of domesticCandidates) {
+    const clientRequestId = `tracking:${brandId}:${prompt.id}:${platform}:${region ?? 'CN'}:${shanghaiDate()}`;
+    try {
+      const domesticBatch = await collectionService.createBatch({
+        organizationId: brand.organization_id,
+        brandId,
+        promptId: prompt.id,
+        runId: trackingRunId,
+        clientRequestId,
+        question: prompt.text,
+        platforms: [platform],
+        region,
+        source,
+      });
+      await collectionService.dispatchBatch(domesticBatch.id);
+    } catch (error) {
+      logger.warn({ err: error, brandId, promptId: prompt.id, platform, region }, 'ToBeSeen collection dispatch skipped');
+    }
   }
 
   // 5. Shared counters & helper
@@ -647,6 +775,7 @@ export async function processTrackingJob({ brandId, promptId, promptIds, source,
           task_id: taskId,
           prompt_id: meta.prompt.id,
           brand_id: brandId,
+          tracking_run_id: trackingRunId,
           scraper_id: scraperId,
           region: meta.region,
           legacy: legacy === true,
@@ -963,6 +1092,7 @@ export async function processTrackingJob({ brandId, promptId, promptIds, source,
                 promptId: meta.prompt.id,
                 brandId,
                 region: meta.region,
+                trackingRunId,
                 metrics,
               }),
             );
@@ -1055,6 +1185,7 @@ export async function processTrackingJob({ brandId, promptId, promptIds, source,
           await insertResult({
             prompt_id: prompt.id,
             brand_id: brandId,
+            tracking_run_id: trackingRunId,
             platform: resolveModelPlatform(modelName),
             response: aiResponse.text,
             citations: aiResponse.citations,
@@ -1168,7 +1299,7 @@ export async function processTrackingJob({ brandId, promptId, promptIds, source,
   // run whose row never stamped did not move the 24h anchor, so its pulse
   // would recompute the previous run's window and mail numbers the recipient
   // already has.
-  const settlement = trackingRunId
+  const settlement = trackingRunId && runPlanPersisted
     ? await settleTrackingRun(
         {
           brandId,

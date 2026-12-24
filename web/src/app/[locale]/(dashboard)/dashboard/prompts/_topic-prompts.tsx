@@ -93,7 +93,10 @@ export function GenerateByTopic({
   const { guard } = useUpgradeGate();
   const { canManage } = useUserRole();
   const brand = useBrandStore((s) => s.brands.find((b) => b.id === brandId) ?? null);
-  const { allowedScraperIds, allowedModelIds } = useAllowedEngines(!!brand?.shoppingModeEnabled);
+  const { allowedScraperIds, allowedModelIds } = useAllowedEngines(
+    !!brand?.shoppingModeEnabled,
+    brand?.id,
+  );
   const showWaiting = useWaitingForSpotToast();
   const headingId = useId();
 

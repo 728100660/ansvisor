@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Plan, PlanId } from '@/config/plans';
 import type { Database } from '@/types/supabase';
-import { SLOT_PLATFORMS } from '@/config/tracking-slots';
+import { DOMESTIC_INCLUDED_PLATFORMS, SLOT_PLATFORMS } from '@/config/tracking-slots';
 
 /**
  * The Tracked Prompts usage cards (PROMPT-012): a brand's active and paused
@@ -53,7 +53,10 @@ export function slotMeters(
   used: ReadonlyMap<string, number>,
 ): SlotMeter[] {
   const meters: SlotMeter[] = [];
-  for (const { id } of SLOT_PLATFORMS) {
+  for (const id of [
+    ...SLOT_PLATFORMS.map((platform) => platform.id),
+    ...DOMESTIC_INCLUDED_PLATFORMS,
+  ]) {
     const limit = slots[id] ?? 0;
     const inUse = used.get(id) ?? 0;
     if (limit === 0 && inUse === 0) continue;

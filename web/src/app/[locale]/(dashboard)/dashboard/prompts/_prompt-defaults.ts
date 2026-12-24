@@ -1,8 +1,10 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { usePlanContext } from '@/components/providers/plan-provider';
 import { ALL_MODELS, ALL_SCRAPERS, PROMPT_SCRAPERS } from '@/config/prompt-options';
 import { PLANS } from '@/config/plans';
 import { isValidLocation, locationCode } from '@/lib/region';
+import { isDomesticIncluded, WENXIN_PLATFORM } from '@/config/tracking-slots';
+import { getBrandCollectionPlatforms } from '@/lib/actions/brand-platform';
 
 /**
  * What a new prompt gets unless someone picks otherwise, as the brand's
@@ -16,19 +18,54 @@ import { isValidLocation, locationCode } from '@/lib/region';
  * engine is hidden entirely when the pref is off. The write actions strip it
  * server-side too.
  */
-export function useAllowedEngines(shoppingEnabled: boolean) {
-  const { planId, allowedModelIds: planAllowedModelIds, promptPlatformIds } = usePlanContext();
+export function useAllowedEngines(shoppingEnabled: boolean, brandId?: string | null) {
+  const {
+    planId,
+    allowedModelIds: planAllowedModelIds,
+    promptPlatformIds,
+    tobeseenEnabled,
+  } = usePlanContext();
+  const planScraperIds = useMemo(
+    () => promptPlatformIds ?? PLANS[planId].limits.allowedScrapers ?? ALL_SCRAPERS.map((s) => s.id),
+    [planId, promptPlatformIds],
+  );
+  const checksLegacyWenxin = !tobeseenEnabled && planScraperIds.includes(WENXIN_PLATFORM);
+  const [collection, setCollection] = useState<{ brandId: string; ids: string[]; wenxinBlocked: boolean }>();
+  useEffect(() => {
+    if ((!tobeseenEnabled && !checksLegacyWenxin) || !brandId) return;
+    let live = true;
+    void getBrandCollectionPlatforms(brandId).then(
+      (rows) => {
+        if (live)
+          setCollection({
+            brandId,
+            ids: rows.filter((row) => row.admitted).map((row) => row.platform),
+            wenxinBlocked: rows.some((row) => row.platform === WENXIN_PLATFORM && row.explicitly_disabled),
+          });
+      },
+      () => {
+        if (live) setCollection({ brandId, ids: [], wenxinBlocked: true });
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [brandId, tobeseenEnabled, checksLegacyWenxin]);
 
   // Where the plan has tracking slots, the platforms with slots (00564).
   const allowedScraperIds = useMemo(() => {
-    const allowed = PLANS[planId].limits.allowedScrapers;
-    const ids: string[] = promptPlatformIds
-      ? [...promptPlatformIds]
-      : allowed
-        ? [...allowed]
-        : ALL_SCRAPERS.map((s) => s.id);
-    return shoppingEnabled ? ids : ids.filter((id) => id !== 'chatgpt-shopping');
-  }, [planId, promptPlatformIds, shoppingEnabled]);
+    const brandCollection = collection?.brandId === brandId ? collection : undefined;
+    const legacy = planScraperIds.filter(
+      (id) =>
+        !isDomesticIncluded(id) &&
+        (id !== WENXIN_PLATFORM ||
+          (!tobeseenEnabled && (!brandId || brandCollection?.wenxinBlocked === false))) &&
+        (shoppingEnabled || id !== 'chatgpt-shopping'),
+    );
+    return tobeseenEnabled && brandCollection
+      ? [...legacy, ...brandCollection.ids]
+      : legacy;
+  }, [planScraperIds, shoppingEnabled, tobeseenEnabled, collection, brandId]);
   const allowedModelIds = useMemo(
     () => planAllowedModelIds ?? ALL_MODELS.map((m) => m.id),
     [planAllowedModelIds],

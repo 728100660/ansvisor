@@ -21,7 +21,7 @@ import { includedSlots, slotPlatform } from '@/config/tracking-slots';
  * slots it bought per platform.
  */
 export const ORG_PLAN_COLUMNS =
-  'plan, subscription_status, plan_overrides, add_on_prompts, add_on_brands, add_on_slots, trial_without_card, no_card_trial_plan';
+  'plan, subscription_status, plan_overrides, add_on_prompts, add_on_brands, add_on_slots, trial_without_card, no_card_trial_plan, tobeseen_enabled';
 
 /** An organization row as {@link ORG_PLAN_COLUMNS} reads it. */
 export interface OrgPlanRow {
@@ -35,6 +35,7 @@ export interface OrgPlanRow {
   trial_without_card?: unknown;
   /** The plan that trial was started from: Growth's also tracks Google AI Overviews. */
   no_card_trial_plan?: unknown;
+  tobeseen_enabled?: unknown;
 }
 
 /**
@@ -53,7 +54,15 @@ export function planFromOrgRow(data: OrgPlanRow | null): Plan {
   }
 
   // A free trial without a card tracks less until the card is added (00582).
-  return applyNoCardTrial(withAddOns(ownPlan(data), data), data);
+  const own = ownPlan(data);
+  const tobeseenEnabled = data?.tobeseen_enabled === true;
+  const domesticIncluded =
+    tobeseenEnabled &&
+    sellsSlots(own.id) &&
+    data?.subscription_status === 'active' &&
+    data.trial_without_card !== true;
+  const plan = tobeseenEnabled ? { ...own, tobeseenEnabled, domesticIncluded } : own;
+  return applyNoCardTrial(withAddOns(plan, data), data);
 }
 
 /** The plans whose subscription can carry extra tracking and brands. */
@@ -117,7 +126,7 @@ export function boughtSlots(value: unknown): Record<string, number> {
  */
 export function withSlots(plan: Plan, addOnSlots: unknown): Plan {
   if (plan.limits.maxPrompts < 0) return plan;
-  const slots = includedSlots(plan.limits);
+  const slots = includedSlots(plan.limits, plan);
   for (const [id, extra] of Object.entries(boughtSlots(addOnSlots))) {
     slots[id] = (slots[id] ?? 0) + extra;
   }

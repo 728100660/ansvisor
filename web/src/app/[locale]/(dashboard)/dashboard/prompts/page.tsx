@@ -720,8 +720,10 @@ function AddPromptDialog({
   // A full plan keeps the form; what is added waits for a spot.
   const showWaiting = useWaitingForSpotToast();
   const tWaiting = useTranslations('prompts.waiting');
-  const { allowedScraperIds, allowedModelIds, visibleScrapers, visibleModels } =
-    useAllowedEngines(shoppingEnabled);
+  const { allowedScraperIds, allowedModelIds, visibleScrapers, visibleModels } = useAllowedEngines(
+    shoppingEnabled,
+    brandId,
+  );
   const tCommon = useTranslations('common');
   const t = useTranslations('prompts.addDialog');
   const tForm = useTranslations('prompts.form');
@@ -1059,8 +1061,10 @@ function EditPromptDialog({
   onClose: () => void;
   onChanged: () => void;
 }) {
-  const { allowedScraperIds, allowedModelIds, visibleScrapers, visibleModels } =
-    useAllowedEngines(shoppingEnabled);
+  const { allowedScraperIds, allowedModelIds, visibleScrapers, visibleModels } = useAllowedEngines(
+    shoppingEnabled,
+    brandId,
+  );
   const tTags = useTranslations('prompts.tags');
   const tErrors = useTranslations('prompts.errors');
   const t = useTranslations('prompts.editDialog');
@@ -4012,7 +4016,7 @@ function AllPromptsTab({
     open: boolean;
     preset: BulkPlatformsPreset | null;
   }>({ open: false, preset: null });
-  const { visibleScrapers: platformChoices } = useAllowedEngines(false);
+  const { visibleScrapers: platformChoices } = useAllowedEngines(false, activeBrandId);
   // A Locations view cell opens the panel on its location (PROMPT-015b).
   const [panelRegion, setPanelRegion] = useState<string | null>(null);
   const openPositionsPanel = useCallback(

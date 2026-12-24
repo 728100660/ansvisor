@@ -48,6 +48,9 @@ let bulkRows: {
 }[] = [];
 /** Slots in use per platform, as org_platform_slot_usage answers (00564). */
 let slotUsageRows: { platform: string; slots: number }[] = [];
+let wenxinRevoked = false;
+let allocatedRows: { id: string; is_active: boolean; changed: boolean; enabled?: boolean; waiting?: boolean }[] = [];
+let resumeKeepsWaiting = false;
 const capacity = vi.hoisted(() => ({ settleSlots: vi.fn() }));
 vi.mock('@/lib/prompt-capacity', () => capacity);
 let appliedLocations: unknown[] = [];
@@ -92,7 +95,7 @@ vi.mock('@/lib/supabase/server', () => ({
   createClient: vi.fn(async () => ({
     // The position sums come as one jsonb value (00153), which PostgREST's
     // 1000-row cap doesn't cut; the old row-returning RPC would have been cut.
-    rpc: (fn: string, args?: { p_date_to?: string; p_updates?: unknown[] }) => {
+    rpc: (fn: string, args?: { p_date_to?: string; p_updates?: unknown[]; p_prompt_ids?: string[]; p_add_platforms?: string[] }) => {
       const call = { fn, ranged: false };
       if (fn.startsWith('prompt_position_summaries')) positionCalls.push(call);
       const result = () => {
@@ -112,6 +115,24 @@ vi.mock('@/lib/supabase/server', () => ({
           return { data: positionData.slice(0, 1000), error: null };
         }
         if (fn === 'org_platform_slot_usage') return { data: slotUsageRows, error: null };
+        if (fn === 'allocate_prompt_batch') {
+          if (args?.p_add_platforms || args?.p_prompt_ids?.length !== 1) {
+            return { data: allocatedRows, error: null };
+          }
+          const changed = !promptRow?.is_active && !resumeKeepsWaiting;
+          if (changed) writes.push({ is_active: true, waiting_since: null });
+          const is_active = !resumeKeepsWaiting;
+          return {
+            data: [{ is_active, changed, prompt: { ...promptRow, id: args.p_prompt_ids[0], is_active } }],
+            error: null,
+          };
+        }
+        if (fn === 'brand_tobeseen_platforms') {
+          const data = wenxinRevoked
+            ? [{ platform: 'wenxin-web', admitted: false, explicitly_disabled: true }]
+            : [{ platform: 'doubao-web', admitted: true }];
+          return { data, error: null };
+        }
         if (fn === 'apply_prompt_locations') {
           appliedLocations.push(args?.p_updates);
           return { data: args?.p_updates?.length ?? 0, error: null };
@@ -140,7 +161,7 @@ vi.mock('@/lib/supabase/server', () => ({
             .filter((row) => ids.includes(row.id))
             .map((row) => ({
               ...row,
-              prompt_sets: { brands: { organization_id: 'org-1' } },
+              prompt_sets: { brand_id: 'b1', brands: { organization_id: 'org-1' } },
             })),
           error: null,
         }),
@@ -200,6 +221,7 @@ const {
   getPromptLocationMatrix,
   getPromptsPageData,
   setPromptActive,
+  setPromptsActive,
   updatePromptLocations,
 } = await import('./prompt');
 
@@ -213,6 +235,7 @@ describe('setPromptActive', () => {
     writes = [];
     usageFails = false;
     plan = capped(50);
+    resumeKeepsWaiting = false;
   });
 
   it('refuses to resume a prompt whose locations no longer fit, and writes nothing', async () => {
@@ -283,6 +306,26 @@ describe('setPromptActive', () => {
     const result = await setPromptActive('p1', true);
 
     expect(result).toMatchObject({ prompt: { isActive: true } });
+  });
+
+  it('reports a single prompt that the database kept waiting as a failed restoration', async () => {
+    promptRow = { regions: ['US'], is_active: false };
+    usedLocations = 0;
+    resumeKeepsWaiting = true;
+    expect(await setPromptActive('p1', true)).toMatchObject({ error: expect.stringContaining('still waiting') });
+  });
+
+  it('counts only prompts the database actually restored in a batch', async () => {
+    bulkRows = [
+      { id: 'p1', regions: ['US'], is_active: false },
+      { id: 'p2', regions: ['US'], is_active: false },
+    ];
+    allocatedRows = [
+      { id: 'p1', is_active: false, changed: false },
+      { id: 'p2', is_active: true, changed: true },
+    ];
+    usedLocations = 0;
+    expect(await setPromptsActive(['p1', 'p2'], true)).toEqual({ updated: 1 });
   });
 
   it('returns an error and writes nothing for a prompt it cannot see', async () => {
@@ -452,6 +495,7 @@ describe('bulkUpdatePromptPlatforms (00564)', () => {
     writes = [];
     blockedTagWrites = new Set();
     capacity.settleSlots.mockClear();
+    wenxinRevoked = false;
     plan = growthWithClaude();
     slotUsageRows = [{ platform: 'claude-web', slots: 296 }];
     bulkRows = [
@@ -484,6 +528,30 @@ describe('bulkUpdatePromptPlatforms (00564)', () => {
     expect(result).toMatchObject({ code: 'slots' });
     expect('error' in result && result.error).toContain('Claude needs 3 slots and has 2 free.');
     expect(writes).toEqual([]);
+  });
+
+  it('reports the platforms enabled and waiting from one managed batch allocation', async () => {
+    allocatedRows = [
+      { id: 'p1', is_active: true, changed: true, enabled: true, waiting: false },
+      { id: 'p2', is_active: true, changed: true, enabled: false, waiting: true },
+    ];
+    const result = await bulkUpdatePromptPlatforms(['p2', 'p1'], 'add', ['doubao-web']);
+    expect(result).toEqual({ updated: 2, unchanged: 0, blocked: 0, enabled: 1, waiting: 1 });
+    expect(writes).toEqual([]);
+    expect(capacity.settleSlots).not.toHaveBeenCalled();
+  });
+
+  it('honors legacy Wenxin revocation and accepts paid prompts without a brand configuration', async () => {
+    plan = { ...plan, slots: { ...plan.slots, 'wenxin-web': 3 } };
+    wenxinRevoked = true;
+    expect(await bulkUpdatePromptPlatforms(['p1', 'p2'], 'add', ['wenxin-web'])).toEqual({
+      error: 'Platform wenxin-web is unavailable for this brand.',
+    });
+    expect(writes).toEqual([]);
+    wenxinRevoked = false;
+    expect(await bulkUpdatePromptPlatforms(['p1', 'p2'], 'add', ['wenxin-web'])).toEqual({
+      updated: 2, unchanged: 0, blocked: 0,
+    });
   });
 
   it('refuses a platform the plan has no slots for', async () => {

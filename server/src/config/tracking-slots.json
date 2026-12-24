@@ -1,6 +1,7 @@
 {
   "unit": 100,
   "standard": ["chatgpt-web", "gemini-web", "google-aio", "google-aimode", "copilot-web"],
+  "domesticIncluded": ["doubao-web", "deepseek-web", "kimi-web", "qianwen-web", "yuanbao-web"],
   "platforms": [
     { "id": "chatgpt-web", "stripeId": "chatgpt_web", "group": "standard", "centsPer100": 1500 },
     { "id": "gemini-web", "stripeId": "gemini_web", "group": "standard", "centsPer100": 1500 },

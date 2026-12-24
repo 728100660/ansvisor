@@ -7293,6 +7293,7 @@ export type Database = {
           stripe_subscription_id: string | null
           subscription_ends_at: string | null
           subscription_status: string
+          tobeseen_enabled: boolean
           trial_without_card: boolean
           updated_at: string
         }
@@ -7321,6 +7322,7 @@ export type Database = {
           stripe_subscription_id?: string | null
           subscription_ends_at?: string | null
           subscription_status?: string
+          tobeseen_enabled?: boolean
           trial_without_card?: boolean
           updated_at?: string
         }
@@ -7349,6 +7351,7 @@ export type Database = {
           stripe_subscription_id?: string | null
           subscription_ends_at?: string | null
           subscription_status?: string
+          tobeseen_enabled?: boolean
           trial_without_card?: boolean
           updated_at?: string
         }
@@ -9249,6 +9252,41 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      allocate_prompt_batch: {
+        Args: { p_prompt_ids: string[]; p_add_platforms?: string[] }
+        Returns: {
+          id: string
+          is_active: boolean
+          changed: boolean
+          enabled: boolean
+          waiting: boolean
+          prompt: Json
+        }[]
+      }
+      brand_tobeseen_platforms: {
+        Args: { p_brand_id: string }
+        Returns: {
+          platform: string
+          enabled: boolean
+          admitted: boolean
+          slot_limit: number
+          explicitly_disabled: boolean
+        }[]
+      }
+      replace_brand_platforms: {
+        Args: { p_brand_id: string; p_platforms: Json }
+        Returns: {
+          api_model: string | null
+          brand_id: string
+          check_frequency: string
+          created_at: string
+          id: string
+          is_enabled: boolean
+          last_checked_at: string | null
+          platform: string
+          updated_at: string
+        }[]
+      }
       action_entity_counts: {
         Args: { p_action_ids: string[] }
         Returns: {

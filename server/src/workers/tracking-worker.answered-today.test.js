@@ -31,6 +31,7 @@ vi.mock('../config/supabase.js', () => {
       case 'tracking_runs':
         if (did('insert')) return { data: { id: 'r1', started_at: db.answeredAt }, error: null };
         if (did('not')) return { data: [{ id: 'yesterday' }], error: null };
+        if (did('update')) return { data: { id: 'r1' }, error: null };
         return { error: null };
       case 'organizations':
         return { data: { plan: 'growth', plan_overrides: null, add_on_slots: {} }, error: null };

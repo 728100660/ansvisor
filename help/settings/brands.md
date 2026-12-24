@@ -25,6 +25,10 @@ A brand opens with **Brands › its name** at the top. Click **Brands** to go ba
 
 On a brand's **General** tab, **Content language** is the language Ansvisor writes the brand's prompt suggestions, topics and content in. It's set when you add the brand. Change it there if suggestions come in the wrong language, then click **Save changes**. Your tracked prompts stay as they are.
 
+## Collection platforms
+
+When collection platforms are available to your workspace, admins and managers can choose the enabled platforms in the brand's settings. A platform can be unavailable when the workspace has no tracking slots for it or its subscription is inactive. Changing a brand's selection affects which platforms can be used for that brand's tracking.
+
 ## The brand's logo
 
 On the **General** tab, the **Brand logo** card holds the brand's one logo. Admins and managers upload a PNG, SVG or JPG there; on a plan with white label it goes on the cover of the brand's reports, beside "Prepared for" and the brand's name. Under the upload, **Or paste a logo URL** takes a link to a logo instead; click **Save URL**. Leave it empty and the brand shows its primary domain's favicon.

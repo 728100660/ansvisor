@@ -149,6 +149,10 @@ export interface Plan {
    * workspace's plan (plan-row.ts withSlots); absent: no per-platform limit.
    */
   slots?: Readonly<Record<string, number>>;
+  /** The organization enabled ToBeSeen and can configure brand platforms. */
+  tobeseenEnabled?: boolean;
+  /** This subscription includes the five additional ToBeSeen platforms. */
+  domesticIncluded?: boolean;
   /**
    * The free trial without a card (00582): set on a workspace's plan while it
    * runs, with NO_CARD_TRIAL's smaller limits (applyNoCardTrial).

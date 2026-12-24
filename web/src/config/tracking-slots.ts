@@ -62,6 +62,25 @@ export const STANDARD_SLOT_PLATFORMS: readonly string[] = [
 const BY_ID = new Map(SLOT_PLATFORMS.map((p) => [p.id, p]));
 const BY_STRIPE_ID = new Map(SLOT_PLATFORMS.map((p) => [p.stripeId, p]));
 
+/** Included for eligible ToBeSeen workspaces, outside the purchasable catalog. */
+export const DOMESTIC_INCLUDED_PLATFORMS: readonly string[] = [
+  'doubao-web',
+  'deepseek-web',
+  'kimi-web',
+  'qianwen-web',
+  'yuanbao-web',
+];
+
+export const WENXIN_PLATFORM = 'wenxin-web';
+
+export function isDomesticIncluded(platform: string): boolean {
+  return DOMESTIC_INCLUDED_PLATFORMS.includes(platform);
+}
+
+export function isSlotMetered(platform: string): boolean {
+  return BY_ID.has(platform) || isDomesticIncluded(platform);
+}
+
 /** The slot platform for a platform id, or null when slots aren't sold for it. */
 export function slotPlatform(id: string): SlotPlatform | null {
   return BY_ID.get(id) ?? null;
@@ -91,13 +110,20 @@ export function slotUnitCents(platformId: string, interval: SlotInterval): numbe
  * platforms are its `allowedScrapers`; Growth's and Enterprise's are the
  * standard five. -1 (no limit, self-hosted) carries through.
  */
-export function includedSlots(limits: {
-  maxPrompts: number;
-  allowedScrapers?: readonly string[];
-}): Record<string, number> {
+export function includedSlots(
+  limits: { maxPrompts: number; allowedScrapers?: readonly string[] },
+  { domesticIncluded = false, tobeseenEnabled = false } = {},
+): Record<string, number> {
   const own = limits.allowedScrapers ?? STANDARD_SLOT_PLATFORMS;
   const included: Record<string, number> = {};
   // ChatGPT Shopping runs beside ChatGPT and has no slots of its own.
-  for (const id of own) if (BY_ID.has(id)) included[id] = limits.maxPrompts;
+  for (const id of own) {
+    if (BY_ID.has(id) && !(tobeseenEnabled && id === WENXIN_PLATFORM)) {
+      included[id] = limits.maxPrompts;
+    }
+  }
+  if (domesticIncluded) {
+    for (const id of DOMESTIC_INCLUDED_PLATFORMS) included[id] = limits.maxPrompts;
+  }
   return included;
 }

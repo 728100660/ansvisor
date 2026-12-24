@@ -16717,6 +16717,8 @@
       "over": "Needs {count} prompt locations · {left} left on your plan"
     },
     "bulkPlatforms": {
+      "collectionUnavailable": "Collection unavailable",
+      "waitingForSlots": "{count, plural, one {# prompt is waiting for platform slots} other {# prompts are waiting for platform slots}}",
       "bulkButton": "Platforms",
       "bulkAdd": "Add platforms",
       "bulkRemove": "Remove platforms",

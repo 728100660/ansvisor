@@ -115,6 +115,10 @@ export const DEMO_GUARDED = [
     brandIn('query'),
     rowIn('ads_accounts', 'path', 'accountId'),
   ),
+  // RPA collection is paid work for a brand; retry resolves its batch.
+  guard('POST /rpa/batches', brandIn('body')),
+  guard('POST /rpa/batches/:id/retry-failed', rowIn('rpa_batches', 'path')),
+
 
   // Site Audit (audits.js).
   guard('POST /audits', brandIn('body')),
@@ -307,6 +311,7 @@ export const DEMO_GUARDED = [
 
 /** The write routes left open on a demo brand, and why. */
 export const DEMO_OPEN = [
+  open('POST /rpa/sync', 'Internal collection sync is restricted to service-role callers.'),
   open(
     'POST /ai-text/translate',
     "AI-written text in the reader's language (LOC-010): reads rows the caller may see and keeps their translations, changing no sample data; each row and language is translated once.",

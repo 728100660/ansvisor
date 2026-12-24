@@ -7,6 +7,10 @@ import { isValidLocation, locationCode } from '@/lib/region';
 import { brandSetIds } from '@/lib/prompt-pause';
 import { NO_TOPICS, NO_TOPICS_MESSAGE, brandHasTopics } from '@/lib/topics-required';
 import type { Plan } from '@/config/plans';
+import {
+  checkPromptCollectionPlatforms,
+  isManagedCollectionPlatform,
+} from '@/lib/collection-platforms';
 
 /**
  * Saving new prompts for a brand (PROMPT-005's import, Chat's and MCP's
@@ -22,14 +26,21 @@ export type Client = Awaited<ReturnType<typeof dbClient>>;
 /** A prompt's text as two are compared: case and spacing aside (the natural key, CHAT-20 §11c). */
 export const textKey = (text: string) => text.trim().toLowerCase().replace(/\s+/g, ' ');
 
-export function filterByPlan(plan: Plan, platforms: string[], models: string[]) {
+export function filterByPlan(
+  plan: Plan,
+  platforms: string[],
+  models: string[],
+  collectionPlatforms: ReadonlySet<string> = new Set(),
+) {
   // On a plan with tracking slots, a platform with none is left out (00564).
   const allowedScrapers = promptPlatformsAllowed(plan) ?? new Set(ALL_SCRAPERS.map((s) => s.id));
   const allowedModels = plan.limits.allowedModels
     ? new Set(plan.limits.allowedModels)
     : new Set(ALL_MODELS.map((m) => m.id));
   return {
-    platforms: platforms.filter((p) => allowedScrapers.has(p)),
+    platforms: platforms.filter((p) =>
+      isManagedCollectionPlatform(plan, p) ? collectionPlatforms.has(p) : allowedScrapers.has(p),
+    ),
     models: models.filter((m) => allowedModels.has(m)),
   };
 }
@@ -171,6 +182,17 @@ export async function importPromptRowsWith(
     supabase.from('topics').select('id, name').eq('brand_id', brandId),
   ]);
   const shopping = !!brandRow?.shopping_mode_enabled;
+  let collectionPlatforms: ReadonlySet<string>;
+  try {
+    collectionPlatforms = await checkPromptCollectionPlatforms(
+      supabase,
+      brandId,
+      plan,
+      rows.flatMap((row) => row.platforms),
+    );
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : 'Platform access could not be read.' };
+  }
   const keyOf = textKey;
   const seen = new Set((existing ?? []).map((p) => keyOf(p.text as string)));
   const topicIds = new Map((topicRows ?? []).map((t) => [keyOf(t.name as string), t.id as string]));
@@ -188,7 +210,7 @@ export async function importPromptRowsWith(
       isValidLocation,
     );
     if (regions.length === 0) return [];
-    const filtered = filterByPlan(plan, r.platforms, r.models);
+    const filtered = filterByPlan(plan, r.platforms, r.models, collectionPlatforms);
     const platforms = shopping
       ? Array.from(new Set([...filtered.platforms, 'chatgpt-shopping']))
       : stripShoppingWhenDisabled(filtered.platforms, false);
@@ -234,7 +256,28 @@ export async function importPromptRowsWith(
 
   // Platforms past their tracking slots wait before the first run.
   await settleOrgSlots(orgId, plan);
-  return { imported: (inserted ?? []) as ImportedPromptRow[] };
+  const imported = (inserted ?? []) as ImportedPromptRow[];
+  if (collectionPlatforms.size) {
+    // The locked allocation can make a prompt wait even when the import's
+    // organization-wide location cap had room for it.
+    for (let start = 0; start < imported.length; start += 100) {
+      const chunk = imported.slice(start, start + 100);
+      const { data: written, error: readError } = await supabase
+        .from('prompts')
+        .select('id, is_active')
+        .in(
+          'id',
+          chunk.map((row) => row.id),
+        );
+      if (readError) {
+        console.error('[slots] Imported prompt status unreadable:', readError.message);
+        continue;
+      }
+      const waiting = new Set((written ?? []).filter((row) => !row.is_active).map((row) => row.id));
+      for (const row of chunk) if (waiting.has(row.id)) row.waiting = true;
+    }
+  }
+  return { imported };
 }
 
 export type AddTopicPromptsResult =

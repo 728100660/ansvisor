@@ -22,6 +22,8 @@ import { planBulkPlatformChange } from '@/lib/prompt-platform-change';
 import type { SlotMeter } from '@/lib/prompt-usage-summary';
 import { cn } from '@/lib/utils';
 import type { Prompt } from '@/types';
+import { usePlanContext } from '@/components/providers/plan-provider';
+import { isDomesticIncluded, WENXIN_PLATFORM } from '@/config/tracking-slots';
 
 type Mode = 'add' | 'remove';
 
@@ -63,6 +65,7 @@ export function BulkPlatformsDialog({
   const t = useTranslations('prompts.bulkPlatforms');
   const serverError = useServerErrorText();
   const format = useFormatter();
+  const { tobeseenEnabled } = usePlanContext();
   const [mode, setMode] = useState<Mode>('add');
   const [picked, setPicked] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
@@ -110,7 +113,12 @@ export function BulkPlatformsDialog({
   };
   const short = removing
     ? []
-    : [...change.needed].filter(([platform, needed]) => needed > free(platform));
+    : [...change.needed].filter(
+        ([platform, needed]) =>
+          !isDomesticIncluded(platform) &&
+          (!tobeseenEnabled || platform !== WENXIN_PLATFORM) &&
+          needed > free(platform),
+      );
 
   const toggle = (id: string) =>
     setPicked(picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id]);
@@ -128,7 +136,16 @@ export function BulkPlatformsDialog({
         setError(serverError(result, result.error));
         return;
       }
-      toast.success(t(removing ? 'removed' : 'done', { count: result.updated }));
+      if (result.waiting) {
+        const waiting = t('waitingForSlots', { count: result.waiting });
+        if (result.enabled) {
+          toast.success(t('done', { count: result.enabled }), { description: waiting });
+        } else {
+          toast.info(waiting);
+        }
+      } else {
+        toast.success(t(removing ? 'removed' : 'done', { count: result.updated }));
+      }
       onOpenChange(false);
       onDone();
     } catch {

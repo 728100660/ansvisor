@@ -154,7 +154,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
     supabase
       .from('organizations')
       .select(
-        'name, plan, subscription_status, plan_overrides, add_on_prompts, add_on_brands, add_on_slots, stripe_subscription_id, subscription_ends_at, cancel_at_period_end, trial_without_card, no_card_trial_card_at, no_card_trial_plan',
+        'name, plan, subscription_status, plan_overrides, add_on_prompts, add_on_brands, add_on_slots, stripe_subscription_id, subscription_ends_at, cancel_at_period_end, trial_without_card, no_card_trial_card_at, no_card_trial_plan, tobeseen_enabled',
       )
       .eq('id', profile.organization_id)
       .single(),
@@ -363,6 +363,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
         planId={planId}
         allowedModelIds={allowedModelIds}
         promptPlatformIds={promptPlatformIds}
+        tobeseenEnabled={org?.tobeseen_enabled === true}
         subscriptionActive={subscriptionActive}
         subscriptionStatus={subscriptionStatus}
         planEndsAt={org?.cancel_at_period_end ? (org.subscription_ends_at as string | null) : null}

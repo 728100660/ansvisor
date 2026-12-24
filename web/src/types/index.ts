@@ -115,6 +115,12 @@ export type AIPlatform =
   | 'copilot-web'
   | 'grok-web'
   | 'perplexity-web'
+  | 'doubao-web'
+  | 'deepseek-web'
+  | 'kimi-web'
+  | 'qianwen-web'
+  | 'yuanbao-web'
+  | 'wenxin-web'
   | 'gemini-web';
 
 export type CheckFrequency = 'daily' | 'weekly' | 'monthly';

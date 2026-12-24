@@ -29,6 +29,7 @@ import publicReportCardRoutes from './routes/public-report-card.js';
 import botIngestRoutes from './routes/bot-ingest.js';
 import anakinCallbackRoutes from './routes/anakin-callback.js';
 import cloroCallbackRoutes from './routes/cloro-callback.js';
+import tobeseenCallbackRoutes from './routes/tobeseen-callback.js';
 import internalTriggerTrackingRoutes from './routes/internal-trigger-tracking.js';
 import internalChatBudgetRoutes from './routes/internal-chat-budget.js';
 import internalChatNoticesRoutes from './routes/internal-chat-notices.js';
@@ -124,6 +125,7 @@ import { startFollowUpChecks } from './lib/impact-ledger/follow-up.js';
 import { startReportCardQueue } from './lib/report-card/queue.js';
 import { startAdsSync } from './lib/ads/sync.js';
 import { adsSyncers } from './lib/ads/syncers.js';
+import { startCollectionLifecycle } from './lib/tobeseen/runtime.js';
 
 // Before anything starts: a stray rejection is logged, not a crash.
 handleProcessErrors();
@@ -139,6 +141,7 @@ const server = http.createServer(app);
 app.use('/cloro/callback', express.raw({ type: 'application/json', limit: '50mb' }));
 // /anakin/callback likewise: Anakin signs the raw body (anakin-webhook-verify.js).
 app.use('/anakin/callback', express.raw({ type: 'application/json', limit: '50mb' }));
+app.use('/callbacks/tobeseen', express.raw({ type: 'application/json', limit: '2mb' }));
 // Slack's clicks (/webhooks/slack/interactivity) are signed over the raw form body too.
 app.use('/webhooks/slack', express.raw({ type: () => true, limit: '256kb' }));
 // AI-bot requests from brands' Cloudflare / Vercel / Fastly (AT-010): authenticated by
@@ -932,6 +935,7 @@ app.use('/api/internal/trigger-tracking', internalTriggerTrackingRoutes);
 // After the raw body parsers mounted for these paths at the top.
 app.use('/cloro/callback', cloroCallbackRoutes);
 app.use('/anakin/callback', anakinCallbackRoutes);
+app.use('/callbacks/tobeseen', tobeseenCallbackRoutes);
 
 // Public, webhook-secret-authenticated status callback for external workflows.
 // It is mounted outside /api so no dashboard JWT is required; the router has its own stricter limiter.
@@ -987,6 +991,10 @@ const PORT = process.env.PORT || 80;
 
 server.listen(PORT, async () => {
   logger.info({ port: PORT, env: process.env.NODE_ENV }, 'server running');
+
+  // ToBeSeen uses the same worker lifecycle for restart recovery, ready
+  // outbox claims, and incremental supplier pulls. It remains off by default.
+  startCollectionLifecycle().catch((err) => logger.error({ err }, '[tobeseen] lifecycle failed'));
 
   // Startup job maintenance acts on every job in the database: it fails all
   // 'active' jobs as interrupted, deletes old Cloro tasks and takes over

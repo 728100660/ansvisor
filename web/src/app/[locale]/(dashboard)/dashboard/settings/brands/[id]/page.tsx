@@ -86,6 +86,12 @@ import { BRANDS_SETTINGS_PATH } from '@/lib/brand-path';
 import { trackingSnippetTag } from '@/lib/conversion-tracking';
 import { parseBrandAliases, sameBrandAliases } from '@/lib/brand-aliases';
 import { useCaughtErrorText, useServerErrorText } from '@/hooks/use-server-error';
+import {
+  getBrandCollectionPlatforms,
+  setBrandCollectionPlatform,
+} from '@/lib/actions/brand-platform';
+import { usePlanContext } from '@/components/providers/plan-provider';
+import { platformLabel } from '@/config/platform-labels';
 
 interface PageProps {
   params: Promise<{ id: string }>;
@@ -177,6 +183,7 @@ export default function BrandSettingsPage({ params, searchParams }: PageProps) {
 
         <TabsContent value="tracking" className="space-y-6">
           <TrackingTab brand={brand} />
+          <CollectionPlatformsCard key={brand.id} brandId={brand.id} />
           <ConversionsCard
             brand={brand}
             onUpdate={(updated) => updateBrandStore(brand.id, updated)}
@@ -1077,6 +1084,71 @@ function CompetitorsTab({ brandId }: { brandId: string }) {
 }
 
 // ─── Tracking Tab ────────────────────────────────────────────────────────
+
+function CollectionPlatformsCard({ brandId }: { brandId: string }) {
+  const { canManage } = useUserRole();
+  const { tobeseenEnabled, subscriptionActive } = usePlanContext();
+  const caughtError = useCaughtErrorText();
+  const t = useTranslations('prompts.bulkPlatforms');
+  const [platforms, setPlatforms] = useState<
+    Awaited<ReturnType<typeof getBrandCollectionPlatforms>>
+  >([]);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    void getBrandCollectionPlatforms(brandId).then(
+      (rows) => {
+        if (live) setPlatforms(rows);
+      },
+      () => {
+        if (live) setPlatforms([]);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [brandId, tobeseenEnabled]);
+
+  async function toggle(platform: string, enabled: boolean) {
+    setSaving(true);
+    try {
+      await setBrandCollectionPlatform(brandId, platform, enabled);
+      setPlatforms(await getBrandCollectionPlatforms(brandId));
+    } catch (error) {
+      toast.error(caughtError(error, t('saveFailed')));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (!platforms.length) return null;
+  return (
+    <Card className="mt-4">
+      <CardHeader>
+        <CardTitle>ToBeSeen</CardTitle>
+      </CardHeader>
+      <CardContent className="grid gap-3 sm:grid-cols-2">
+        {platforms.map((row) => (
+          <div key={row.platform} className="flex items-center gap-2">
+            <Checkbox
+              id={`collection-${row.platform}`}
+              checked={row.enabled}
+              disabled={
+                saving || !canManage || (!row.enabled && (!subscriptionActive || row.slot_limit === 0))
+              }
+              onCheckedChange={(checked) => void toggle(row.platform, checked === true)}
+            />
+            <Label htmlFor={`collection-${row.platform}`}>{platformLabel(row.platform)}</Label>
+            {row.enabled && !row.admitted && (
+              <Badge variant="secondary">{t('collectionUnavailable')}</Badge>
+            )}
+          </div>
+        ))}
+      </CardContent>
+    </Card>
+  );
+}
 
 function TrackingTab({ brand }: { brand: Brand }) {
   const t = useTranslations('brands.settings.traffic');

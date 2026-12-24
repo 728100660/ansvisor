@@ -8,7 +8,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  */
 
 const STARTED = '2026-10-29T10:00:00.000Z';
-const db = vi.hoisted(() => ({ stampedRuns: [], pendingPolls: [], pendingRows: [] }));
+const db = vi.hoisted(() => ({
+  stampedRuns: [], pendingPolls: [], pendingRows: [], platforms: [], regions: [], models: [], org: null, rpc: vi.fn(),
+  planUpdateError: false, planWriteEvents: [],
+  planPayload: null,
+}));
 
 vi.mock('../config/supabase.js', () => {
   const answer = (table, ops) => {
@@ -28,14 +32,22 @@ vi.mock('../config/supabase.js', () => {
             {
               id: 'p1',
               text: 'best x',
-              platforms: ['chatgpt-web', 'copilot-web'],
-              regions: ['US'],
+              platforms: db.platforms,
+              regions: db.regions,
+              models: db.models,
             },
           ],
           error: null,
         };
+      case 'organizations':
+        return { data: db.org, error: null };
       case 'tracking_runs':
         if (did('insert')) return { data: { id: 'r1', started_at: STARTED }, error: null };
+        if (did('update')) {
+          if (db.planUpdateError) return { data: null, error: { message: 'injected plan update failure' } };
+          db.planWriteEvents.push('plan');
+          return { data: { id: 'r1' }, error: null };
+        }
         if (did('not')) return { data: db.stampedRuns, error: null };
         return { error: null };
       case 'cloro_pending_tasks':
@@ -49,6 +61,7 @@ vi.mock('../config/supabase.js', () => {
   };
   return {
     default: {
+      rpc: db.rpc,
       from: (table) => {
         const ops = [];
         const chain = new Proxy(
@@ -62,6 +75,7 @@ vi.mock('../config/supabase.js', () => {
                 return async () => answer(table, ops);
               return (...args) => {
                 ops.push(prop);
+                if (prop === 'update' && table === 'tracking_runs') db.planPayload = args[0];
                 if (prop === 'insert' && table === 'cloro_pending_tasks')
                   db.pendingRows.push(...args[0]);
                 return chain;
@@ -101,9 +115,12 @@ vi.mock('../lib/cloro-countries.js', async (importOriginal) => ({
 }));
 const settleTrackingRun = vi.hoisted(() => vi.fn());
 vi.mock('../lib/run-settlement.js', () => ({ settleTrackingRun }));
+const collectionService = vi.hoisted(() => ({ enabled: false, createBatch: vi.fn(), dispatchBatch: vi.fn() }));
+vi.mock('../lib/tobeseen/runtime.js', () => ({ collectionService }));
 const refreshRunDays = vi.hoisted(() => vi.fn());
 vi.mock('../lib/insights-rollups.js', () => ({ refreshRunDays }));
-vi.mock('../lib/ai-tracker.js', () => ({ runPrompt: vi.fn(), analyzeSentimentAI: vi.fn() }));
+const runPrompt = vi.hoisted(() => vi.fn());
+vi.mock('../lib/ai-tracker.js', () => ({ runPrompt, analyzeSentimentAI: vi.fn() }));
 vi.mock('../lib/opportunity-generator.js', () => ({ generateContentOpportunities: vi.fn() }));
 vi.mock('../lib/prompt-clusters.js', () => ({ refreshPromptClusters: vi.fn() }));
 vi.mock('../lib/site-pages.js', () => ({ refreshSitePages: vi.fn() }));
@@ -123,18 +140,35 @@ beforeEach(() => {
   taskIds = 0;
   db.stampedRuns = [{ id: 'yesterday' }];
   db.pendingRows = [];
-  cloroSubmit.mockReset().mockImplementation(async ({ scraperId }) => ({
-    taskId: `cloro-${++taskIds}`,
-    scraperId,
-    legacy: false,
-  }));
+  db.pendingPolls = [[]];
+  db.platforms = ['chatgpt-web', 'copilot-web'];
+  db.regions = ['US'];
+  db.models = [];
+  db.planUpdateError = false;
+  db.planWriteEvents = [];
+  db.planPayload = null;
+  collectionService.enabled = false;
+  collectionService.createBatch.mockReset().mockImplementation(async () => {
+    db.planWriteEvents.push('tobeseen');
+    return { id: 'batch-1' };
+  });
+  collectionService.dispatchBatch.mockReset().mockResolvedValue({ units: [{ status: 'accepted' }] });
+  db.org = null;
+  db.rpc.mockReset().mockResolvedValue({ data: [], error: null });
+  runPrompt.mockClear();
+  cloroSubmit.mockReset().mockImplementation(async ({ scraperId }) => {
+    db.planWriteEvents.push('cloro');
+    return { taskId: `cloro-${++taskIds}`, scraperId, legacy: false };
+  });
   loadSupportedCountries.mockClear();
-  anakinSubmit.mockReset().mockImplementation(async ({ scraperId }) => ({
-    taskId: `job-${++taskIds}`,
-    scraperId,
-    legacy: false,
-  }));
-  settleTrackingRun.mockReset().mockResolvedValue({ stamped: true, lateStamp: null });
+  anakinSubmit.mockReset().mockImplementation(async ({ scraperId }) => {
+    db.planWriteEvents.push('anakin');
+    return { taskId: `job-${++taskIds}`, scraperId, legacy: false };
+  });
+  settleTrackingRun.mockReset().mockImplementation(async () => {
+    db.planWriteEvents.push('settle');
+    return { stamped: true, lateStamp: null };
+  });
   refreshRunDays.mockReset().mockResolvedValue(true);
 });
 
@@ -144,6 +178,125 @@ afterEach(() => {
 });
 
 describe('processTrackingJob on Anakin', () => {
+  it('preflights every domestic candidate before any outbound call in a manual run', async () => {
+    vi.stubEnv('IS_CLOUD', 'true');
+    db.org = { plan: 'growth', subscription_status: 'active', tobeseen_enabled: true };
+    db.platforms = ['chatgpt-web', 'doubao-web', 'kimi-web'];
+    db.rpc.mockImplementation(async (name) => ({
+      error: null,
+      data: name === 'brand_tobeseen_platforms'
+        ? [{ platform: 'doubao-web', admitted: true, slot_limit: 250 }]
+        : [],
+    }));
+
+    await expect(processTrackingJob({ brandId: 'b1', source: 'manual' })).rejects.toThrow(
+      'doubao-web: ToBeSeen dispatcher is unavailable, kimi-web: platform is not admitted',
+    );
+    expect(anakinSubmit).not.toHaveBeenCalled();
+    expect(cloroSubmit).not.toHaveBeenCalled();
+    expect(runPrompt).not.toHaveBeenCalled();
+    expect(loadSupportedCountries).not.toHaveBeenCalled();
+  });
+
+  it('fails before every supplier and settlement when the manual mixed plan update errors', async () => {
+    vi.stubEnv('IS_CLOUD', 'false');
+    vi.stubEnv('PLATFORM_PROVIDER_OVERRIDES', 'copilot-web=cloro');
+    collectionService.enabled = true;
+    db.platforms = ['doubao-web', 'chatgpt-web', 'copilot-web'];
+    db.regions = ['110000'];
+    db.models = ['gpt-4o'];
+    db.planUpdateError = true;
+
+    await expect(processTrackingJob({ brandId: 'b1', source: 'manual' })).rejects.toThrow(
+      'failed to persist complete tracking run plan: injected plan update failure',
+    );
+    expect(collectionService.createBatch).not.toHaveBeenCalled();
+    expect(collectionService.dispatchBatch).not.toHaveBeenCalled();
+    expect(anakinSubmit).not.toHaveBeenCalled();
+    expect(cloroSubmit).not.toHaveBeenCalled();
+    expect(runPrompt).not.toHaveBeenCalled();
+    expect(settleTrackingRun).not.toHaveBeenCalled();
+    expect(db.planWriteEvents).toEqual([]);
+  });
+
+  it('persists the full mixed plan target row before ToBeSeen, RPA, API, and settlement', async () => {
+    vi.stubEnv('IS_CLOUD', 'false');
+    vi.stubEnv('PLATFORM_PROVIDER_OVERRIDES', 'copilot-web=cloro');
+    collectionService.enabled = true;
+    db.platforms = ['doubao-web', 'chatgpt-web', 'copilot-web'];
+    db.regions = ['110000'];
+    db.models = ['gpt-4o'];
+    runPrompt.mockImplementation(async () => {
+      db.planWriteEvents.push('api');
+      return { text: 'answer', citations: [], model: 'gpt-4o' };
+    });
+
+    const running = processTrackingJob({ brandId: 'b1', source: 'manual' });
+    for (let i = 0; i < 4; i++) await vi.advanceTimersByTimeAsync(15_000);
+    await running;
+
+    expect(db.planWriteEvents[0]).toBe('plan');
+    expect(db.planWriteEvents).toEqual(expect.arrayContaining(['tobeseen', 'anakin', 'cloro', 'api']));
+    expect(db.planWriteEvents.at(-1)).toBe('settle');
+    expect(db.planPayload).toEqual({
+      planned_tasks: 4,
+      planned_domestic_tasks: 1,
+      planned_overseas_rpa_tasks: 2,
+      planned_api_tasks: 1,
+    });
+    expect(settleTrackingRun).toHaveBeenCalledTimes(1);
+    expect(settleTrackingRun.mock.calls[0][0]).toMatchObject({ plannedTasks: 4 });
+  });
+
+  it.each([true, false])('keeps cron overseas and paid legacy Wenxin with ToBeSeen flag %s', async (enabled) => {
+    vi.stubEnv('IS_CLOUD', 'true');
+    db.org = {
+      plan: 'growth', subscription_status: 'active', tobeseen_enabled: enabled,
+      add_on_slots: { 'wenxin-web': 2 },
+    };
+    db.platforms = ['chatgpt-web', 'doubao-web', 'wenxin-web'];
+    db.rpc.mockImplementation(async (name) => name === 'brand_tobeseen_platforms'
+      ? { data: [], error: null }
+      : { data: null, error: { message: 'slot usage read failed' } });
+    const run = processTrackingJob({ brandId: 'b1', source: 'cron' });
+    for (let i = 0; i < 4; i++) await vi.advanceTimersByTimeAsync(15_000);
+    await run;
+    expect(anakinSubmit.mock.calls.map(([task]) => task.scraperId)).toEqual(['chatgpt-web', 'wenxin-web']);
+    expect(cloroSubmit).not.toHaveBeenCalled();
+  });
+
+  it.each(['manual', 'cron'])('skips revoked legacy Wenxin in %s while still sending ChatGPT', async (source) => {
+    vi.stubEnv('IS_CLOUD', 'true');
+    db.org = {
+      plan: 'growth', subscription_status: 'active', tobeseen_enabled: false,
+      add_on_slots: { 'wenxin-web': 2 },
+    };
+    db.platforms = ['chatgpt-web', 'wenxin-web'];
+    db.rpc.mockImplementation(async (name) => ({
+      data: name === 'brand_tobeseen_platforms'
+        ? [{ platform: 'wenxin-web', admitted: false, explicitly_disabled: true }]
+        : [],
+      error: null,
+    }));
+    const run = processTrackingJob({ brandId: 'b1', source });
+    for (let i = 0; i < 4; i++) await vi.advanceTimersByTimeAsync(15_000);
+    await run;
+    expect(db.rpc).toHaveBeenCalledWith('brand_tobeseen_platforms', { p_brand_id: 'b1' });
+    expect(anakinSubmit.mock.calls.map(([task]) => task.scraperId)).toEqual(['chatgpt-web']);
+    expect(cloroSubmit).not.toHaveBeenCalled();
+  });
+
+  it('refuses a domestic request with the workspace switch off before sending the overseas subset', async () => {
+    vi.stubEnv('IS_CLOUD', 'true');
+    db.org = { plan: 'growth', subscription_status: 'active', tobeseen_enabled: false };
+    db.platforms = ['chatgpt-web', 'deepseek-web'];
+    await expect(processTrackingJob({ brandId: 'b1', source: 'manual' })).rejects.toThrow(
+      'deepseek-web: ToBeSeen is disabled for the workspace',
+    );
+    expect(anakinSubmit).not.toHaveBeenCalled();
+    expect(cloroSubmit).not.toHaveBeenCalled();
+  });
+
   it("submits every platform task to Anakin with its webhook, and drains them as they're answered", async () => {
     // Both tasks pending at first, one answered by the second poll, both by the third.
     db.pendingPolls = [pending('job-1', 'job-2'), pending('job-2'), []];

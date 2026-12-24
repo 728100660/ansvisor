@@ -32,6 +32,7 @@ import slackRoutes from './slack.js';
 import adsRoutes from './ads.js';
 import adsAccountsRoutes from './ads-accounts.js';
 import adsEarlyAccessRoutes from './ads-early-access.js';
+import rpaRoutes from './rpa.js';
 
 const router = Router();
 
@@ -72,6 +73,7 @@ router.use('/ads/accounts', adsAccountsRoutes);
 // Contact us on the cloud's Ads page, only while Ads is off: before /ads, which is then not found.
 router.use('/ads/early-access', adsEarlyAccessRoutes);
 router.use('/ads', adsRoutes);
+router.use('/rpa', rpaRoutes);
 
 router.get('/health', (req, res) => {
   res.json({ status: 'ok', user: req.user?.id });

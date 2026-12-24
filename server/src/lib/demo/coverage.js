@@ -9,6 +9,8 @@
 
 /** Tables a demo brand never has rows in, and why. */
 export const SKIPPED = {
+  rpa_batches: 'Collection batches are paid tracking work, which never runs for a demo brand.',
+  collection_units: 'Collection units belong to paid tracking batches, which never run for a demo brand.',
   cloro_pending_tasks: "Tracking's queue of scraper tasks: a demo brand is never tracked.",
   jobs: 'The tracking and content job queue: no job runs for a demo brand.',
   sent_pulses: 'Pulse e-mails sent: nobody is mailed about a demo brand.',

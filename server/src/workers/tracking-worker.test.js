@@ -1,8 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // The module pulls in the supabase admin client, whose config hard-exits when
 // SUPABASE_* env is absent (as in CI) — stub it before the import chain.
-const db = vi.hoisted(() => ({ from: vi.fn() }));
+const db = vi.hoisted(() => ({ from: vi.fn(), rpc: vi.fn() }));
 vi.mock('../config/supabase.js', () => ({ default: db }));
 const cloro = vi.hoisted(() => ({ submitPromptTask: vi.fn(), pollScraperResult: vi.fn() }));
 const log = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }));
@@ -29,8 +29,16 @@ import {
 } from './tracking-worker.js';
 import { getPlan, PLANS } from '../config/plans.js';
 import { UNAVAILABLE_PLATFORMS } from '../lib/cloro-scraper.js';
-import { slottedPlatforms } from '../config/tracking-slots.js';
+import {
+  DOMESTIC_INCLUDED_PLATFORMS,
+  domesticSlotLimit,
+  slottedPlatforms,
+} from '../config/tracking-slots.js';
 import { chatgptFanoutWeekday } from '../lib/chatgpt-fanout.js';
+import {
+  collectionPreflightFailures,
+  legacyCollectionPlatforms,
+} from '../lib/collection-admission.js';
 
 /**
  * Ghost detection for the Cloro drain loop (#687).
@@ -532,6 +540,9 @@ describe('loadOrgPlanRow', () => {
 });
 
 describe('runPlan', () => {
+  beforeEach(() => vi.stubEnv('IS_CLOUD', 'true'));
+  afterEach(() => vi.unstubAllEnvs());
+
   const trial = (plan) => ({
     plan: 'starter',
     subscription_status: 'trialing',
@@ -554,5 +565,79 @@ describe('runPlan', () => {
     expect(runPlan({ plan: 'growth', subscription_status: 'active' }).limits).toEqual(
       getPlan('growth').limits,
     );
+  });
+
+  it('adds the five paid-plan inclusions without redistributing Wenxin capacity', () => {
+    const plan = runPlan({
+      plan: 'growth',
+      subscription_status: 'active',
+      tobeseen_enabled: true,
+      add_on_prompts: 50,
+    });
+    const purchased = { 'wenxin-web': 1000 };
+    const slotted = slottedPlatforms(plan, purchased);
+    expect(plan.limits.maxPlatforms).toBe(5);
+    expect(domesticSlotLimit(plan, 'wenxin-web', purchased)).toBe(1000);
+    for (const platform of DOMESTIC_INCLUDED_PLATFORMS) {
+      expect(slotted.has(platform)).toBe(true);
+      expect(domesticSlotLimit(plan, platform, purchased)).toBe(300);
+    }
+  });
+
+  it.each([
+    { ...trial('starter'), subscription_status: 'active' },
+    trial('growth'),
+    { plan: 'growth', subscription_status: 'trialing' },
+    { plan: 'enterprise', subscription_status: 'trialing' },
+    { plan: 'starter', subscription_status: 'active' },
+  ])('does not expand the platform set for %j', (row) => {
+    const normal = runPlan(row);
+    const enabled = runPlan({ ...row, tobeseen_enabled: true });
+    expect(enabled.limits).toEqual(normal.limits);
+    expect(slottedPlatforms(enabled, {})).toEqual(slottedPlatforms(normal, {}));
+  });
+});
+
+describe('ToBeSeen dispatch admission', () => {
+  const brand = { id: 'brand-1', organization_id: 'org-1' };
+  const org = { tobeseen_enabled: true };
+  const requested = ['gemini-web', 'doubao-web', 'kimi-web', 'wenxin-web'];
+  const slotted = new Set(requested);
+
+  beforeEach(() => db.rpc.mockReset());
+
+  it('requires the brand opt-in and rejects organization-wide overuse', async () => {
+    db.rpc
+      .mockResolvedValueOnce({
+        data: [
+          { platform: 'doubao-web', admitted: false, slot_limit: 250 },
+          { platform: 'kimi-web', admitted: true, slot_limit: 250 },
+          { platform: 'wenxin-web', admitted: true, slot_limit: 1000 },
+        ],
+      })
+      .mockResolvedValueOnce({
+        data: [
+          { platform: 'kimi-web', slots: 251 },
+          { platform: 'wenxin-web', slots: 1000 },
+        ],
+      });
+    await expect(collectionPreflightFailures(brand, org, slotted, requested)).resolves.toEqual([
+      { platform: 'doubao-web', reason: 'platform is not admitted for the brand' },
+      { platform: 'kimi-web', reason: 'workspace platform slot limit exceeded' },
+    ]);
+  });
+
+  it('fails closed on a capacity read error and keeps ToBeSeen off the legacy route', async () => {
+    db.rpc
+      .mockResolvedValueOnce({ data: [] })
+      .mockResolvedValueOnce({ error: { message: 'timeout' } });
+    await expect(collectionPreflightFailures(brand, org, slotted, requested)).resolves.toEqual([
+      { platform: 'doubao-web', reason: 'admission could not be verified: timeout' },
+      { platform: 'kimi-web', reason: 'admission could not be verified: timeout' },
+    ]);
+    expect(legacyCollectionPlatforms(requested)).toEqual([
+      'gemini-web',
+      'wenxin-web',
+    ]);
   });
 });

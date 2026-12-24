@@ -3,6 +3,8 @@ import { NO_CARD_TRIAL, getPlan, type PlanId } from '@/config/plans';
 import { ALL_MODELS, ALL_SCRAPERS } from '@/config/prompt-options';
 import { boughtSlots, promptPlatformsAllowed, sellsSlots, withSlots } from '@/lib/guards/plan-row';
 import { stillWaiting } from '@/lib/prompt-slots';
+import { isDomesticIncluded, WENXIN_PLATFORM } from '@/config/tracking-slots';
+import { readBrandToBeSeenPlatforms } from '@/lib/collection-platforms';
 
 /**
  * Resolve the scraper + model id sets a plan currently allows.
@@ -15,6 +17,7 @@ import { stillWaiting } from '@/lib/prompt-slots';
  * `allowedScrapers: ['chatgpt-web', 'gemini-web']` and
  * `allowedModels: []`).
  *
+ * Brand opt-ins are resolved separately for existing prompt selections.
  * Used by the Stripe success route to align onboarding-created prompts to
  * the plan the user actually picks at step 6 — without this, a Growth
  * trial-er ends up tracking only the 2 Starter engines (issue #78).
@@ -108,7 +111,7 @@ export async function alignPromptsToPlanForOrg(
 
   const { data: promptSets, error: setsErr } = await supabaseAdmin
     .from('prompt_sets')
-    .select('id')
+    .select('id, brand_id')
     .in('brand_id', brandIds);
   if (setsErr) throw new Error(`prompt_sets lookup: ${setsErr.message}`);
 
@@ -120,12 +123,17 @@ export async function alignPromptsToPlanForOrg(
   // A platform the workspace bought tracking slots for stays on the prompts
   // that run it (00564); a platform now among the plan's leaves the waiting
   // list, as a platform is never in both.
-  const bought = await boughtPlatforms(orgId, planId);
-  const rows: { id: string; platforms: string[] | null; waiting_platforms: string[] | null }[] = [];
+  const collection = await readCollectionPlan(orgId, planId);
+  const rows: {
+    id: string;
+    prompt_set_id: string;
+    platforms: string[] | null;
+    waiting_platforms: string[] | null;
+  }[] = [];
   for (let from = 0; ; from += PAGE) {
     const { data: page, error: readErr } = await supabaseAdmin
       .from('prompts')
-      .select('id, platforms, waiting_platforms')
+      .select('id, prompt_set_id, platforms, waiting_platforms')
       .in('prompt_set_id', promptSetIds)
       .order('id')
       .range(from, from + PAGE - 1);
@@ -134,11 +142,38 @@ export async function alignPromptsToPlanForOrg(
     if ((page ?? []).length < PAGE) break;
   }
 
+  const brandBySet = new Map((promptSets ?? []).map((set) => [set.id, set.brand_id]));
+  const managed = (p: string) =>
+    isDomesticIncluded(p) || (collection.enabled && p === WENXIN_PLATFORM);
+  const selectedBrands = new Set(
+    rows
+      .filter((row) => row.platforms?.some(managed))
+      .map((row) => brandBySet.get(row.prompt_set_id))
+      .filter((id): id is string => !!id),
+  );
+  const approvedByBrand = new Map<string, Set<string>>();
+  if (collection.enabled) {
+    for (const brandId of selectedBrands) {
+      const eligible = await readBrandToBeSeenPlatforms(supabaseAdmin, brandId);
+      approvedByBrand.set(
+        brandId,
+        new Set(eligible.filter((p) => p.admitted).map((p) => p.platform)),
+      );
+    }
+  }
+
   const groups = new Map<string, { ids: string[]; platforms: string[]; waiting: string[] }>();
   for (const row of rows) {
-    const keep = (row.platforms ?? []).filter((p) => bought.has(p) && !platforms.includes(p));
+    const approved = approvedByBrand.get(brandBySet.get(row.prompt_set_id) ?? '');
+    const previous = row.platforms ?? [];
+    const keep = previous.filter(
+      (p) => !platforms.includes(p) && (managed(p) ? approved?.has(p) : collection.bought.has(p)),
+    );
     const next = [...platforms, ...keep];
-    const waiting = stillWaiting(row.waiting_platforms, next);
+    const waiting = stillWaiting(
+      [...new Set([...(row.waiting_platforms ?? []), ...previous.filter(managed)])],
+      next,
+    );
     const key = JSON.stringify([next, waiting]);
     const group = groups.get(key) ?? { ids: [], platforms: next, waiting };
     group.ids.push(row.id);
@@ -187,18 +222,19 @@ const PAGE = 1000;
 const CHUNK = 200;
 
 /**
- * The platforms the workspace bought tracking slots for (00564), on a plan
- * that sells them; none on any other. An unreadable row reads as none.
+ * Read the current ToBeSeen switch and purchased tracking platforms before
+ * rewriting selections. A failed read leaves the selections intact.
  */
-async function boughtPlatforms(
+async function readCollectionPlan(
   orgId: string,
   planId: PlanId | string | null | undefined,
-): Promise<Set<string>> {
-  if (planId !== 'growth' && planId !== 'enterprise') return new Set();
-  const { data } = await supabaseAdmin
+): Promise<{ bought: Set<string>; enabled: boolean }> {
+  const { data, error } = await supabaseAdmin
     .from('organizations')
-    .select('add_on_slots')
+    .select('add_on_slots, tobeseen_enabled')
     .eq('id', orgId)
     .maybeSingle();
-  return new Set(Object.keys(boughtSlots(data?.add_on_slots)));
+  if (error) throw new Error(`collection plan lookup: ${error.message}`);
+  const slots = sellsSlots(planId ?? '') ? boughtSlots(data?.add_on_slots) : {};
+  return { bought: new Set(Object.keys(slots)), enabled: data?.tobeseen_enabled === true };
 }

@@ -35,6 +35,7 @@ vi.mock('../config/supabase.js', () => {
         };
       case 'tracking_runs':
         if (did('insert')) return { data: { id: 'r1', started_at: STARTED }, error: null };
+        if (did('update')) return { data: { id: 'r1' }, error: null };
         // Stamped before today (isFirstDay), else stamped at all (isFirstRun).
         if (did('not') && did('lt')) {
           return { data: db.stampedBeforeToday ?? db.stampedRuns, error: null };

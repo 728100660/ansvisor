@@ -30,6 +30,7 @@ interface PlanContextValue {
    * plan's own list (or every engine) applies.
    */
   promptPlatformIds: string[] | null;
+  tobeseenEnabled: boolean;
   /**
    * Whether the org's plan is active (or trialing). When it isn't, the
    * dashboard is read-only: every page opens, and an action opens the
@@ -63,6 +64,7 @@ const PlanContext = createContext<PlanContextValue>({
   isCloud: false,
   allowedModelIds: null,
   promptPlatformIds: null,
+  tobeseenEnabled: false,
   subscriptionActive: true,
   subscriptionStatus: null,
   planEndsAt: null,
@@ -76,6 +78,7 @@ export function PlanProvider({
   planId,
   allowedModelIds = null,
   promptPlatformIds = null,
+  tobeseenEnabled = false,
   subscriptionActive = true,
   subscriptionStatus = null,
   planEndsAt = null,
@@ -88,6 +91,7 @@ export function PlanProvider({
   planId: PlanId;
   allowedModelIds?: string[] | null;
   promptPlatformIds?: string[] | null;
+  tobeseenEnabled?: boolean;
   subscriptionActive?: boolean;
   subscriptionStatus?: string | null;
   planEndsAt?: string | null;
@@ -116,6 +120,7 @@ export function PlanProvider({
         allowedModelIds: isCloud ? shownModels : null,
         // The demo brand shows its own plan's engines.
         promptPlatformIds: isCloud && shownPlan === effectivePlan ? promptPlatformIds : null,
+        tobeseenEnabled: isCloud && tobeseenEnabled,
         subscriptionActive: isCloud ? subscriptionActive : true,
         subscriptionStatus: isCloud ? subscriptionStatus : null,
         planEndsAt: isCloud ? planEndsAt : null,

@@ -28,7 +28,7 @@ import { requestVisibilityPrewarm } from './visibility-prewarm.js';
 
 export const COMPLETE_RATIO = 0.95;
 export const MIN_STAMP_RATIO = 0.5;
-const LATE_POLL_MS = 2 * 60_000;
+const LATE_POLL_MS = Number(process.env.CLORO_LATE_POLL_MS) || 2 * 60_000;
 const LATE_WAIT_MS = (Number(process.env.CLORO_LATE_WAIT_MIN) || 120) * 60_000;
 
 /**
@@ -50,23 +50,45 @@ export function settleDecision({ resultCount, plannedTasks, final }) {
  * in webhook mode the /cloro/callback handler inserts the scraper results,
  * so the worker only ever sees its own API-model phase.
  */
-async function countRunResults(brandId, startedAt) {
-  const { count, error } = await supabaseAdmin
+async function countRunResults(brandId, startedAt, runId = null) {
+  let query = supabaseAdmin
     .from('prompt_results')
     .select('id', { count: 'exact', head: true })
     .eq('brand_id', brandId)
     .gte('created_at', startedAt);
+  if (runId) query = query.eq('tracking_run_id', runId);
+  const { count, error } = await query;
   return error ? null : (count ?? 0);
 }
 
 /** Cloro tasks this run submitted that have not been answered yet. */
-async function countRunPending(brandId, startedAt) {
-  const { count, error } = await supabaseAdmin
+async function countRunPending(brandId, startedAt, runId = null) {
+  const cloro = supabaseAdmin
     .from('cloro_pending_tasks')
     .select('task_id', { count: 'exact', head: true })
     .eq('brand_id', brandId)
     .gte('submitted_at', startedAt);
-  return error ? null : (count ?? 0);
+  if (!runId) {
+    const { count, error } = await cloro;
+    return error ? null : (count ?? 0);
+  }
+  cloro.eq('tracking_run_id', runId);
+  let domesticResult;
+  try {
+    domesticResult = await supabaseAdmin
+      .from('collection_units')
+      .select('id, status')
+      .eq('brand_id', brandId)
+      .eq('run_id', runId);
+  } catch {
+    return null;
+  }
+  const [{ count: cloroCount, error: cloroError }] = await Promise.all([cloro]);
+  const { data: domesticRows, error: domesticError } = domesticResult;
+  if (cloroError || domesticError) return null;
+  const terminal = new Set(['succeeded', 'failed', 'budget_blocked', 'cancelled']);
+  const domesticCount = (domesticRows ?? []).filter(row => !terminal.has(row.status)).length;
+  return (cloroCount ?? 0) + domesticCount;
 }
 
 /**
@@ -129,8 +151,8 @@ async function awaitLateResults(run, { pollMs, waitMs, rollups }) {
   for (;;) {
     await new Promise((r) => setTimeout(r, pollMs));
     const [resultCount, pending] = await Promise.all([
-      countRunResults(run.brandId, run.startedAt),
-      countRunPending(run.brandId, run.startedAt),
+      countRunResults(run.brandId, run.startedAt, run.runId),
+      countRunPending(run.brandId, run.startedAt, run.runId),
     ]);
     const pastDeadline = Date.now() >= deadline;
     if (resultCount === null) {
@@ -177,7 +199,7 @@ export async function settleTrackingRun(
   { pollMs = LATE_POLL_MS, waitMs = LATE_WAIT_MS, rollups = null } = {},
 ) {
   const run = { brandId, runId, startedAt, plannedTasks };
-  const resultCount = await countRunResults(brandId, startedAt);
+  const resultCount = await countRunResults(brandId, startedAt, runId);
   if (resultCount === null) {
     // Leave the row uncompleted: the dashboard keeps the previous completed
     // run and the next run clears the dangling row.
@@ -185,7 +207,7 @@ export async function settleTrackingRun(
     return { stamped: false, lateStamp: null, resultCount: null };
   }
 
-  const pending = await countRunPending(brandId, startedAt);
+  const pending = await countRunPending(brandId, startedAt, runId);
   const decision = settleDecision({ resultCount, plannedTasks, final: pending === 0 });
   if (decision !== 'wait') {
     await rollups?.idle();

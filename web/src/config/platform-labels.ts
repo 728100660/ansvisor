@@ -13,6 +13,11 @@
  * two the same.
  */
 export const ENGINE_NAMES: Readonly<Record<string, string>> = {
+  'doubao-web': '豆包',
+  'deepseek-web': 'DeepSeek',
+  'kimi-web': 'Kimi',
+  'qianwen-web': '千问',
+  'yuanbao-web': '腾讯元宝',
   // Tracked scraper platform slugs.
   'chatgpt-web': 'ChatGPT',
   'chatgpt-shopping': 'ChatGPT Shopping',

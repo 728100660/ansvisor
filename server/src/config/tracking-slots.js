@@ -18,6 +18,21 @@ export const STANDARD_SLOT_PLATFORMS = Object.freeze([...SLOTS.standard]);
 /** Every platform slots are sold for. */
 export const SLOT_PLATFORM_IDS = Object.freeze(SLOTS.platforms.map((p) => p.id));
 
+export const DOMESTIC_INCLUDED_PLATFORMS = Object.freeze(SLOTS.domesticIncluded);
+export const WENXIN_PLATFORM = 'wenxin-web';
+
+/** The ToBeSeen allocation, before any purchased capacity is aggregated. */
+export function domesticSlotLimit(plan, platform, addOnSlots) {
+  if (!plan?.tobeseenEnabled || !['growth', 'enterprise'].includes(plan.id)) return 0;
+  if (platform === WENXIN_PLATFORM) {
+    const bought = addOnSlots?.[platform];
+    return Number.isInteger(bought) && bought > 0 ? bought : 0;
+  }
+  return plan.domesticIncluded && DOMESTIC_INCLUDED_PLATFORMS.includes(platform)
+    ? plan.limits.maxPrompts
+    : 0;
+}
+
 /**
  * The platforms a plan and its bought slots let run: its own platforms while
  * it has prompt locations, and each platform the workspace bought slots for.
@@ -32,11 +47,21 @@ export function slottedPlatforms(plan, addOnSlots) {
   const { maxPrompts, allowedScrapers } = plan.limits;
   if (maxPrompts < 0) return null;
   const slotted = new Set();
-  if (maxPrompts > 0) for (const id of allowedScrapers ?? STANDARD_SLOT_PLATFORMS) slotted.add(id);
+  if (maxPrompts > 0) {
+    for (const id of allowedScrapers ?? STANDARD_SLOT_PLATFORMS) slotted.add(id);
+  }
   if (addOnSlots && typeof addOnSlots === 'object' && !Array.isArray(addOnSlots)) {
     for (const [id, slots] of Object.entries(addOnSlots)) {
       if (Number.isFinite(Number(slots)) && Number(slots) > 0) slotted.add(id);
     }
+  }
+  for (const id of DOMESTIC_INCLUDED_PLATFORMS) {
+    slotted.delete(id);
+    if (domesticSlotLimit(plan, id, addOnSlots) !== 0) slotted.add(id);
+  }
+  if (plan.tobeseenEnabled) {
+    slotted.delete(WENXIN_PLATFORM);
+    if (domesticSlotLimit(plan, WENXIN_PLATFORM, addOnSlots) > 0) slotted.add(WENXIN_PLATFORM);
   }
   return slotted;
 }

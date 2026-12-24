@@ -2,13 +2,17 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // A stand-in for the few PostgREST chains run-settlement uses. Each table
 // answers from `db`, which a test rewrites between polls.
-const db = { results: 0, pending: 0, rowExists: true, stamped: null, deleted: false };
+const db = { results: 0, resultRuns: new Map(), pending: 0, pendingRuns: new Map(), rowExists: true, stamped: null, deleted: false };
 
 function builder(table) {
   const q = { table, op: 'select' };
   const chain = {
     select: () => chain,
-    eq: () => chain,
+    eq: (column, value) => {
+      q.filters ??= [];
+      q.filters.push([column, value]);
+      return chain;
+    },
     gte: () => chain,
     is: () => chain,
     update: (values) => {
@@ -26,8 +30,15 @@ function builder(table) {
 }
 
 function answer(q) {
-  if (q.table === 'prompt_results') return { count: db.results, error: null };
-  if (q.table === 'cloro_pending_tasks') return { count: db.pending, error: null };
+  if (q.table === 'prompt_results') {
+    const run = q.filters?.find(([column]) => column === 'tracking_run_id')?.[1];
+    return { count: run && db.resultRuns.size ? (db.resultRuns.get(run) ?? 0) : db.results, error: null };
+  }
+  if (q.table === 'cloro_pending_tasks') {
+    const run = q.filters?.find(([column]) => column === 'tracking_run_id')?.[1];
+    return { count: run && db.pendingRuns.has(run) ? db.pendingRuns.get(run) : db.pending, error: null };
+  }
+  if (q.table === 'collection_units') return { data: [], error: null };
   if (q.table === 'tracking_runs' && q.op === 'update') {
     if (!db.rowExists) return { data: [], error: null };
     db.stamped = q.values;
@@ -68,6 +79,8 @@ const fast = { pollMs: 1, waitMs: 50 };
 
 beforeEach(() => {
   Object.assign(db, { results: 0, pending: 0, rowExists: true, stamped: null, deleted: false });
+  db.resultRuns.clear();
+  db.pendingRuns.clear();
   order.length = 0;
   refreshForCompletedRun.mockClear();
   requestVisibilityPrewarm.mockClear();
@@ -234,6 +247,25 @@ describe('settleTrackingRun with a first run refresher', () => {
  * Visibility cache (visibility-prewarm.js), without the stamp waiting on it.
  */
 describe('settleTrackingRun and the Visibility pre-warm', () => {
+  it('counts results by tracking run ID for same-brand runs', async () => {
+    db.resultRuns.set('run-1', 2);
+    db.resultRuns.set('run-2', 1);
+    await settleTrackingRun({ ...run, plannedTasks: 2 }, fast);
+    expect(db.stamped.result_count).toBe(2);
+
+    db.stamped = null;
+    await settleTrackingRun({ ...run, runId: 'run-2', plannedTasks: 2 }, fast);
+    expect(db.stamped.result_count).toBe(1);
+  });
+
+  it('does not wait for another same-brand run pending Cloro tasks', async () => {
+    db.resultRuns.set('run-1', 2);
+    db.pendingRuns.set('run-2', 1);
+    const out = await settleTrackingRun({ ...run, plannedTasks: 2 }, fast);
+    expect(out.stamped).toBe(true);
+    expect(db.stamped.result_count).toBe(2);
+  });
+
   it('asks for it once the rollups are refreshed, with the stamp it wrote', async () => {
     db.results = 98;
     const out = await settleTrackingRun(run, fast);
