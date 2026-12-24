@@ -233,7 +233,8 @@ const assert = require("node:assert/strict"),
     question: "\u4e2d",
     platforms: ["kimi-web"],
   };
-  const b = await s.createBatch(input);
+  const tracking = { day: new Date().toISOString().slice(0, 10), ordinal: 0 };
+  const b = await s.createBatch(input, tracking);
   await s.dispatchBatch(b.id);
   const emit = () =>
     s.provider.emitResult(s.status(b.id, org).units[0].task.taskId, {
