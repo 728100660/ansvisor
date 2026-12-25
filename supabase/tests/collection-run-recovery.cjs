@@ -233,7 +233,10 @@ const assert = require("node:assert/strict"),
     question: "\u4e2d",
     platforms: ["kimi-web"],
   };
-  const tracking = { day: new Date().toISOString().slice(0, 10), ordinal: 0 };
+  const [{ day }] = await q(
+    "select ((now() at time zone 'utc')::date)::text as day",
+  );
+  const tracking = { day, ordinal: 0 };
   const b = await s.createBatch(input, tracking);
   await s.dispatchBatch(b.id);
   const emit = () =>
