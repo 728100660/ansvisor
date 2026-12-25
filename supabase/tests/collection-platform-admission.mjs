@@ -55,7 +55,7 @@ for (const name of ['weekly_prompt_divisor', 'weekly_tracking_allowed']) {
   const start = weeklyMigration.indexOf(`create or replace function public.${name}(`);
   await db.exec(weeklyMigration.slice(start, weeklyMigration.indexOf('$$;', start) + 3));
 }
-await db.exec(await readFile(new URL('../migrations/00694_collection_platform_admission.sql', import.meta.url), 'utf8'));
+await db.exec(await readFile(new URL('../migrations/00703_collection_platform_admission.sql', import.meta.url), 'utf8'));
 
 const changeSlots = (count, enabled = true) => query(
   'update organizations set add_on_slots = $2, tobeseen_enabled = $3 where id = $1',

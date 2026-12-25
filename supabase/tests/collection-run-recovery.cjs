@@ -56,11 +56,11 @@ const assert = require("node:assert/strict"),
   }
   await db.exec(
     fs.readFileSync(
-      "supabase/migrations/00695_tobeseen_collection.sql",
+      "supabase/migrations/00704_tobeseen_collection.sql",
       "utf8",
     ),
   );
-  console.log("00695 OK");
+  console.log("00704 OK");
   if (process.argv[2] === "durable") {
     const makeSnapshot = (planDate) => {
       const id = u(), unitId = u(), taskId = u(), instructionId = u();
@@ -458,7 +458,7 @@ const assert = require("node:assert/strict"),
     const restoredUnit = restored.getBatchView(b.id).units[0];
     assert.equal(restoredUnit.result.text, "yes");
     assert.deepEqual(restoredUnit.result.citations, []);
-    console.log("00695 cold restore returned persisted answer and citations");
+    console.log("00704 cold restore returned persisted answer and citations");
   }
   await db.close();
 })()

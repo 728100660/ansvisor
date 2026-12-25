@@ -67,7 +67,7 @@ try {
   const initial = (await query(beforeMigrationCheck))[0];
   assert.equal(Number(initial.uncompleted_runs), 1);
   assert.equal(Number(initial.cloro_inflight), 1);
-  console.log('pre-00695 gate blocks one open run and one Cloro task');
+  console.log('pre-00704 gate blocks one open run and one Cloro task');
 
   await query('update tracking_runs set completed_at=now(), result_count=0 where id=$1', [openRunId]);
   await query('delete from cloro_pending_tasks');
@@ -76,17 +76,17 @@ try {
   assert.equal(Number(drained.cloro_inflight), 0);
   assert.equal(Number((await query('select count(*) from prompt_results'))[0].count), 1);
 
-  await db.exec(await readFile(new URL('../migrations/00695_tobeseen_collection.sql', import.meta.url), 'utf8'));
+  await db.exec(await readFile(new URL('../migrations/00704_tobeseen_collection.sql', import.meta.url), 'utf8'));
   const after = (await query(afterMigrationCheck))[0];
   assert.equal(Number(after.planless_open_runs), 0);
   assert.equal(Number(after.untagged_cloro_inflight), 0);
   assert.equal(Number((await query('select count(*) from prompt_results where tracking_run_id is null'))[0].count), 1);
-  console.log('post-00695 gate stays zero with one completed historical null-run result');
+  console.log('post-00704 gate stays zero with one completed historical null-run result');
 
   await query('insert into tracking_runs(id,brand_id) values($1,$2)', ['00000000-0000-0000-0000-000000000007', brandId]);
   const openAfterMigration = (await query(afterMigrationCheck))[0];
   assert.equal(Number(openAfterMigration.planless_open_runs), 1);
-  console.log('post-00695 gate blocks a planless open run');
+  console.log('post-00704 gate blocks a planless open run');
 } finally {
   await db.close();
 }
