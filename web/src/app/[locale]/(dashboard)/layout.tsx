@@ -63,11 +63,13 @@ import { NoCardTrialBanner } from '@/components/billing/no-card-trial-banner';
 import { PlanEndsBanner } from '@/components/billing/plan-ends-banner';
 import { PausedBrandBanner } from '@/components/layout/paused-brand-banner';
 import { PitchBrandBanner } from '@/components/layout/pitch-brand-banner';
+import { PickEmailsCard } from '@/components/layout/pick-emails-card';
 import { TrackingStoppedGate } from '@/components/billing/tracking-stopped';
 import { BrandFreshnessProvider } from '@/components/providers/brand-freshness-provider';
 import { planEndOf } from '@/lib/billing/tracking-stopped';
 import { TrackingJobHandoff } from '@/components/layout/tracking-job-handoff';
 import { FirstRunReady } from '@/components/layout/first-run-ready';
+import { InviteNudge } from '@/components/team/invite-nudge';
 import { CatalogReadFinished } from '@/components/layout/catalog-read-finished';
 import { KeepCurrentTheme } from '@/components/theme/keep-current-theme';
 import { Ga4Events } from '@/components/analytics/ga4-events';
@@ -96,6 +98,27 @@ async function readIdleTimeout(
     return isIdleTimeoutMinutes(minutes) ? minutes : null;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Whether the person has saved no e-mail choice yet (00554): every optional
+ * e-mail is off for them (#3817), so the Pick the e-mails card shows. A
+ * failed read says no: the card stays away rather than nag.
+ */
+async function readNoEmailChoices(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  userId: string,
+): Promise<boolean> {
+  try {
+    const { data, error } = await supabase
+      .from('notification_preferences')
+      .select('kind')
+      .eq('user_id', userId)
+      .limit(1);
+    return !error && Array.isArray(data) && data.length === 0;
+  } catch {
+    return false;
   }
 }
 
@@ -189,6 +212,8 @@ export default async function DashboardLayout({ children }: { children: React.Re
   // Sign-out after inactivity (00678, #3486): the workspace's limit, read on
   // its own so a database without the column yet leaves the page as it was.
   const idleTimeoutRead = readIdleTimeout(supabase, profile.organization_id);
+  // No e-mail choice saved yet (#3817): the Pick the e-mails card.
+  const noEmailChoicesRead = readNoEmailChoices(supabase, user.id);
 
   const [
     { data: org, error: orgError },
@@ -392,6 +417,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
   // Only where the plan has it (Enterprise, the agency plans, self-host); a
   // plan that lost it leaves the stored limit unused.
   const idleTimeoutStored = await idleTimeoutRead;
+  const noEmailChoices = await noEmailChoicesRead;
   const idleTimeout =
     idleTimeoutStored !== null && org && hasFeature(planFromOrgRow(org), 'idle_sign_out')
       ? idleTimeoutStored
@@ -530,6 +556,8 @@ export default async function DashboardLayout({ children }: { children: React.Re
                                   <DemoBanner />
                                   <PausedBrandBanner />
                                   <PitchBrandBanner />
+                                  {/* No e-mail choice saved: their optional e-mails are off (#3817). */}
+                                  <PickEmailsCard userId={user.id} show={noEmailChoices} />
                                   {/* The only scroll of a page. Relative: what a page places
                                   absolutely with nothing positioned around it (a
                                   screen-reader label, sr-only) is placed and clipped here.
@@ -551,6 +579,8 @@ export default async function DashboardLayout({ children }: { children: React.Re
                                   </main>
                                   <TrackingJobHandoff />
                                   <FirstRunReady />
+                                  {/* Share the first finding with a teammate (#3809). */}
+                                  <InviteNudge />
                                   {/* A catalog read this browser started, said when it's done. */}
                                   <CatalogReadFinished />
                                 </ChatPanelPage>

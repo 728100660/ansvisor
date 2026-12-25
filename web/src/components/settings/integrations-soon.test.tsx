@@ -44,7 +44,7 @@ let root: Root;
 beforeEach(() => {
   vi.clearAllMocks();
   gate.isLocked = false;
-  requests.readIntegrationRequests.mockResolvedValue({ ok: true, keys: ['ghost'], sentToday: 0 });
+  requests.readIntegrationRequests.mockResolvedValue({ ok: true, keys: ['strapi'], sentToday: 0 });
   requests.setIntegrationRequest.mockImplementation(async (_key: string, wanted: boolean) => ({
     ok: true,
     requested: wanted,
@@ -109,8 +109,8 @@ describe('SoonIntegrations', () => {
 
   it('shows what the person asked for already as Requested', async () => {
     await render();
-    expect(want('ghost').textContent).toBe('Requested');
-    expect(want('ghost').getAttribute('aria-pressed')).toBe('true');
+    expect(want('strapi').textContent).toBe('Requested');
+    expect(want('strapi').getAttribute('aria-pressed')).toBe('true');
     expect(want('shopify').textContent).toBe('I want this');
     expect(want('shopify').getAttribute('aria-pressed')).toBe('false');
   });
@@ -130,8 +130,8 @@ describe('SoonIntegrations', () => {
   it("puts the button back and says so when the request isn't saved", async () => {
     requests.setIntegrationRequest.mockResolvedValueOnce({ ok: false, error: 'server' });
     await render();
-    await act(async () => want('notion').click());
-    expect(want('notion').textContent).toBe('I want this');
+    await act(async () => want('zapier').click());
+    expect(want('zapier').textContent).toBe('I want this');
     expect(toast.error).toHaveBeenCalledWith("Couldn't save your request. Try again.");
   });
 

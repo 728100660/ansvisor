@@ -33,6 +33,7 @@ import {
 import {
   BarChart3,
   Database,
+  GitPullRequest,
   Globe,
   LayoutTemplate,
   Loader2,
@@ -93,8 +94,12 @@ import {
 import { CatalogCategoryPages } from './catalog-category-pages';
 import { TopicCategories } from './topic-categories';
 import { FramerCard } from './framer-card';
+import { GhostCard } from './ghost-card';
+import { ContentfulCard } from './contentful-card';
+import { GitHubCard } from './github-card';
 import { HubspotCard } from './hubspot-card';
 import { IndexNowCard } from './indexnow-card';
+import { BingWebmasterCard } from './bing-webmaster-card';
 import { GoogleAccountsOverview } from '@/components/settings/google-accounts-overview';
 import { MerchantCenterAccounts } from './merchant-center-accounts';
 import { WebflowCard } from './webflow-card';
@@ -249,6 +254,8 @@ const STATIC_KEYS = new Set([
   'google-search-console',
   'google-analytics',
   'google-sheets',
+  'google-docs',
+  'notion',
   'chatgpt-business-hub',
   'merchant-center',
   CATALOG_PART,
@@ -256,7 +263,11 @@ const STATIC_KEYS = new Set([
   'wordpress',
   'framer',
   'wix',
+  'github',
+  'ghost',
+  'contentful',
   'indexnow',
+  'bing-webmaster-tools',
   'slack',
   'hubspot',
 ]);
@@ -265,6 +276,8 @@ export function IntegrationsSection() {
   const t = useTranslations('settings');
   const tCards = useTranslations('settings.integrationCards');
   const sheets = useTranslations('sheets');
+  const docs = useTranslations('docs');
+  const notion = useTranslations('notion');
   const tWarehouse = useTranslations('settings.warehouseExport');
   const tCatalog = useTranslations('settings.catalog');
   const { isDemo } = useDemoBrand();
@@ -378,6 +391,9 @@ export function IntegrationsSection() {
     if (own.some((source) => source.lastStatus === 'auth_failed')) {
       return { state: 'attention', label: tCatalog('status.auth_failed') };
     }
+    if (own.some((source) => source.lastStatus === 'disconnected')) {
+      return { state: 'attention', label: tCatalog('status.disconnected') };
+    }
     if (own.length > 0) {
       return {
         state: 'connected',
@@ -434,6 +450,20 @@ export function IntegrationsSection() {
       category: 'workflow',
       description: sheets('description'),
       mark: <IntegrationMark name={sheets('name')} {...integrationLogo('google-sheets')} />,
+    },
+    {
+      key: 'google-docs',
+      name: docs('name'),
+      category: 'workflow',
+      description: docs('description'),
+      mark: <IntegrationMark name={docs('name')} {...integrationLogo('google-docs')} />,
+    },
+    {
+      key: 'notion',
+      name: notion('name'),
+      category: 'workflow',
+      description: notion('description'),
+      mark: <IntegrationMark name={notion('name')} {...integrationLogo('notion')} />,
     },
     ...(businessHub.enabled
       ? [
@@ -540,6 +570,45 @@ export function IntegrationsSection() {
       ),
     },
     {
+      key: 'github',
+      name: 'GitHub',
+      category: 'cms',
+      description: tCards('items.github'),
+      mark: (
+        <IntegrationMark
+          name="GitHub"
+          {...integrationLogo('github')}
+          icon={<GitPullRequest className={ICON} />}
+        />
+      ),
+    },
+    {
+      key: 'ghost',
+      name: 'Ghost',
+      category: 'cms',
+      description: tCards('items.ghost'),
+      mark: (
+        <IntegrationMark
+          name="Ghost"
+          {...integrationLogo('ghost')}
+          icon={<Newspaper className={ICON} />}
+        />
+      ),
+    },
+    {
+      key: 'contentful',
+      name: 'Contentful',
+      category: 'cms',
+      description: tCards('items.contentful'),
+      mark: (
+        <IntegrationMark
+          name="Contentful"
+          {...integrationLogo('contentful')}
+          icon={<LayoutTemplate className={ICON} />}
+        />
+      ),
+    },
+    {
       key: 'indexnow',
       name: 'IndexNow',
       category: 'cms',
@@ -549,6 +618,19 @@ export function IntegrationsSection() {
           name="IndexNow"
           {...integrationLogo('indexnow')}
           icon={<Radar className={ICON} />}
+        />
+      ),
+    },
+    {
+      key: 'bing-webmaster-tools',
+      name: 'Bing Webmaster Tools',
+      category: 'cms',
+      description: tCards('items.bing-webmaster-tools'),
+      mark: (
+        <IntegrationMark
+          name="Bing Webmaster Tools"
+          {...integrationLogo('bing-webmaster-tools')}
+          icon={<Search className={ICON} />}
         />
       ),
     },
@@ -592,11 +674,13 @@ export function IntegrationsSection() {
   // Merchant Center is in Coming soon on the demo brand, and on Ansvisor Cloud where the
   // server doesn't offer it (once its config is read); on a self-hosted server without it,
   // it's for that server to set up, so it isn't listed.
+  // One the server offers now (Shopify where its app is set up, #1266) has its own card.
   const soon = SOON_INTEGRATIONS.filter(
     (item) =>
-      !item.whereNotOffered ||
-      merchantCenterSoonOnDemo ||
-      (isCloud && configRead && !merchantCenterOffered),
+      !live.some((card) => card.key === item.key) &&
+      (!item.whereNotOffered ||
+        merchantCenterSoonOnDemo ||
+        (isCloud && configRead && !merchantCenterOffered)),
   );
 
   // The filter tab, kept in the address (?filter=).
@@ -907,6 +991,34 @@ export function IntegrationsSection() {
               />
             </Panel>
 
+            <Panel keys={['google-docs']} showing={showing}>
+              <IntegrationCard
+                reportKey="google-docs"
+                provider="google-docs"
+                label={docs('name')}
+                description={docs('description')}
+                icon={<IntegrationMark name={docs('name')} {...integrationLogo('google-docs')} />}
+                authConfigEnv="COMPOSIO_DOCS_AUTH_CONFIG_ID"
+                disconnectDescription={docs('disconnectDescription')}
+              >
+                <p className="text-xs text-muted-foreground">{docs('access')}</p>
+              </IntegrationCard>
+            </Panel>
+
+            <Panel keys={['notion']} showing={showing}>
+              <IntegrationCard
+                reportKey="notion"
+                provider="notion"
+                label={notion('name')}
+                description={notion('description')}
+                icon={<IntegrationMark name={notion('name')} {...integrationLogo('notion')} />}
+                authConfigEnv="COMPOSIO_NOTION_AUTH_CONFIG_ID"
+                disconnectDescription={notion('disconnectDescription')}
+              >
+                <p className="text-xs text-muted-foreground">{notion('access')}</p>
+              </IntegrationCard>
+            </Panel>
+
             {/* Which Google account each brand uses: changed in the brand's own settings. */}
             {!isDemo && (
               <Panel
@@ -961,12 +1073,25 @@ export function IntegrationsSection() {
             <Panel keys={['framer']} showing={showing}>
               <FramerCard />
             </Panel>
+            <Panel keys={['github']} showing={showing}>
+              <GitHubCard />
+            </Panel>
+            <Panel keys={['ghost']} showing={showing}>
+              <GhostCard />
+            </Panel>
+            <Panel keys={['contentful']} showing={showing}>
+              <ContentfulCard />
+            </Panel>
             <Panel keys={['wix']} showing={showing}>
               <WixCard />
             </Panel>
             {/* Pages that go live through Send to CMS, announced to search engines (#2142). */}
             <Panel keys={['indexnow']} showing={showing}>
               <IndexNowCard />
+            </Panel>
+            {/* The same pages submitted to Bing Webmaster Tools with the brand's own key (#2381). */}
+            <Panel keys={['bing-webmaster-tools']} showing={showing}>
+              <BingWebmasterCard />
             </Panel>
 
             {/* Where a brand's alerts go (#2139). */}

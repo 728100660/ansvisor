@@ -24,6 +24,11 @@ export interface CatalogProductRow {
   prices?: { price: number; currency: string | null }[];
   inStock: boolean;
   hasGtin: boolean;
+  /**
+   * The colors one of its items lists as choices ("Red, Blue"), when
+   * several (listedColors): each should be its own item (#1280).
+   */
+  colorsInOneItem?: string[];
 }
 
 /** One of the brand's cards on a shelf, matched to a catalog product. */
@@ -49,7 +54,30 @@ export interface ProductAiStats {
   currency: string | null;
 }
 
-/** The checks behind a product's readiness, and what each is worth. */
+/**
+ * The colors one item's color field lists as choices: "Red, Blue; Green" →
+ * three. A slash joins the colors of one multicolored product, as Google's
+ * spec writes it ("Black/White"), so it doesn't split. Repeats, ignoring
+ * case, count once. The server's split (lib/catalog/variant-split.js)
+ * reads colors the same way.
+ */
+export function listedColors(value: unknown): string[] {
+  const seen = new Set<string>();
+  const colors: string[] = [];
+  for (const part of String(value ?? '').split(/\s*[,;|]\s*/)) {
+    const color = part.trim();
+    if (!color || seen.has(color.toLowerCase())) continue;
+    seen.add(color.toLowerCase());
+    colors.push(color);
+  }
+  return colors;
+}
+
+/**
+ * The checks behind a product's readiness, and what each is worth. The
+ * Shopify admin's readiness block scores them the same way, on the server
+ * (server/src/lib/shopify/readiness.js): keep the two the same.
+ */
 export const READINESS_CHECKS = {
   gtin: 20,
   image: 15,

@@ -18,6 +18,12 @@ export const SKIPPED = {
   answer_exports:
     'Answer exports (00633): files a person asks for; a demo brand starts none (its writes are refused).',
   jobs: 'The tracking and content job queue: no job runs for a demo brand.',
+  shopify_oauth_states:
+    'A Shopify connection started in Settings (00697): the demo brand’s writes are refused, so it starts none.',
+  shopify_product_faqs:
+    'Product FAQ questions for a connected Shopify store (00701): the demo brand has no Shopify store, and its writes are refused.',
+  brand_bing_webmaster:
+    "A brand's Bing Webmaster Tools key (00694): a person's own secret; the demo brand's writes are refused.",
   brand_pitches:
     'Pitch projects (00677): a row per pitch an agency started; the demo brand is never one.',
   keyword_imports:
@@ -68,6 +74,10 @@ export const SKIPPED = {
     'Sharp changes found by the hourly check (00691): it leaves demo brands out, so none is ever kept for one.',
   brand_change_alert_settings:
     "A brand's Change alert thresholds (00691), set by an Admin or a Manager: the hourly check leaves demo brands out, and demo writes are refused.",
+  brand_youtube_channels:
+    "A brand's own YouTube channel handles (00696), added by an Admin or a Manager: demo writes are refused, so the demo's cited videos all show as other channels'.",
+  brand_youtube_videos:
+    "YouTube videos an Admin or a Manager marked as the brand's own (00696): a mark is a person's click, refused on a demo brand.",
   prompt_table_views:
     "A person's saved Tracked Prompts columns (00363): the demo brand starts on the default ones.",
   sentiment_overrides:

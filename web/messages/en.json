@@ -1,4 +1,25 @@
 {
+  "inviteNudge": {
+    "rivalTitle": "{rival} is ahead of you on {count, plural, one {# prompt} other {# prompts}}",
+    "lostTitle": "You lost {count, plural, one {# prompt} other {# prompts}} in AI answers this week",
+    "visitTitle": "{platform} sent a visitor to your site",
+    "visitTitleUnnamed": "An AI assistant sent a visitor to your site",
+    "share": "Share this with a teammate: they see the same results and can help act on them.",
+    "email": "Teammate's email",
+    "emailPlaceholder": "teammate@company.com",
+    "emailRequired": "Enter an email address.",
+    "invite": "Invite",
+    "asAnalyst": "They join as an Analyst. You can change their role in Settings.",
+    "notNow": "Not now",
+    "never": "Don't show again",
+    "sent": "Invitation sent",
+    "failed": "The invitation couldn't be sent. Try again.",
+    "noEmail": "We couldn't send the email. Share this link with them instead.",
+    "link": "Invite link",
+    "copy": "Copy link",
+    "linkCopied": "Link copied",
+    "done": "Done"
+  },
   "idleSignOut": {
     "title": "Are you still there?",
     "body": "You haven't done anything for a while. For your workspace's security, you'll be signed out in <time></time>.",
@@ -24,6 +45,50 @@
       "opportunities": "Ansvisor – Content opportunities"
     }
   },
+  "docs": {
+    "name": "Google Docs",
+    "description": "Your own Google account, for sending briefs and drafts to your Drive as new Docs. Only you can use it.",
+    "access": "Ansvisor sees only the Docs it creates for you, never your other files.",
+    "disconnectDescription": "Your Google account is removed from your Docs sends only. Teammates keep theirs. You can reconnect at any time.",
+    "send": "Send to Google Docs",
+    "sending": "Sending…",
+    "connect": "Connect Google Docs",
+    "copyInstead": "Copy instead",
+    "hintConnect": "Connect your Google account once, then each send makes a new Doc in your Drive. Or copy, then paste into a new Google Doc.",
+    "hintConnected": "A new Doc in your Drive, with the same headings, lists, links, tables and images as the Word file. Each send makes a new Doc: none is overwritten.",
+    "lastSent": "Last sent {date}",
+    "open": "Open",
+    "sent": "“{title}” is in your Drive.",
+    "openInDocs": "Open in Google Docs",
+    "sendAgain": "Send again",
+    "close": "Close",
+    "failed": "Couldn't send to Google Docs. Check your Google Docs connection in Settings › Integrations, then try again.",
+    "briefSent": "Brief sent to Google Docs",
+    "briefTitle": "Brief – {title}",
+    "untitled": "Untitled"
+  },
+  "notion": {
+    "name": "Notion",
+    "description": "Your own Notion workspace, for sending briefs and drafts to it as new pages. Only you can use it.",
+    "access": "Ansvisor can only add pages to your workspace: it can't read your other pages.",
+    "disconnectDescription": "Your Notion workspace is removed from your Notion sends only. Teammates keep theirs. You can reconnect at any time.",
+    "send": "Send to Notion",
+    "sending": "Sending…",
+    "connect": "Connect Notion",
+    "copyInstead": "Copy instead",
+    "hintConnect": "Connect your Notion workspace once, then each send makes a new private page in it. Or copy, then paste into a new Notion page.",
+    "hintConnected": "A new private page in your Notion workspace, with the same headings, lists, links, tables and images as the Word file. Each send makes a new page: none is overwritten.",
+    "lastSent": "Last sent {date}",
+    "open": "Open",
+    "sent": "“{title}” is in your Notion workspace.",
+    "openInDocs": "Open in Notion",
+    "sendAgain": "Send again",
+    "close": "Close",
+    "failed": "Couldn't send to Notion. Check your Notion connection in Settings › Integrations, then try again.",
+    "briefSent": "Brief sent to Notion",
+    "briefTitle": "Brief – {title}",
+    "untitled": "Untitled"
+  },
   "apiFailure": {
     "session": "Your session expired. Sign in again.",
     "workspace": "This brand isn't in your workspace. Switch to one of your brands.",
@@ -45,6 +110,16 @@
       "lastDays": "{days, plural, one {the last day} other {the last # days}}",
       "all": "all tracked history",
       "custom": "the selected range"
+    },
+    "change": {
+      "from": "{direction, select, up {up from {value}} other {down from {value}}}",
+      "arrow": "{direction, select, up {↑ from {value}} other {↓ from {value}}}",
+      "more": "{value} more",
+      "fewer": "{value} fewer",
+      "same": "about the same",
+      "outOf100": "/100",
+      "namedIn": "{kind, select, oneIn {Named in 1 in {n} AI answers.} other {Named in {share} of AI answers.}}",
+      "was": "was {value}"
     }
   },
   "marketPicker": {
@@ -317,6 +392,11 @@
     "stoppedBanner": "Ansvisor stopped tracking for {brand}. Its numbers stay where tracking stopped. Contact us to start it again.",
     "resume": "Resume tracking",
     "askAdmin": "To resume it, ask an admin of your workspace."
+  },
+  "pickEmails": {
+    "text": "Pick the e-mails you want: they all start off.",
+    "open": "Pick e-mails",
+    "dismiss": "Dismiss"
   },
   "brandFreshness": {
     "rangeChip": "Last data: {date}"
@@ -606,6 +686,7 @@
       "changeFocusCategories": "Changing the focus categories needs a plan",
       "connectCms": "Connecting your CMS needs a plan",
       "setUpIndexNow": "Setting up IndexNow needs a plan",
+      "setUpBingWebmaster": "Setting up Bing Webmaster Tools needs a plan",
       "saveCmsSettings": "Saving the CMS settings needs a plan",
       "saveNotifications": "Saving notification settings needs a plan",
       "addAuthors": "Adding authors needs a plan",
@@ -622,7 +703,8 @@
       "addActions": "Adding actions needs a plan",
       "setFrequency": "Changing the frequency needs a plan",
       "changeTeams": "Changing teams needs a plan",
-      "changeScim": "Changing SCIM needs a plan"
+      "changeScim": "Changing SCIM needs a plan",
+      "editProductFaq": "Changing product FAQs needs a plan"
     },
     "plans": {
       "perMonthBilledYearly": "{price} a month, billed yearly",
@@ -1476,10 +1558,10 @@
     "proof": {
       "title": "Proof",
       "shipped": "Went live on {date, date, medium}",
-      "interval": "90% interval: {low} to {high} pts",
+      "interval": "90% interval: {low} to {high}",
       "line": {
-        "improved": "This change raised {metric, select, citations {citations} other {visibility}} by {points, number} points.",
-        "declined": "{metric, select, citations {Citations} other {Visibility}} fell {points, number} points after this change.",
+        "improved": "{metric, select, citations {Citations} other {Visibility}} on these prompts rose {points, number} more than on similar prompts you didn't touch.",
+        "declined": "{metric, select, citations {Citations} other {Visibility}} on these prompts fell {points, number} more than on similar prompts you didn't touch.",
         "flat": "No meaningful change in {metric, select, citations {citations} other {visibility}} so far.",
         "early": "{direction}. The verdict comes on {date, date, medium}.",
         "waiting": "Measuring: an early direction on {early, date, medium}, a verdict on {verdict, date, medium}."
@@ -1705,8 +1787,8 @@
         "noChange": "no change since yesterday",
         "pausedLastRun": "tracking paused · last run {date}",
         "noRunSince": "no new run since {date}",
-        "behind": "#{rank} of {count} {set, select, rivals {with your primary rivals} competitors {with competitors named in {min}+ prompts} other {brands}}. {gap} points behind {name}.",
-        "ahead": "#1 of {count} {set, select, rivals {with your primary rivals} competitors {with competitors named in {min}+ prompts} other {brands}}. {gap} points ahead of {name}.",
+        "behind": "#{rank} of {count} {set, select, rivals {with your primary rivals} competitors {with competitors named in {min}+ prompts} other {brands}}. {name} scores {gap} more.",
+        "ahead": "#1 of {count} {set, select, rivals {with your primary rivals} competitors {with competitors named in {min}+ prompts} other {brands}}. You score {gap} more than {name}.",
         "alone": "No competitor scored on your prompts yet.",
         "none": "No score yet. It shows here once your latest AI answers are scored.",
         "outOf": "/100",
@@ -1767,9 +1849,9 @@
         "quiet": {
           "none": "No big changes.",
           "held": "No big changes. Your score held at {score}.",
-          "heldCalm": "No big changes. Your score held at {score}, and no competitor moved more than 1 point.",
+          "heldCalm": "No big changes. Your score held at {score}, and no competitor's score moved by more than 1.",
           "moved": "No big changes. Your score is {score} ({change}).",
-          "movedCalm": "No big changes. Your score is {score} ({change}), and no competitor moved more than 1 point.",
+          "movedCalm": "No big changes. Your score is {score} ({change}), and no competitor's score moved by more than 1.",
           "next": "Next update tomorrow morning.",
           "small": "Small moves are in <link>all signals</link>."
         }
@@ -1952,7 +2034,7 @@
           "rose": "Visibility rose from {from} to {to}.",
           "fell": "Visibility fell from {from} to {to}.",
           "improved": "{count, plural, one {An action you finished got results} other {# actions you finished got results}}: {titles}.",
-          "gap": "{name} still leads by {gap} points. {count, plural, =0 {Your next actions arrive with a plan.} one {# action is ready to close it.} other {# actions are ready to close it.}}",
+          "gap": "{name} still scores {gap} more. {count, plural, =0 {Your next actions arrive with a plan.} one {# action is ready to close it.} other {# actions are ready to close it.}}",
           "nothing": "Your trial's answers are saved. Choose a plan to see what changes next.",
           "tag": {
             "up": "Up",
@@ -2036,7 +2118,6 @@
         "off_track": "Off Track",
         "goal_reached": "Goal Reached"
       },
-      "pointsChange": "{value} pts",
       "notes": {
         "no_revenue": "No revenue reported by Google Analytics; it needs e-commerce tracking"
       },
@@ -2072,7 +2153,8 @@
         "preview": "Suggested KPIs. Each aims 20% above its last 30 days, or starts from a default where there's no data yet. They're saved the first time an admin or manager opens this tab.",
         "previewReadOnly": "Suggested KPIs. Each aims 20% above its last 30 days, or starts from a default where there's no data yet. They're saved the first time an admin or manager opens this tab on an active plan.",
         "dismiss": "Dismiss"
-      }
+      },
+      "was": "was {value}"
     },
     "drawer": {
       "title": "Configure KPI Framework",
@@ -2162,7 +2244,7 @@
       },
       "competitor_lead": {
         "name": "Lead over top competitor",
-        "description": "Your visibility minus the strongest competitor's on the same prompts, in points"
+        "description": "Your Visibility score minus the strongest competitor's on the same prompts"
       }
     },
     "signalCategories": {
@@ -2431,7 +2513,7 @@
           "prompt": "Prompt"
         },
         "change": {
-          "points": "{value} pts",
+          "points": "{value}",
           "periods": {
             "week_over_week": "Last 7 days against the 7 days before",
             "fortnight_over_fortnight": "Last 14 days against the 14 days before",
@@ -2496,7 +2578,7 @@
       },
       "prompt_gain": {
         "title": "Visibility gained for “{prompt}”",
-        "description": "This prompt's visibility score rose {gain} points over the past week."
+        "description": "This prompt's visibility score rose by {gain} over the past week."
       },
       "new_engine": {
         "title": "New AI platform appearance",
@@ -2988,7 +3070,7 @@
         "bar": "{atRisk} at risk, {opportunities} opportunities, {other} other"
       },
       "proofTag": {
-        "proven": "Proven {value} pts",
+        "proven": "Proven {value}",
         "provenHint": "Measured against similar untouched prompts, with Medium or High confidence.",
         "measuring": "Measuring",
         "measuringHint": "Its change went live: the verdict comes at day 14."
@@ -3134,7 +3216,7 @@
             "issue": "A site issue on {subject}",
             "opportunity": "Room to grow on {subject}",
             "gain": "A gain on {subject}",
-            "competitorGap": "{article, select, an {An} other {A}} {points}-pt gap with {competitor} on {subject}",
+            "competitorGap": "{competitor} scores {points} more on {subject}",
             "none": "Its findings have resolved"
           },
           "subject": {
@@ -3155,7 +3237,7 @@
             "issue": "A site issue",
             "opportunity": "Room to grow",
             "gain": "A gain",
-            "competitorGap": "{article, select, an {An} other {A}} {points}-pt gap with {competitor}"
+            "competitorGap": "{competitor} scores {points} more"
           },
           "demand": {
             "high": "high-demand",
@@ -3784,7 +3866,7 @@
           "topic": "Topic",
           "scores": "Visibility when sent",
           "you": "You",
-          "gap": "{gap} pts behind"
+          "gap": "{gap} behind"
         },
         "noSignalsTopicOpportunity": "This action was sent from Visibility's Opportunities, so it has no detection signals. Its evidence is the topic and suggested prompts on the Overview tab.",
         "noSignalsMentionReview": "This action was sent from Mentions, so it has no detection signals. Its evidence is the answers quoted on the Overview tab.",
@@ -4739,7 +4821,7 @@
         "goal": "Get the brand mentioned early and cited for this prompt on the platforms it covers."
       },
       "topic_competitor_gap": {
-        "title": "Close the {gap}-pt gap with {competitor} in {topic}",
+        "title": "Catch up with {competitor} in {topic}: they score {gap} more",
         "titleGeneric": "Close a topic gap with a competitor",
         "description": "Sent from Visibility: a competitor leads one of your topics on the Visibility score.",
         "goal": "Lead the topic, or close most of the gap."
@@ -5195,7 +5277,7 @@
         "measuredOn": "{entity, select, topics {Measured on its topic's {count, plural, one {prompt} other {# prompts}}.} pages {Measured on the {count, plural, one {page} other {# pages}} it named.} other {Measured on the {count, plural, one {prompt} other {# prompts}} it named.}}",
         "brandWide": "Brand-wide over the same days: {list}",
         "controlNet": "Net of {basis, select, topics {the {prompts} other prompts in its topics} other {the brand's {prompts} other prompts}} over the same days: {list}",
-        "netPoints": "{metric} {value} pts",
+        "netPoints": "{metric} {value}",
         "netPercent": "{metric} {value}%",
         "primary": "Judged by {metric}, its main metric.",
         "gaps": "Tracking missed {before, plural, =0 {} one {# night of the week before it} other {# nights of the week before it}}{before, plural, =0 {} other {{after, plural, =0 {} other { and }}}}{after, plural, =0 {} one {# night of the week of the latest reading} other {# nights of the week of the latest reading}}: mentions and citations are counted as for a full week.",
@@ -5386,12 +5468,12 @@
       "avg_position": "Average position"
     },
     "metricOn": "{engine} {metric}",
-    "units": { "pts": "pts", "positions": "positions" },
+    "units": { "positions": "positions" },
     "change": "{delta} · {days, plural, one {# day} other {# days}}",
     "withinSwing": "Within normal swing (±{band} at this sample size)",
     "notEnoughData": "Not enough data",
     "explains": "What explains the {delta}",
-    "about": "about {points} {unit}",
+    "about": "about {points}",
     "offset": "partly offset the change",
     "nowCite": "{count, plural, one {# prompt now cites} other {# prompts now cite}} {page}",
     "kinds": {
@@ -7252,7 +7334,7 @@
         "whatsNew": "What’s new"
       },
       "byFocus": {
-        "rivalRose": "<link>{rival}</link>’s mention rate rose {points, number} points this week.",
+        "rivalRose": "<link>{rival}</link> is named in {now, number}% of AI answers this week, up from {before, number}%.",
         "startTitle": "Start with a question",
         "newForYou": {
           "title": "New for you",
@@ -9046,7 +9128,7 @@
         "unitLabel": "Unit",
         "unit": {
           "percent": "%",
-          "absolute": "pts"
+          "absolute": "score"
         },
         "periodLabel": "Period",
         "period": {
@@ -10526,6 +10608,7 @@
       "autoTitle": "Audited by an auto-audit run",
       "showHistory": "Show earlier audits of {page}",
       "hideHistory": "Hide earlier audits of {page}",
+      "historyColumn": "Earlier audits",
       "viewReport": "View report",
       "select": "Select {page}",
       "selectAll": "Select all pages shown",
@@ -11595,7 +11678,7 @@
       },
       "readability": {
         "label": "Readability",
-        "what": "Reading-ease score in the page's language: Flesch Reading Ease for English (target 50–70), Ateşman for Turkish (50 or more), Amstad, Kandel–Moles or Fernández-Huerta for German, French or Spanish (60 or more); other languages by sentence and word length.",
+        "what": "Reading-ease score in the page's language: Flesch Reading Ease for English (target 50–70), Ateşman for Turkish and Flesch (Martins et al.) for Portuguese (50 or more), Amstad, Kandel–Moles, Fernández-Huerta, Gulpease or Flesch–Douma for German, French, Spanish, Italian or Dutch (60 or more), Pisarek for Polish (9 or less); other languages by sentence and word length.",
         "why": "Engines extract from content humans can read. Dense, academic text underperforms; in English, very simple text (over 70) can leave out the detail readers expect.",
         "howToFix": "Under the target: shorten sentences and use plainer words, about 16 words a sentence. English over 70: write fuller sentences with the detail readers expect."
       },
@@ -12244,7 +12327,6 @@
       "coverage": "Coverage",
       "coverageTip": "Share of answered prompts where you appear at least once.",
       "coverageSub": "You appear in {visible} of {active} prompts",
-      "pointsChange": "{value} pts",
       "shareOfVoice": "Share of voice",
       "shareOfVoiceTip": "Your mentions divided by mentions of all tracked brands.",
       "shareOfVoiceSub": "of brand mentions",
@@ -12266,20 +12348,20 @@
       "seeAnswersLabel": "{metric}: see the answers behind it",
       "openActions": "{count, plural, one {# open action} other {# open actions}}",
       "openActionsView": "View",
-      "openActionsLabel": "{metric}: {count, plural, one {view the # open action} other {view the # open actions}}"
+      "openActionsLabel": "{metric}: {count, plural, one {view the # open action} other {view the # open actions}}",
+      "countTip": "{previous} in the previous period, {current} now ({percent})."
     },
     "summary": {
       "label": "Summary",
-      "visibility": "visibility",
+      "visibility": "Visibility",
       "lowSample": "{count, plural, one {(low sample · # answer)} other {(low sample · # answers)}}",
       "rank": "#{rank}",
       "ofCount": "of {count}",
-      "pts": "{value} pts",
-      "behind": "behind {name}",
-      "ahead": "ahead of {name}",
+      "behind": "{gap} behind {name}",
+      "ahead": "{gap} ahead of {name}",
       "tied": "tied with {name}",
-      "upMost": "You gained most on:",
-      "downMost": "You lost most on:",
+      "upMost": "Gained most on:",
+      "downMost": "Lost most on:",
       "vs": "vs {from} – {to}",
       "askWhyText": "Why did our visibility change? {summary}",
       "copy": "Copy summary",
@@ -12290,7 +12372,9 @@
       "staleNoRun": "No run since then, so no change is shown.",
       "firstMeasurement": "First measurement",
       "trendFromDay3": "trend from day 3",
-      "firstDaysHint": "Changes and the trend line show from the third day of tracking."
+      "firstDaysHint": "Changes and the trend line show from the third day of tracking.",
+      "score": "{value}/100",
+      "platformScore": "{value}/100"
     },
     "thisMonth": {
       "title": "Ansvisor this month for you",
@@ -12432,7 +12516,6 @@
       "vsPrevious": "vs previous",
       "leadsOn": "Leads on",
       "leadsOnTip": "Prompts whose answers name this brand more often than any other tracked brand in the range. A tie leads for nobody.",
-      "points": "{value} pts",
       "prompts": "{count, plural, one {# prompt} other {# prompts}}",
       "nextStep": "{rival} leads on {count, plural, one {# prompt} other {# prompts}}, more than any brand: its answers are where your share can grow."
     },
@@ -12447,16 +12530,16 @@
       "moreLabel": "Show {count, plural, one {# more brand} other {# more brands}}",
       "showAll": "Show all {count}",
       "showLess": "Show less",
-      "gapTo": "{gap} pts to pass #{rank}",
+      "gapTo": "{gap} more to pass #{rank}",
       "tiedWith": "Level with #{rank}",
       "lever": "lever: {platform}"
     },
     "whyChanged": {
-      "title": "What won and lost you points",
+      "title": "What moved your score",
       "rowLowSample": "Low sample",
       "fullBreakdown": "Full breakdown",
-      "gains": "Won you points",
-      "drops": "Lost you points",
+      "gains": "Raised your score",
+      "drops": "Lowered your score",
       "kind": {
         "platform": "Platform",
         "topic": "Topic",
@@ -12467,7 +12550,7 @@
       "range": "{prev} → {cur}",
       "open": "Open {name} in the breakdown",
       "lowSample": "Too few answers compared to explain the change: {cur} this period, {prev} before.",
-      "steady": "You held your score: nothing moved it by 0.1 pts or more.",
+      "steady": "You held your score: nothing moved it by 0.1 or more.",
       "newExcluded": "{count, plural, one {# new prompt} other {# new prompts}}{hasDate, select, yes { · {date}} other {}} · own baseline, not counted",
       "newIncluded": "{count, plural, one {# new prompt} other {# new prompts}}{hasDate, select, yes { · {date}} other {}} · counted in the change"
     },
@@ -12546,6 +12629,7 @@
       "infoLabel": "About sharp changes",
       "info": "Checked once a day after the brand's last run. Each AI platform is compared on its own, so one odd day never shows here. A change is listed for 7 days. Thresholds are set in Settings › Notifications.",
       "settings": "Alert settings",
+      "counts": "<rise>{up} up</rise> · <fall>{down} down</fall>",
       "metrics": {
         "visibility": "Visibility",
         "share_of_voice": "Share of voice",
@@ -12554,18 +12638,27 @@
         "citation_share": "Citation share"
       },
       "windows": { "3d": "last 3 days", "7d": "last 7 days" },
-      "rose": "{metric} rose {change} pts on {platform}",
-      "fell": "{metric} fell {change} pts on {platform}",
+      "rose": "{platform}: {metric} {current}, up from {baseline}",
+      "fell": "{platform}: {metric} {current}, down from {baseline}",
       "positionWorse": "Average position got worse by {change} on {platform}",
       "positionBetter": "Average position improved by {change} on {platform}",
-      "rivalUp": "{name} gained {change} pts on {platform}",
-      "rivalDown": "{name} lost {change} pts on {platform}",
-      "detail": "{current} in the {window} vs {baseline} in the 28 days before · {answers} answers",
-      "rivalDetail": "their {metric} {current} in the {window} vs {baseline} before · {answers} answers",
+      "rivalUp": "{name} on {platform}: {metric} {current}, up from {baseline}",
+      "rivalDown": "{name} on {platform}: {metric} {current}, down from {baseline}",
+      "detail": "{window} vs the 28 days before · {answers} answers",
+      "rivalDetail": "{window} vs the 28 days before · {answers} answers",
+      "steady": "Held at {value}/100 on {platform}",
+      "steadyDetail": "the steadiest platform · {range}",
       "answers": "See answers",
       "compare": "Compare",
+      "why": "See why",
+      "whyQuestion": "Why did our {metric} change on {platform}: {current} in the {window} vs {baseline} in the 28 days before? Show me the answers and the rival that took the spot.",
+      "whyRivalQuestion": "Why did {name}'s {metric} rise on {platform}: {current} in the {window} vs {baseline} before? Show me the answers where they took our spot.",
       "close": "Hide this change for a week",
-      "more": "Show {count} more"
+      "moreBoth": "Show {up} more up · {down} more down",
+      "moreUp": "Show {count} more up",
+      "moreDown": "Show {count} more down",
+      "fewer": "Show fewer",
+      "closeAll": "Hide all for a week"
     },
     "earned": {
       "title": "What we earned you",
@@ -12587,7 +12680,6 @@
       "chartInfoLabel": "What the line shows",
       "chartInfo": "Each point is one day's AI Visibility Score, from 0 to 100: how many of that day's tracked AI answers name your brand, cite your pages and name you early. The left axis is the score; the labels at the ends are the first and last day. Amber dots mark days you completed Action Center tasks: hover one to see it.",
       "today": "Today",
-      "points": "{change} pts",
       "scoreInfoLabel": "How the change is measured",
       "scoreInfo": "Struck through: the average of your first {days, plural, one {day} other {# days}} with answers in the period. Big number: the average of your last {days, plural, one {day} other {# days}}. Averaging days keeps one day's answers from making the change. Markers on the line are completed Action Center tasks.",
       "noScore": "Not enough answers in this period to compare yet.",
@@ -12632,14 +12724,15 @@
         "rank": "Rank among competitors: {ranks} of {count} brands",
         "visits": "AI visits to our site: {visits}",
         "visitsCompare": "AI visits to our site: {current} in the last {days} days, against {baseline} in the first {days} days"
-      }
+      },
+      "change": "{score}/100, {change}"
     },
     "firstMeasurement": {
       "title": "First measurement · next to your competitors",
       "subtitle": "Visibility score from the first tracking answers",
       "rank": "#{rank} / {count}",
-      "behind": "{value} points behind {name}",
-      "ahead": "{value} points ahead of {name}",
+      "behind": "{name} scores {value} more",
+      "ahead": "You score {value} more than {name}",
       "tied": "Level with {name}",
       "you": "You",
       "barsLabel": "Visibility score by brand",
@@ -12682,14 +12775,13 @@
       "filter": "Funnel stage",
       "you": "You",
       "lead": "You lead",
-      "behind": "{gap} pts behind",
+      "behind": "Behind",
       "lowSample": "Low sample",
       "none": "No brand named",
       "aCompetitor": "A competitor",
-      "chooseBehind": "At Choose, the stage closest to a purchase, you're {gap} points behind {leader}.",
+      "chooseBehind": "At Choose, the stage closest to a purchase, {leader} has {them} of answers and you {you}.",
       "chooseLead": "You lead at Choose, the stage closest to a purchase.",
-      "change": "{value} pts",
-      "changeNote": "Beside your share: its change in points against the previous period.",
+      "changeNote": "Beside your share: what it was in the previous period.",
       "unstaged": "{count, plural, one {# answered prompt has no stage yet: its intent hasn't been read.} other {# answered prompts have no stage yet: their intent hasn't been read.}}",
       "howTitle": "How stages are assigned",
       "how": "Each prompt falls into a stage by its intent. Learn holds how-to, what-is and problem-solving questions. Compare holds comparisons and X vs Y questions. Choose holds best-of and recommendation questions. Learn is the top of the funnel (TOFU), Compare the middle (MOFU) and Choose the bottom (BOFU)."
@@ -12710,8 +12802,8 @@
     },
     "firstMoves": {
       "label": "What to do first",
-      "passLine": "You're #{rank} of {count} · <b>{gap} pts</b> to go",
-      "topLine": "You're #1 of {count} · the nearest rival, {competitor}, is {gap} pts behind",
+      "passLine": "You're #{rank} of {count} at {you}/100 · <b>{gap} more</b> to reach {them}",
+      "topLine": "You're #1 of {count} · the nearest rival, {competitor}, is {gap} behind",
       "since": "{period, select, day {Since yesterday} week {Since last week} month {Since last month} other {Since the period before}}",
       "title": "Do these first",
       "source": "{period, select, day {From today's answers} other {From this period's answers}}",
@@ -12950,7 +13042,7 @@
       },
       "sentiment": {
         "title": "Net sentiment",
-        "body": "Of the answers that name you, the share that is positive minus the share that is negative, in points. Answers that only cite your site aren't counted: they are always neutral. Sentiment is shown alongside Visibility but is not part of the score.",
+        "body": "Of the answers that name you, the share that is positive minus the share that is negative, from −100 to 100. Answers that only cite your site aren't counted: they are always neutral. Sentiment is shown alongside Visibility but is not part of the score.",
         "formula": "Net sentiment = positive answers % − negative answers % (of answers naming you, as on the Mentions page)"
       },
       "position": {
@@ -13036,10 +13128,9 @@
         "cur": "Cur",
         "change": "Change"
       },
-      "pts": "pts",
-      "signedPts": "{value} pts",
-      "contributionPts": "{direction, select, down {dropped} other {rose}} {value} pts",
-      "contributionMentions": "{direction, select, down {lost} other {gained}} {count, plural, one {# mention} other {# mentions}}"
+      "contributionPts": "{direction, select, down {took {value} off} other {added {value}}}",
+      "contributionMentions": "{direction, select, down {lost} other {gained}} {count, plural, one {# mention} other {# mentions}}",
+      "outOf100": "/100"
     },
     "page": {
       "noDataTitle": "No tracking data yet",
@@ -13100,7 +13191,7 @@
       "noDataYet": "No data yet",
       "notEnoughData": "Not enough data"
     },
-    "ptsChange": "{value} pts",
+    "ptsChange": "{value}",
     "leaderboardTitle": "Topic leaderboard",
     "leaderboardHint": "Click a topic to drill into detailed analytics",
     "emptyTitle": "No topics defined yet.",
@@ -13139,7 +13230,6 @@
     "detail": {
       "competitorsAvg": "Competitors avg",
       "brand": "Brand",
-      "pts": "pts",
       "noData": "No data yet for this topic.",
       "loadFailed": "Failed to load this topic",
       "noBrandBody": "Select a brand from the top switcher first.",
@@ -13646,6 +13736,12 @@
         "answered": "The webhook answered {status}.",
         "onItsOwn": "Sent by {agent} · on its own",
         "onItsOwnUnnamed": "Sent by an agent · on its own",
+        "bing": {
+          "submitted": "Submitted to Bing Webmaster Tools",
+          "quota": "Not submitted to Bing Webmaster Tools: today's limit for this site was reached",
+          "refused": "Bing Webmaster Tools didn't take it",
+          "failed": "Bing Webmaster Tools didn't answer, so it wasn't submitted"
+        },
         "firstCrawl": {
           "minutes": "First AI crawl: {bot}, {count, plural, one {# minute} other {# minutes}} after it went live",
           "hours": "First AI crawl: {bot}, {count, plural, one {# hour} other {# hours}} after it went live",
@@ -13677,10 +13773,31 @@
         },
         "hubspot": {
           "queued": "Sending to HubSpot since {when}",
-          "sent": "In HubSpot as a draft blog post since {when}",
+          "sent": "In HubSpot as a draft since {when}",
           "failed": "The last send to HubSpot failed, {when}",
           "published": "Published {when}",
-          "taken_down": "Taken down {when}: a draft blog post in HubSpot again"
+          "taken_down": "Taken down {when}: a draft in HubSpot again"
+        },
+        "github": {
+          "queued": "Sending to GitHub since {when}",
+          "sent": "In GitHub as an open pull request since {when}",
+          "failed": "The last send to GitHub failed, {when}",
+          "published": "Published {when}",
+          "taken_down": "Taken down {when}"
+        },
+        "ghost": {
+          "queued": "Sending to Ghost since {when}",
+          "sent": "In Ghost as a draft post since {when}",
+          "failed": "The last send to Ghost failed, {when}",
+          "published": "Published {when}",
+          "taken_down": "Taken down {when}"
+        },
+        "contentful": {
+          "queued": "Sending to Contentful since {when}",
+          "sent": "In Contentful as a draft entry since {when}",
+          "failed": "The last send to Contentful failed, {when}",
+          "published": "Published {when}",
+          "taken_down": "Taken down {when}"
         },
         "framer": {
           "queued": "Sending to Framer since {when}",
@@ -13702,6 +13819,9 @@
         "descriptionWordPress": "Each page goes to {site} in WordPress as a draft post, as it is ready to publish, with the slug and meta description (as its excerpt) of its last send, else the page's. Open a page in the editor to change them. A page whose post is already published or scheduled goes as a new draft post. The meta title and JSON-LD aren't sent: set them in your SEO plugin.",
         "descriptionWix": "Each page goes to {site}'s Wix Blog as a draft post, as it is ready to publish, with its slug, meta title, meta description and JSON-LD as the post's SEO settings. Images aren't sent: add them in Wix. A page whose post is already published updates its draft there; you publish the changes in Wix.",
         "descriptionHubspot": "Each page goes to {blog}, your HubSpot blog, as a draft post, as it is ready to publish, with its slug, meta title and meta description, its JSON-LD in the post's head and its featured image. A page sent before updates its post's draft there; you publish it in HubSpot.",
+        "descriptionGitHub": "Each page goes to {repository} as a Markdown file, with the slug and meta of its last send, else the page's, in a pull request of its own on a new branch. A page whose pull request is still open adds a commit to it. You review and merge them on GitHub.",
+        "descriptionGhost": "Each page goes to {site} in Ghost as a draft post, with the slug, meta title and meta description (also as its excerpt) of its last send, else the page's. Open a page in the editor to change them. A page whose post is already published or scheduled goes as a new draft post.",
+        "descriptionContentful": "Each page goes to {space} in Contentful as a draft {type} entry, with the slug and meta of its last send, else the page's, in the fields picked in Settings. Sending a page again updates its entry; a published entry keeps what people read until you publish it.",
         "descriptionFramer": "Each page goes to {collection} in Framer as a draft item, as it is ready to publish, with the slug and meta of its last send, else the page's. Open a page in the editor to change them. A page whose item isn't a draft is updated there: the change goes live with your next publish of the site. Images aren't sent yet.",
         "readFailed": "Couldn't read the pages. Try again.",
         "retry": "Try again",
@@ -13736,11 +13856,16 @@
         "inProgressWordPress": "A page is already on its way to WordPress. Wait for it, then send again.",
         "inProgressWix": "A page is already on its way to Wix. Wait for it, then send again.",
         "inProgressHubspot": "A page is already on its way to HubSpot. Wait for it, then send again.",
+        "inProgressGitHub": "A page is already on its way to GitHub. Wait for it, then send again.",
+        "inProgressGhost": "A page is already on its way to Ghost. Wait for it, then send again.",
+        "inProgressContentful": "A page is already on its way to Contentful. Wait for it, then send again.",
         "inProgressFramer": "A page is already on its way to Framer. Wait for it, then send again.",
         "close": "Close",
         "cancel": "Cancel",
         "send": "{count, plural, one {Send # page} other {Send # pages}}",
-        "sending": "Sending"
+        "sending": "Sending",
+        "descriptionHubspotSitePage": "Each page goes to HubSpot as a draft site page on the {template} template, as it is ready to publish, with its slug, meta title and meta description, its JSON-LD in the page's head and its featured image. A page sent before updates its draft there; you publish it in HubSpot.",
+        "descriptionHubspotLandingPage": "Each page goes to HubSpot as a draft landing page on the {template} template, as it is ready to publish, with its slug, meta title and meta description, its JSON-LD in the page's head and its featured image. A page sent before updates its draft there; you publish it in HubSpot."
       },
       "deleteDialog": {
         "title": "Delete “{title}”?",
@@ -14973,6 +15098,9 @@
         "descriptionWordPress": "The page goes to {site} in WordPress as a draft post, with its slug, and its meta description as the excerpt. The meta title isn't sent: set it in your SEO plugin. You publish it in WordPress.",
         "descriptionWix": "The page goes to {site}'s Wix Blog as a draft post, with its slug, and its meta title, meta description and JSON-LD as the post's SEO settings. You publish it in Wix.",
         "descriptionHubspot": "The page goes to {blog}, your HubSpot blog, as a draft post, with its slug, meta title and meta description, its JSON-LD in the post's head and its featured image. You publish it in HubSpot.",
+        "descriptionGitHub": "The page goes to {repository} as a Markdown file, with its slug and meta in the front matter, in a pull request on a new branch. You review and merge it on GitHub: Ansvisor never merges.",
+        "descriptionGhost": "The page goes to {site} in Ghost as a draft post, with its slug, meta title and meta description (also as its excerpt). Its JSON-LD goes in the post's code injection. You publish it in Ghost.",
+        "descriptionContentful": "The page goes to {space} in Contentful as a draft {type} entry, in the fields picked in Settings. Images and JSON-LD aren't sent. You publish it in Contentful.",
         "descriptionFramer": "The page goes to {collection} in Framer as a draft item, with its slug and meta. Images aren't sent yet. You publish it in Framer.",
         "descriptionReading": "The page goes to your CMS with its slug and meta, kept on the page.",
         "target": {
@@ -15002,7 +15130,24 @@
           "hubspot": {
             "title": "HubSpot",
             "hint": "A draft blog post on {blog}",
-            "notReady": "Not ready: pick the blog, or connect HubSpot again, in Settings › Integrations"
+            "notReady": "Not ready: pick where pages go, or connect HubSpot again, in Settings › Integrations",
+            "hintSitePage": "A draft site page on the {template} template",
+            "hintLandingPage": "A draft landing page on the {template} template"
+          },
+          "github": {
+            "title": "GitHub",
+            "hint": "A pull request to {repository}",
+            "notReady": "Not ready: pick where pages go, or connect GitHub again, in Settings › Integrations"
+          },
+          "ghost": {
+            "title": "Ghost",
+            "hint": "A draft post on {site}",
+            "notReady": "Key refused: connect Ghost again in Settings › Integrations"
+          },
+          "contentful": {
+            "title": "Contentful",
+            "hint": "A draft {type} entry in {space}",
+            "notReady": "Not ready: pick a content type, or connect Contentful again, in Settings › Integrations"
           },
           "webhook": {
             "title": "Your workflow",
@@ -15012,6 +15157,9 @@
           "uncheckedWordPress": "Couldn't check WordPress just now, so this send goes to your workflow.",
           "uncheckedWix": "Couldn't check Wix just now, so this send goes to your workflow.",
           "uncheckedHubspot": "Couldn't check HubSpot just now, so this send goes to your workflow.",
+          "uncheckedGitHub": "Couldn't check GitHub just now, so this send goes to your workflow.",
+          "uncheckedGhost": "Couldn't check Ghost just now, so this send goes to your workflow.",
+          "uncheckedContentful": "Couldn't check Contentful just now, so this send goes to your workflow.",
           "uncheckedFramer": "Couldn't check Framer just now, so this send goes to your workflow.",
           "retry": "Try again"
         },
@@ -15064,8 +15212,26 @@
         },
         "lastHubspot": {
           "queued": "Last sent to HubSpot {when}, still on its way.",
-          "sent": "In HubSpot as a draft blog post since {when}.",
+          "sent": "In HubSpot as a draft since {when}.",
           "failed": "The last send to HubSpot failed, {when}.",
+          "published": "Published {when}."
+        },
+        "lastGitHub": {
+          "queued": "Last sent to GitHub {when}, still on its way.",
+          "sent": "In an open pull request on GitHub since {when}. Sending again adds a commit to it.",
+          "failed": "The last send to GitHub failed, {when}.",
+          "published": "Published {when}."
+        },
+        "lastGhost": {
+          "queued": "Last sent to Ghost {when}, still on its way.",
+          "sent": "In Ghost as a draft post since {when}.",
+          "failed": "The last send to Ghost failed, {when}.",
+          "published": "Published {when}."
+        },
+        "lastContentful": {
+          "queued": "Last sent to Contentful {when}, still on its way.",
+          "sent": "In Contentful as a draft entry since {when}.",
+          "failed": "The last send to Contentful failed, {when}.",
           "published": "Published {when}."
         },
         "lastFramer": {
@@ -15096,14 +15262,33 @@
           "wordpressFailed": "WordPress didn't take the page: {reason}",
           "wixFailed": "Wix didn't take the page: {reason}",
           "hubspotFailed": "HubSpot didn't take the page: {reason}",
+          "githubFailed": "GitHub didn't take the page: {reason}",
           "hubspot_not_configured": "HubSpot isn't set up on this server. Send to your workflow instead.",
           "no_hubspot": "Connect HubSpot in Settings › Integrations first.",
           "hubspot_plan": "Sending pages to HubSpot comes with the Growth plan.",
           "hubspot_refused": "HubSpot refused the sign-in. Connect it again in Settings › Integrations.",
           "hubspot_no_consent": "Allow sending pages as drafts on the HubSpot card in Settings › Integrations.",
           "hubspot_not_ready": "Pick the HubSpot blog pages go to in Settings › Integrations.",
+          "github_not_configured": "GitHub isn't set up on this server. Send to your workflow instead.",
+          "no_github": "Connect GitHub in Settings › Integrations first.",
+          "github_refused": "GitHub refused the token. Connect it again in Settings › Integrations.",
           "in_progressHubspot": "This page is already on its way to HubSpot. Wait for it, then send again.",
+          "in_progressGitHub": "This page is already on its way to GitHub. Wait for it, then send again.",
           "no_webhookHubspot": "This brand's HubSpot isn't ready, and it has no webhook. Pick its blog, or connect HubSpot again, in Settings › Integrations.",
+          "no_webhookGitHub": "This brand's GitHub isn't ready, and it has no webhook. Pick where pages go, or connect GitHub again, in Settings › Integrations.",
+          "ghostFailed": "Ghost didn't take the page: {reason}",
+          "ghost_not_configured": "Ghost isn't set up on this server. Send to your workflow instead.",
+          "no_ghost": "Connect Ghost in Settings › Integrations first.",
+          "ghost_refused": "Ghost refused the Admin API key. Connect it again in Settings › Integrations.",
+          "in_progressGhost": "This page is already on its way to Ghost. Wait for it, then send again.",
+          "no_webhookGhost": "This brand's Ghost refused the Admin API key, and it has no webhook. Connect Ghost again in Settings › Integrations.",
+          "contentfulFailed": "Contentful didn't take the page: {reason}",
+          "contentful_not_configured": "Contentful isn't set up on this server. Send to your workflow instead.",
+          "no_contentful": "Connect Contentful in Settings › Integrations first.",
+          "contentful_refused": "Contentful refused the access token. Connect it again in Settings › Integrations.",
+          "contentful_not_ready": "Pick a content type and its fields for Contentful in Settings › Integrations first.",
+          "in_progressContentful": "This page is already on its way to Contentful. Wait for it, then send again.",
+          "no_webhookContentful": "This brand's Contentful isn't ready, and it has no webhook. Pick a content type, or connect Contentful again, in Settings › Integrations.",
           "wordpress_not_configured": "WordPress isn't set up on this server. Send to your workflow instead.",
           "no_wordpress": "Connect WordPress in Settings › Integrations first.",
           "wordpress_refused": "WordPress refused the sign-in. Connect it again in Settings › Integrations.",
@@ -15141,7 +15326,24 @@
         "sentWixUpdated": "Draft post updated in Wix",
         "sentHubspot": "Sent to HubSpot as a draft blog post",
         "sentHubspotUpdated": "Draft blog post updated in HubSpot",
-        "wixImages": "{images, plural, one {# image wasn't sent: add it in Wix.} other {# images weren't sent: add them in Wix.}}"
+        "sentGitHub": "Pull request opened on GitHub",
+        "sentGitHubUpdated": "Pull request updated on GitHub",
+        "sentGhost": "Sent to Ghost as a draft post",
+        "sentGhostUpdated": "Draft post updated in Ghost",
+        "ghostLive": "Its post was already published or scheduled, so the page went as a new draft. Move the text over in Ghost.",
+        "sentContentful": "Sent to Contentful as a draft entry",
+        "sentContentfulUpdated": "Entry updated in Contentful",
+        "contentfulLive": "The entry is published: the change waits as a draft until you publish it in Contentful.",
+        "contentfulImages": "{images, plural, one {# image wasn't sent} other {# images weren't sent}}: add them as assets in Contentful.",
+        "githubMerge": "Review it and merge it on GitHub to publish the page.",
+        "openPullRequest": "Open",
+        "wixImages": "{images, plural, one {# image wasn't sent: add it in Wix.} other {# images weren't sent: add them in Wix.}}",
+        "descriptionHubspotSitePage": "The page goes to HubSpot as a draft site page on the {template} template, with its slug, meta title and meta description, its JSON-LD in the page's head and its featured image. You publish it in HubSpot.",
+        "descriptionHubspotLandingPage": "The page goes to HubSpot as a draft landing page on the {template} template, with its slug, meta title and meta description, its JSON-LD in the page's head and its featured image. You publish it in HubSpot.",
+        "sentHubspotSitePage": "Sent to HubSpot as a draft site page",
+        "sentHubspotSitePageUpdated": "Draft site page updated in HubSpot",
+        "sentHubspotLandingPage": "Sent to HubSpot as a draft landing page",
+        "sentHubspotLandingPageUpdated": "Draft landing page updated in HubSpot"
       },
       "rulesChip": "{met}/{total} rules",
       "rulesChipLabel": "Rules {met}/{total} met",
@@ -15367,6 +15569,7 @@
           "wordpress": "WordPress",
           "shopify": "Shopify",
           "docs": "Google Docs",
+          "notion": "Notion",
           "docx": "Word",
           "xlsx": "Excel",
           "csv": "CSV",
@@ -15378,6 +15581,7 @@
           "wordpress": "Copy, then paste into the block editor: each heading, paragraph and list becomes its own block. The H1 is left out: the title goes in the title field.",
           "shopify": "Copy, then paste into the blog post or description editor. The H1 is left out: the title goes in the title field.",
           "docs": "Copy, then paste into a new Google Doc.",
+          "notion": "Copy, then paste into a new Notion page.",
           "docx": "A Word file, with the page fields in a table on page 1 to delete or keep.",
           "xlsx": "An Excel sheet with the page as one row for a CMS import: the title in its own column, the page fields, the text and the HTML without the H1. A cell holds up to 32,767 characters: for a long page, CSV keeps the HTML whole.",
           "csv": "A CSV file with the page as one row for a CMS import: the title in its own column, the page fields, the text and the HTML without the H1.",
@@ -15451,6 +15655,7 @@
           "wordpress": "Copy for WordPress",
           "shopify": "Copy for Shopify",
           "docs": "Copy for Google Docs",
+          "notion": "Copy for Notion",
           "docx": "Download Word",
           "xlsx": "Download Excel",
           "csv": "Download CSV",
@@ -15947,7 +16152,11 @@
           "atesman": "Ateşman",
           "amstad": "Amstad",
           "kandelMoles": "Kandel–Moles",
-          "fernandezHuerta": "Fernández-Huerta"
+          "fernandezHuerta": "Fernández-Huerta",
+          "gulpease": "Gulpease",
+          "fleschMartins": "Flesch (Martins et al.)",
+          "fleschDouma": "Flesch–Douma",
+          "pisarek": "Pisarek"
         },
         "checks": {
           "claimsSourced": {
@@ -16000,6 +16209,7 @@
           "readingLevel": {
             "line": "Reading level {score, number} ({formula})",
             "detail": "Aim for {target} or more: shorter words and sentences.",
+            "detailAtMost": "Aim for {target} or less: shorter words and sentences.",
             "detailBand": "Aim for {min}–{max}: shorter words and sentences.",
             "detailSimple": "Aim for {min}–{max}: the page reads simpler than most readers of it expect. Keep the detail they look for.",
             "lineLength": "Long words and sentences",
@@ -16643,7 +16853,7 @@
       "sentAt": "Sent at {date}",
       "webhookResponse": "Webhook Response",
       "topCompetitor": "Strongest Competitor",
-      "gapPoints": "{gap, number} pts",
+      "gapPoints": "{gap, number}",
       "basketTitle": "Opportunity Basket",
       "basketSummary": "{prompts, plural, one {# prompt} other {# prompts}} · {included} searches included · {excluded} excluded",
       "basketIncluded": "Searches AI engines ran for these prompts",
@@ -17075,7 +17285,7 @@
         "partOfPlatform": "Part of {platform}'s visits, not added to them",
         "noLedger": "No orders, forms or deals from AI visits in this range",
         "ledgerCapped": "Only the newest {shown, number} of {total, number} records",
-        "proven": "Proven, {effect} pts",
+        "proven": "Proven, {effect} vs untouched prompts",
         "measuring": "Measuring",
         "noMeaningfulChange": "No meaningful change"
       },
@@ -17406,6 +17616,9 @@
       "copyUsername": "Username",
       "copyPassword": "Password",
       "copyAkamaiFields": "Data set fields to log",
+      "copyAccessKey": "Access key",
+      "copyCloudFrontFields": "Log fields to select",
+      "cloudFrontSettings": "Firehose stream in {region}. Content encoding: GZIP. Buffer hints: {size} MiB, {interval} seconds. CloudFront output format: JSON.",
       "vercelFormat": "Format: JSON. Log sources: {sources}.",
       "done": "Done",
       "kinds": {
@@ -17438,6 +17651,11 @@
           "name": "Akamai DataStream 2",
           "what": "Akamai DataStream 2 sends your property's request logs to Ansvisor over HTTPS; only AI bots with a verified user agent and source IP are counted.",
           "cost": "DataStream 2 is part of your Akamai contract. All incoming log records count toward the monthly raw-log cap, including requests that are not AI bots."
+        },
+        "cloudfront_firehose": {
+          "name": "AWS CloudFront",
+          "what": "CloudFront sends your distribution's standard logs through Amazon Data Firehose to Ansvisor over HTTPS; only AI bots with a verified user agent and source IP are counted.",
+          "cost": "AWS bills CloudFront log delivery and Firehose by volume. All incoming log records count toward the monthly raw-log cap, including requests that are not AI bots."
         },
         "log_webhook": {
           "name": "Any server (webhook)",
@@ -17476,6 +17694,11 @@
           "In Akamai Control Center, create a DataStream 2 stream for your site's property and tick the data set fields below.",
           "Choose JSON as the log format, then Custom HTTPS as the destination, and set the endpoint URL below.",
           "Set Authentication to Basic with the username and password below. DataStream won't send a custom Authorization header, so the secret goes as the password."
+        ],
+        "cloudfront_firehose": [
+          "In the AWS console, switch to US East (N. Virginia) and create an Amazon Data Firehose stream with Direct PUT as the source and HTTP endpoint as the destination.",
+          "Paste the endpoint URL and access key below, set content encoding to GZIP and the buffer hints below, and choose an S3 bucket for failed deliveries.",
+          "In CloudFront, open your distribution's Logging tab, add an Amazon Data Firehose destination and choose that stream. Set the output format to JSON and select the log fields below."
         ],
         "log_webhook": [
           "In your log shipper (Vector, Fluent Bit, Logstash or your own script), add an HTTP output that POSTs to the endpoint below.",
@@ -18875,6 +19098,19 @@
       "addAllHandled": "These suggestions were already added or dismissed",
       "addAllFailed": "Couldn't add the suggestions",
       "addOne": "Add to tracked prompts",
+      "locked": {
+        "title": "{count, plural, one {# more question your buyers ask AI} other {# more questions your buyers ask AI}}",
+        "body": "You track all {max, number} prompts your plan allows. These suggestions come from your own data, and you're not tracked on any of them yet.",
+        "statBofu": "Choose · BOFU, closest to a sale",
+        "statDemand": "Google searches a month behind them",
+        "statRival": "name one of your competitors",
+        "notNow": "Not now",
+        "upgrade": "Upgrade",
+        "show": "Show",
+        "lockTip": "Your plan tracks {max, number} prompts. Remove one, or upgrade to track this.",
+        "tracked": "{max, number} tracked",
+        "noneLeft": "0 left on your plan"
+      },
       "addOneDone": "Prompt added to your tracked list",
       "addOneFailed": "Couldn't add the prompt",
       "openTracked": "Go to Tracked Prompts",
@@ -20455,8 +20691,8 @@
       "all": "All work"
     },
     "visibilityChange": {
-      "up": "Up {points} points on the period before",
-      "down": "Down {points} points on the period before"
+      "up": "Visibility {now}/100, up from {before} the period before",
+      "down": "Visibility {now}/100, down from {before} the period before"
     },
     "moreFilters": {
       "label": "More",
@@ -21059,9 +21295,9 @@
       "level": "Level with {competitor} at #{rank}",
       "top": "Stay #1",
       "topMore": "Stay #1 and show up in more prompts",
-      "away": "You're {gap} pts away · {you} → {them}",
+      "away": "{competitor} scores {them}/100, you {you}. Close {gap} to pass them.",
       "levelLine": "You're both on {score} — pull ahead to hold #{rank} on your own",
-      "topLine": "Your nearest follower, {competitor}, is {gap} pts behind",
+      "topLine": "Your nearest follower, {competitor}, is {gap} behind",
       "you": "#{rank} You · {score}",
       "them": "#{rank} {competitor} · {score}",
       "progress": "{percent} of the way",
@@ -21077,7 +21313,7 @@
       "planTip": "Opens Chat with this goal in the box, ready to send",
       "compare": "Compare head-to-head",
       "discoverPrompts": "Discover new prompts",
-      "planIntro": "{kind, select, level {On Competitors we're level with {competitor} at #{rank}: both on a Visibility score of {you}.} other {On Competitors {competitor} is #{rank} with a Visibility score of {them}; we're on {you}, {gap} pts behind.}}",
+      "planIntro": "{kind, select, level {On Competitors we're level with {competitor} at #{rank}: both on a Visibility score of {you}.} other {On Competitors {competitor} is #{rank} with a Visibility score of {them}/100; we're on {you}, {gap} behind.}}",
       "planPlatform": "On {platform}, answers name {competitor} in {them} of our prompts and us in {you}.",
       "planTopics": "{count, plural, one {They score higher than us on the topic {topics}.} other {They score higher than us on the topics {topics}.}}",
       "planAsk": "Build me a plan to pass them: the steps that close the gap fastest, ready to send to the Action Center.",
@@ -21086,10 +21322,10 @@
     },
     "road": {
       "title": "Road to #1",
-      "near": "{count, plural, one {# rival is within {points} pts — a place within reach} other {# rivals are within {points} pts — # places within reach}}",
+      "near": "{count, plural, one {# rival scores within {points} of you: a place within reach} other {# rivals score within {points} of you: # places within reach}}",
       "you": "#{rank} You",
       "rung": "#{rank} {competitor}",
-      "rungLabel": "#{rank} {competitor}, {gap} pts ahead of you",
+      "rungLabel": "#{rank} {competitor}, scores {gap} more than you",
       "passedBadge": "{period, select, week {This week} month {This month} other {This period}}",
       "passed": "You passed {names}.",
       "passedMore": "{count, plural, one {You passed {names} and # more.} other {You passed {names} and # more.}}"
@@ -21196,7 +21432,7 @@
       "leadBy": "You lead by",
       "trailBy": "You trail by",
       "level": "Level",
-      "points": "{value} pts",
+      "points": "{value}",
       "scoreTip": "Visibility score, 0–100: how often answers in this period name the brand, cite its site, and how early it is named, over your answers. The same score as the cards.",
       "platformBreakdown": "Platform Breakdown",
       "viaBing": "· via Bing AI Mode",
@@ -21337,7 +21573,7 @@
       "trend": {
         "title": "Who AI cites over time",
         "label": "Share of citations by source class each day, {from} to {to}",
-        "yoursChange": "Yours {points} pts from the first week",
+        "yoursChange": "Yours {now}, was {before} in the first week",
         "yoursFlat": "Yours unchanged since the first week",
         "noCitations": "{day}: no citations",
         "note": "The last 30 days of the range, one column a day; the classes are the cards' above."
@@ -21499,7 +21735,7 @@
         "videos": "Videos",
         "pages": "Channels & pages",
         "summary": "{videos, plural, one {# video} other {# videos}} and {pages, plural, one {# other page} other {# other pages}} cited",
-        "method": "Read from the citations Ansvisor already stores, with no call to YouTube. Every address of a video (watch, youtu.be, Shorts, embed, live) counts as one video. Answers adds up the answers citing each address. Press Show on a row to see the prompts citing the video most. Channel, playlist and search pages are under Channels & pages.",
+        "method": "Read from the citations Ansvisor already stores, with no call to YouTube. Every address of a video (watch, youtu.be, Shorts, embed, live) counts as one video. Answers adds up the answers citing each address. Press Show on a row to see the prompts citing the video most. Channel, playlist and search pages are under Channels & pages. Mark a video as ours, or add your channel, to compare your videos with the rest.",
         "columns": {
           "rank": "#",
           "video": "Video",
@@ -21526,7 +21762,37 @@
         "addresses": "{count} addresses",
         "empty": "No YouTube videos cited for these filters",
         "emptyBody": "AI answers cited no YouTube video in this period. Try a longer period or another platform.",
-        "pagesEmpty": "No YouTube channel or page cited for these filters"
+        "pagesEmpty": "No YouTube channel or page cited for these filters",
+        "ours": "Ours",
+        "oursByMark": "Marked as ours",
+        "oursByChannel": "On your channel",
+        "markOurs": "Mark as ours",
+        "unmark": "Unmark",
+        "markFailed": "Couldn't save the mark.",
+        "sideLabel": "Whose videos",
+        "sideAll": "All",
+        "sideOurs": "Ours",
+        "sideOthers": "Others",
+        "oursTitle": "Our videos",
+        "othersTitle": "Other videos",
+        "sideTotals": "{videos, plural, one {# video} other {# videos}} · {citations, plural, one {# citation} other {# citations}}",
+        "oursEmpty": "Nothing marked as ours for these filters",
+        "oursEmptyBody": "Press Mark as ours on a video, or add your channel so its videos count.",
+        "othersEmpty": "Nothing from other channels for these filters",
+        "addChannel": "Add your channel",
+        "channelLabel": "Your YouTube channels",
+        "channelPlaceholder": "@yourchannel",
+        "channelHint": "Add each channel the brand runs. Their cited pages count as ours, and so does a video whose cited address names one of them. Mark other videos by hand.",
+        "channelSaved": "Channel saved: {handle}",
+        "channelCleared": "Channel removed: {handle}",
+        "channelFailed": "Couldn't add the channel. Use a handle like @name, up to {max} channels.",
+        "channelsAre": "Channels: {handles}",
+        "editChannels": "Edit",
+        "channelInput": "YouTube channel handle",
+        "add": "Add",
+        "removeChannel": "Remove {handle}",
+        "channelsFull": "Up to {max} channels: remove one to add another.",
+        "channelRemoveFailed": "Couldn't remove the channel."
       },
       "social": {
         "channels": "Channels",
@@ -21877,6 +22143,10 @@
           "pass": "ChatGPT Shopping visits and sales are counted apart.",
           "warn": "{count, plural, one {# product link isn't} other {# product links aren't}} tagged. Add utm_source=chatgpt.com&utm_medium=feed to your feed's product links.",
           "fail": "Without it, ChatGPT Shopping sales can't be told apart from other AI visits. Add utm_source=chatgpt.com&utm_medium=feed to your feed's product links."
+        },
+        "colorsSeparate": {
+          "title": "Colors and models listed separately · {count, plural, one {# product} other {# products}}",
+          "warn": "{product} lists {colors} in one item. Give each color its own item under the same item_group_id, with its sizes in it, as Google's product data spec asks."
         },
         "wrongPrice": {
           "title": "{count, plural, =0 {Prices in AI answers match yours} one {Wrong price in AI answers · # product} other {Wrong price in AI answers · # products}}",
@@ -22294,7 +22564,7 @@
         "improved": "Improved",
         "improvedValue": "{improved, number} of {judged, number}",
         "improvedSub": "verdict at 14 days · {pending, number} pending",
-        "improvedSubAverage": "+{value, number} pts on average vs untouched prompts · {pending, number} pending",
+        "improvedSubAverage": "+{value, number} on average vs untouched prompts · {pending, number} pending",
         "traffic": "AI traffic to changed pages",
         "trafficSub": "Google Analytics · vs {month}",
         "trafficNew": "New",
@@ -22312,7 +22582,7 @@
         "checkpoints": "Checkpoints: 7 · 14 · 30 · 90 days",
         "checkpointsTip": "7 days: pending, early signal · 14 days: first verdict · 30 days: confirmed · 90 days: lasting effect",
         "control": "Control: untouched similar prompts",
-        "minChange": "Min. change: 3 pts",
+        "minChange": "Min. change: 3",
         "noCost": "Scheduled tracking data · no extra cost",
         "correlation": "Correlation, not causation",
         "howWeMeasure": "How we measure",
@@ -22367,7 +22637,7 @@
       "shipped": "Shipped {date}",
       "prompts": "{count, plural, =0 {no tracked prompt} one {# prompt} other {# prompts}}",
       "percent": "{value, number}%",
-      "lift": "{value} pts",
+      "lift": "{value}",
       "direction": {
         "up": "Early direction: up",
         "flat": "Early direction: flat",
@@ -22445,7 +22715,7 @@
         "after": "After (%)",
         "controlBefore": "Control before (%)",
         "controlAfter": "Control after (%)",
-        "lift": "Lift (pts)",
+        "lift": "Lift",
         "checkpoint": "Checkpoint",
         "outcome": "Outcome",
         "confidence": "Confidence"
@@ -22919,7 +23189,7 @@
         "unreachable": "Couldn't reach the bucket. Try again in a moment.",
         "write_failed": "The file couldn't be written. Try again in a moment.",
         "read_failed": "The day's answers couldn't be read. It's tried again on the next run.",
-        "bucket_not_verified": "This bucket also lets our account add files outside your workspace's folder. Add the IAM condition from the setup steps, then try again.",
+        "bucket_not_verified": "This bucket also lets our account add files outside your workspace's folder. Add the IAM condition from the setup steps and remove any older grant without it, then try again.",
         "provider": "Pick Amazon S3, Google Cloud Storage or Google BigQuery.",
         "bucket": "Enter the bucket's name: lower-case letters, digits, dots and dashes.",
         "prefix": "The folder can hold letters, digits and - _ . = / only.",
@@ -24062,7 +24332,7 @@
         "citation_share": { "name": "Citation share", "note": "Brand and competitors" }
       },
       "movesBy": "moves by",
-      "points": "pts",
+      "points": "or more",
       "places": "places",
       "competitors": "Watch competitors too",
       "competitorsNote": "Visibility score, share of voice and citation share of the {count, plural, =0 {competitors} one {# competitor} other {# competitors}} you track.",
@@ -24076,7 +24346,7 @@
       "saved": "Change alerts saved for {brand}",
       "saveFailed": "Could not save the change alerts. Please try again.",
       "loadFailed": "Could not load the change alerts.",
-      "invalid": "Enter a number above 0 with one decimal at most (up to 100 points or 20 places), or leave it empty to turn the metric off, and 10 to 100,000 answers.",
+      "invalid": "Enter a number above 0 with one decimal at most (up to 100, or 20 places), or leave it empty to turn the metric off, and 10 to 100,000 answers.",
       "noBrands": "Add a brand to set change alerts for it.",
       "who": "Who hears it: the brand's people who keep <b>Change alerts</b> on under Your e-mails, at most one e-mail a day per brand, and the brand's webhooks that tick <b>Change alert detected</b>. Changes also show on Visibility › Overview."
     },
@@ -24837,6 +25107,7 @@
         "failed": "Couldn't sync",
         "format_error": "Not a feed",
         "auth_failed": "Sign-in refused",
+        "disconnected": "App removed",
         "never": "Not synced yet",
         "reading": "Reading"
       },
@@ -24949,6 +25220,65 @@
         "notConfigured": "Store connections aren't set up on this server yet.",
         "connected": "{store} connected. Its products are being read.",
         "updated": "Sign-in saved. The products are being read again.",
+        "shopify": {
+          "formLabel": "Connect Shopify",
+          "shopLabel": "Store address",
+          "shopPlaceholder": "your-store.myshopify.com",
+          "shopHelp": "The address ending in .myshopify.com, as in your Shopify admin. Your own domain won't work here.",
+          "access": "Shopify asks you to approve read-only access to products. Ansvisor never changes your store.",
+          "continue": "Continue to Shopify",
+          "reconnect": "Reconnect",
+          "twice": "This brand also reads the store from a {source}: its products may be counted twice. Keep only Shopify.",
+          "feed": "product feed",
+          "file": "uploaded file",
+          "removeFeed": "Remove feed",
+          "removeFile": "Remove file",
+          "redirecting": "Opening Shopify…",
+          "result": {
+            "connected": "Shopify connected. Its products are being read.",
+            "expired": "That connection was started too long ago. Start it again.",
+            "invalid": "That link from Shopify wasn't valid. Start the connection again.",
+            "refused": "Shopify didn't give access. Start the connection again.",
+            "scopes": "Shopify gave other access than Ansvisor asks for. Start the connection again.",
+            "forbidden": "Only admins and managers can connect a store.",
+            "shop_taken": "This store is connected to another brand already. Remove it there first.",
+            "too_many": "A brand can have 10 sources at most.",
+            "not_configured": "Shopify isn't set up on this server yet.",
+            "failed": "Couldn't connect Shopify. Try again later."
+          },
+          "claim": {
+            "title": "Connect your Shopify store",
+            "intro": "Choose the brand whose product catalog {shop} feeds. Its products are read right after.",
+            "loading": "Reading the store…",
+            "brand": "Brand",
+            "connect": "Connect",
+            "newBrand": "Create a brand for this store",
+            "newBrandHint": "Named {name}, with {domain} as its website. You can change both in Settings.",
+            "creating": "Creating the brand…",
+            "managersOnly": "Only admins and managers can connect a store. Ask one to open this link.",
+            "noLink": "This page opens from the Ansvisor app in your Shopify admin.",
+            "done": "Shopify connected. Its products are being read.",
+            "errors": {
+              "expired": "This link has expired or was used. Open the Ansvisor app in your Shopify admin again.",
+              "shop_taken": "This store is connected to another brand already. Remove it there first.",
+              "too_many": "This brand has 10 catalog sources already. Choose another.",
+              "forbidden": "Only admins and managers can connect a store.",
+              "invalid": "This link isn't complete. Open the Ansvisor app in your Shopify admin again.",
+              "session": "Your session expired. Sign in again.",
+              "workspace": "This brand isn't in your workspace.",
+              "busy": "Too many requests. Wait a few minutes.",
+              "subscription": "Your plan isn't active, so a store can't be connected.",
+              "failed": "Couldn't connect the store. Try again later.",
+              "brand": "Couldn't create the brand. Try again, or create it in Brands first."
+            }
+          },
+          "errors": {
+            "invalid_shop": "Enter the store's address ending in .myshopify.com.",
+            "shop_taken": "This store is connected to another brand already. Remove it there first.",
+            "not_allowed": "Shopify isn't open to this workspace yet.",
+            "not_configured": "Shopify isn't set up on this server yet."
+          }
+        },
         "errors": {
           "connect_failed": "Check what you entered and try again.",
           "auth_failed": "The store refused this sign-in. Check it and try again.",
@@ -24969,7 +25299,56 @@
       },
       "readingSeconds": "Reading · started {seconds} s ago",
       "readingMinutes": "Reading · started {minutes} min ago",
-      "readingHint": "Usually under a minute; a large catalog can take up to 5 minutes. You can leave this page: we'll tell you when it's done."
+      "readingHint": "Usually under a minute; a large catalog can take up to 5 minutes. You can leave this page: we'll tell you when it's done.",
+      "shopifyFaq": {
+        "open": "Product FAQ",
+        "title": "Product FAQ on your store",
+        "intro": "Ansvisor drafts questions and answers from each product's details. Approve the ones to show: only approved answers appear on the product page, through the Ansvisor product FAQ block in your theme.",
+        "search": "Search products",
+        "empty": "No products read from this store yet.",
+        "noMatch": "No product matches your search.",
+        "noQuestions": "No questions yet",
+        "counts": "{approved, plural, one {# approved} other {# approved}} · {drafts, plural, one {# draft} other {# drafts}}",
+        "draftHint": "Choose Draft to have Ansvisor write questions from this product's details.",
+        "draft": "Draft",
+        "approve": "Approve",
+        "unpublish": "Unpublish",
+        "edit": "Edit question",
+        "delete": "Delete question",
+        "save": "Save",
+        "cancel": "Cancel",
+        "questionLabel": "Question",
+        "answerLabel": "Answer",
+        "editApproved": "Saving updates the question on your store too.",
+        "publishAgain": "Publish",
+        "onStore": "Your store shows the approved questions.",
+        "offStore": "No approved questions left: the FAQ is off this product page.",
+        "page": "{from}–{to} of {total}",
+        "previous": "Previous",
+        "next": "Next",
+        "status": {
+          "draft": "Draft",
+          "approved": "Approved"
+        },
+        "publish": {
+          "off": "Saved. Shopify isn't set up on this server, so the store wasn't updated.",
+          "disconnected": "Saved. The Ansvisor app was removed from this store: reconnect it to publish.",
+          "refused": "Saved. Shopify refused Ansvisor's access: reconnect the store, then publish.",
+          "failed": "Saved, but the store couldn't be updated. Choose Publish to try again."
+        },
+        "errors": {
+          "session": "Your session ended. Sign in again.",
+          "workspace": "This brand isn't in your workspace. Switch to one of your brands.",
+          "subscription": "Changing product FAQs needs a plan.",
+          "forbidden": "Only admins and managers can change product FAQs.",
+          "limit": "Your workspace's AI budget for this month is used up.",
+          "busy": "Too many requests. Wait a minute and try again.",
+          "not_found": "This product or question is gone. Refresh the page.",
+          "nothing_drafted": "No questions could be written from this product's details. Add a description in Shopify, then try again.",
+          "full": "This product has 8 questions already. Delete one to draft more.",
+          "failed": "Couldn't load or change the product FAQ. Try again."
+        }
+      }
     },
     "merchantCenter": {
       "description": "Your products and the problems Merchant Center reports for them. Google AI Overviews and AI Mode show products from it.",
@@ -25344,6 +25723,32 @@
         "unavailable": "Couldn't read the HubSpot blogs just now.",
         "connectAgain": "Connect again"
       },
+      "pagesAs": {
+        "label": "Pages go to HubSpot as",
+        "kinds": {
+          "blog": "Blog posts",
+          "site_page": "Site pages",
+          "landing_page": "Landing pages"
+        },
+        "save": "Save",
+        "saved": "Saved",
+        "templateLabel": "Template",
+        "templatePlaceholder": "Pick a template",
+        "templateOption": "{name} ({count, plural, one {# page} other {# pages}})",
+        "templateHint": "HubSpot makes a page from a template: these are the ones your pages already use. The page goes into the template's drag-and-drop area.",
+        "goesTo": {
+          "site_page": "Send to CMS makes draft site pages on the {template} template.",
+          "landing_page": "Send to CMS makes draft landing pages on the {template} template."
+        },
+        "notPicked": "No template picked yet: pages can't go to HubSpot until one is.",
+        "none": {
+          "site_page": "This HubSpot account has no site page yet to take a template from. Create one in HubSpot first.",
+          "landing_page": "This HubSpot account has no landing page yet to take a template from. Create one in HubSpot first."
+        },
+        "scopes": "HubSpot didn't give Ansvisor access to its pages. Connect HubSpot again to allow it.",
+        "unavailable": "Couldn't read the HubSpot pages just now.",
+        "connectAgain": "Connect again"
+      },
       "disconnect": "Disconnect",
       "disconnectTitle": "Disconnect HubSpot from {brand}?",
       "disconnectStops": "Ansvisor stops reading from and writing to HubSpot for {brand} right away.",
@@ -25415,7 +25820,8 @@
         "workspace": "This brand isn't one you can change.",
         "busy": "Too many requests. Try again in a minute.",
         "plan": "HubSpot comes with the Growth plan.",
-        "failed": "Something went wrong. Try again."
+        "failed": "Something went wrong. Try again.",
+        "template_not_found": "That template isn't used by the HubSpot account's pages any more. Pick another one."
       }
     },
     "wix": {
@@ -25459,6 +25865,264 @@
         "workspace": "This brand isn't in your workspace.",
         "busy": "Too many requests. Wait a few minutes.",
         "failed": "Couldn't reach Wix. Try again later."
+      }
+    },
+    "github": {
+      "title": "GitHub",
+      "description": "Send to CMS puts {brand}'s pages in its GitHub repository as Markdown files, each in a pull request. You review and merge it on GitHub.",
+      "noBrand": "Pick a brand to connect its GitHub repository.",
+      "unavailable": "Couldn't read the GitHub connection right now.",
+      "notConfigured": "GitHub isn't set up on this server yet.",
+      "connected": "Connected",
+      "refused": "Token refused",
+      "notReady": "Pick where pages go",
+      "repository": "Repository: {repository}",
+      "account": "signs in as @{account}",
+      "expires": "token expires {date}",
+      "expiringSoon": "The token expires on {date}. Make a new one on GitHub and paste it with Change token, or pages stop going there.",
+      "expired": "The token expired on {date}. Make a new one on GitHub and paste it with Change token.",
+      "notConnectedMember": "Not connected. Admins and managers can connect GitHub.",
+      "refusedMember": "GitHub refused the token. Pages can't go there until an admin or manager connects it again.",
+      "notReadyMember": "Connected, but where pages go isn't picked yet. Admins and managers pick it here.",
+      "pagesGoTo": "Pages go to {folder} in {repository} as pull requests into {branch}.",
+      "rootFolder": "the top folder",
+      "repositoryLabel": "Repository",
+      "repositoryPlaceholder": "owner/name",
+      "tokenLabel": "Fine-grained access token",
+      "tokenPlaceholder": "github_pat_…",
+      "tokenHint": "On GitHub: Settings › Developer settings › Fine-grained tokens › Generate new token. Under Repository access pick Only select repositories and this repository alone. Under Permissions give Contents and Pull requests \"Read and write\"; nothing else. Ansvisor only opens pull requests on new branches: it never pushes to your main branch and never merges. The token is kept encrypted by our API, never shown again.",
+      "connect": "Connect",
+      "connecting": "Checking the repository…",
+      "connectedToast": "GitHub connected. Now pick where pages go.",
+      "refusedNote": "GitHub refused the saved token, or it expired. Connect it again to send pages.",
+      "replace": "Change token",
+      "edit": "Where pages go",
+      "cancel": "Cancel",
+      "disconnect": "Disconnect",
+      "disconnectTitle": "Disconnect GitHub?",
+      "disconnectDescription": "Pages stop going to GitHub, and Ansvisor forgets the token. Pull requests already open stay on GitHub. Delete the token on GitHub too: Settings › Developer settings › Fine-grained tokens.",
+      "disconnected": "GitHub disconnected. Delete the token on GitHub too.",
+      "where": {
+        "title": "Where pages go",
+        "branch": "Pull requests into",
+        "branchesFailed": "Couldn't read the branches: type the branch's name.",
+        "framework": "Site built with",
+        "frameworks": {
+          "astro": "Astro",
+          "hugo": "Hugo",
+          "nextjs": "Next.js",
+          "docusaurus": "Docusaurus",
+          "jekyll": "Jekyll",
+          "other": "Other"
+        },
+        "folder": "Folder",
+        "folderPlaceholder": "src/content/blog",
+        "fileName": "File name",
+        "liveUrl": "Live address",
+        "tokens": "File name and address take {slug}, {date} ({example}), {year} and {month}. A file name ends in .md or .mdx. Once a pull request is merged, the page counts as published at its live address.",
+        "frontMatter": "Front matter",
+        "fields": {
+          "title": "Title",
+          "description": "Meta description",
+          "date": "Date",
+          "author": "Author",
+          "slug": "Slug"
+        },
+        "keyPlaceholder": "Leave empty to skip",
+        "frontMatterHint": "YAML between --- lines. Leave a key empty to leave that field out.",
+        "preview": "Preview",
+        "previewTitle": "Your page's title",
+        "previewDescription": "Its meta description",
+        "previewAuthor": "Its author",
+        "previewBody": "The page, as Markdown…",
+        "save": "Save",
+        "saving": "Saving…",
+        "saved": "Where pages go saved"
+      },
+      "errors": {
+        "not_configured": "GitHub isn't set up on this server yet.",
+        "invalid": "Enter the repository as owner/name, and a fine-grained token that starts with github_pat_.",
+        "invalid_path": "Check the folder, file name and live address.",
+        "forbidden": "Only admins and managers can change the GitHub connection.",
+        "classic_token": "That's a classic token: it reaches every repository you can. Make a fine-grained token limited to this repository.",
+        "too_broad": "This token reaches other repositories too. Make one limited to this repository alone.",
+        "no_repo": "There's no such repository that this token can see. Check the name (owner/name), and that the token was given it.",
+        "no_write": "The token can't write to the repository. Give it Contents and Pull requests \"Read and write\".",
+        "auth_failed": "GitHub refused the token, or it has expired. Make a new one and paste it here.",
+        "no_branch": "The repository has no such branch. Pick one of its branches.",
+        "not_found": "GitHub isn't connected for this brand any more.",
+        "unreachable": "GitHub couldn't be reached. Try again in a moment.",
+        "session": "Your session expired. Sign in again.",
+        "workspace": "This brand isn't in your workspace.",
+        "busy": "Too many requests. Wait a few minutes.",
+        "failed": "Couldn't reach GitHub. Try again later."
+      }
+    },
+    "ghost": {
+      "title": "Ghost",
+      "description": "Send to CMS puts {brand}'s pages on its Ghost site as draft posts. You publish them in Ghost.",
+      "noBrand": "Pick a brand to connect its Ghost site.",
+      "unavailable": "Couldn't read the Ghost connection right now.",
+      "notConfigured": "Ghost isn't set up on this server yet.",
+      "connected": "Connected",
+      "refused": "Key refused",
+      "site": "Site: {site}",
+      "notConnectedMember": "Not connected. Admins and managers can connect Ghost.",
+      "refusedMember": "Ghost refused the Admin API key. Pages can't go there until an admin or manager connects it again.",
+      "pagesGoTo": "Pages go to {site} as draft posts.",
+      "siteLabel": "API URL",
+      "sitePlaceholder": "https://your-site.ghost.io",
+      "keyLabel": "Admin API key",
+      "keyPlaceholder": "Paste the Admin API key",
+      "keyHint": "In Ghost: Settings › Integrations › Add custom integration. Name it Ansvisor, then copy its API URL and its Admin API key (not the Content API key). Ansvisor writes drafts only. The key is kept encrypted by our API, never shown again.",
+      "keyShape": "That doesn't look like an Admin API key: it's an id, a colon and a long secret. The Content API key has no colon.",
+      "connect": "Connect",
+      "connecting": "Checking the site…",
+      "connectedToast": "Ghost connected",
+      "refusedNote": "Ghost refused the saved Admin API key. Connect it again to send pages.",
+      "replace": "Change key",
+      "cancel": "Cancel",
+      "disconnect": "Disconnect",
+      "disconnectTitle": "Disconnect Ghost?",
+      "disconnectDescription": "Pages stop going to Ghost, and Ansvisor deletes its copy of the key. Posts already sent stay in Ghost. To stop the key working, delete the integration in Ghost.",
+      "disconnected": "Ghost disconnected. Delete the integration in Ghost to stop its key working.",
+      "errors": {
+        "not_configured": "Ghost isn't set up on this server yet.",
+        "invalid": "Check the API URL (https, without a port), and that you pasted the Admin API key, not the Content API key.",
+        "forbidden": "Only admins and managers can change the Ghost connection.",
+        "not_ghost": "There's no Ghost Admin API at that address. Use the API URL Ghost shows beside the key.",
+        "auth_failed": "Ghost refused the Admin API key. Check it and try again.",
+        "no_access": "This key can't read the site's posts. Use a custom integration's Admin API key.",
+        "redirect": "The address sends the request on to another one. Use the API URL Ghost shows beside the key.",
+        "unreachable": "The site couldn't be reached. Check the address and try again.",
+        "session": "Your session expired. Sign in again.",
+        "workspace": "This brand isn't in your workspace.",
+        "busy": "Too many requests. Wait a few minutes.",
+        "failed": "Couldn't reach Ghost. Try again later."
+      }
+    },
+    "contentful": {
+      "title": "Contentful",
+      "description": "Send to CMS puts {brand}'s pages in its Contentful space as draft entries. You publish them in Contentful.",
+      "noBrand": "Pick a brand to connect its Contentful space.",
+      "unavailable": "Couldn't read the Contentful connection right now.",
+      "notConfigured": "Contentful isn't set up on this server yet.",
+      "connected": "Connected",
+      "refused": "Token refused",
+      "notReady": "Pick a content type",
+      "space": "Space: {space} · environment {environment}",
+      "notConnectedMember": "Not connected. Admins and managers can connect Contentful.",
+      "refusedMember": "Contentful refused the access token. Pages can't go there until an admin or manager connects it again.",
+      "notReadyMember": "Connected, but an admin or manager still has to pick the content type pages go to.",
+      "pagesGoTo": "Pages go to {space} as draft {type} entries.",
+      "spaceLabel": "Space ID",
+      "spacePlaceholder": "e.g. a1b2c3d4e5f6",
+      "environmentLabel": "Environment",
+      "regionLabel": "Data region",
+      "regionUs": "Global (default)",
+      "regionEu": "EU data residency",
+      "tokenLabel": "Personal access token",
+      "tokenPlaceholder": "CFPAT-…",
+      "tokenHint": "In Contentful: Settings › CMA tokens › Create personal access token. Use a user whose role can create and edit entries in this space; Ansvisor writes drafts only. The Space ID is under Settings › General settings. The token is kept encrypted by our API, never shown again.",
+      "tokenShape": "That doesn't look like a personal access token: it starts with CFPAT-.",
+      "connect": "Connect",
+      "connecting": "Checking the space…",
+      "connectedToast": "Contentful connected. Pick where pages go.",
+      "refusedNote": "Contentful refused the saved access token. Connect it again to send pages.",
+      "replace": "Change token",
+      "cancel": "Cancel",
+      "disconnect": "Disconnect",
+      "disconnectTitle": "Disconnect Contentful?",
+      "disconnectDescription": "Pages stop going to Contentful, and Ansvisor deletes its copy of the token. Entries already sent stay in Contentful. To stop the token working, revoke it in Contentful.",
+      "disconnected": "Contentful disconnected. Revoke the token in Contentful to stop it working.",
+      "whereTitle": "Where pages go",
+      "typeLabel": "Content type",
+      "typePlaceholder": "Pick a content type",
+      "typesFailed": "Couldn't read the space's content types right now.",
+      "noTypes": "This environment has no content types yet. Add one in Contentful, with a title field and a Rich Text or Long text body.",
+      "fieldPlaceholder": "Pick a field",
+      "fieldOption": "{name} ({type})",
+      "none": "Don't send",
+      "roles": {
+        "title": "Title",
+        "body": "Body",
+        "slug": "Slug",
+        "excerpt": "Excerpt",
+        "metaTitle": "Meta title",
+        "metaDescription": "Meta description"
+      },
+      "types": {
+        "Symbol": "Short text",
+        "Text": "Long text",
+        "RichText": "Rich Text"
+      },
+      "pickedTwice": "Each field can take one part of the page only.",
+      "liveLabel": "Live address",
+      "livePlaceholder": "https://example.com/blog/{slug}",
+      "liveHint": "Where a page shows on your site once its entry is published. {slug} is filled in with the page's slug.",
+      "save": "Save",
+      "savedToast": "Contentful settings saved",
+      "notReadyNote": "Pick a content type, its title and body fields, and the live address, then save.",
+      "errors": {
+        "not_configured": "Contentful isn't set up on this server yet.",
+        "invalid": "Check the Space ID and environment, and that you pasted a personal access token (it starts with CFPAT-).",
+        "invalid_field": "A field picked isn't in the content type any more, or takes another kind of value. Pick again.",
+        "invalid_live_url": "The live address is a web address that holds {slug}, like https://example.com/blog/{slug}.",
+        "forbidden": "Only admins and managers can change the Contentful connection.",
+        "not_found": "There's no such space or environment for this token. Check the Space ID, the environment and the data region.",
+        "auth_failed": "Contentful refused the access token. Check it and try again.",
+        "no_access": "This token's user can't read this space. Use a user with access to it.",
+        "unreachable": "Contentful couldn't be reached. Try again later.",
+        "session": "Your session expired. Sign in again.",
+        "workspace": "This brand isn't in your workspace.",
+        "busy": "Too many requests. Wait a few minutes.",
+        "failed": "Couldn't reach Contentful. Try again later."
+      }
+    },
+    "bingWebmaster": {
+      "title": "Bing Webmaster Tools",
+      "description": "Submits each page of {brand} that goes live through Send to CMS to Bing Webmaster Tools, with your own API key. IndexNow keeps working as it does.",
+      "noBrand": "Pick a brand to set up Bing Webmaster Tools.",
+      "on": "On",
+      "noDomain": "Add your site's domain in Brand settings to use Bing Webmaster Tools.",
+      "notConfigured": "This server can't keep API keys yet, so Bing Webmaster Tools stays off.",
+      "stepVerify": "Add and verify {host} in <link>Bing Webmaster Tools</link>.",
+      "stepKey": "In Bing Webmaster Tools, open Settings › API access and generate an API key.",
+      "stepPaste": "Paste it here:",
+      "keyLabel": "API key",
+      "save": "Save",
+      "saving": "Saving…",
+      "keyNote": "The key is stored encrypted and never shown again. Bing decides how many pages a day it takes from your site.",
+      "saved": "Key saved. Bing Webmaster Tools is on.",
+      "site": "Site",
+      "apiKey": "API key",
+      "keySaved": "Saved {date} · hidden",
+      "today": "Today",
+      "quotaLeft": "{count, plural, one {# page} other {# pages}} left",
+      "quotaUnknown": "Bing didn't share today's limit",
+      "onNote": "Pages on {host} that go live through Send to CMS are submitted once. It uses no AI and never holds up a publish.",
+      "keyRefused": "Bing stopped accepting this key on {date}. Save a new one to keep submitting pages.",
+      "replaceKey": "Replace key",
+      "cancel": "Cancel",
+      "turnOff": "Turn off",
+      "turnOffTitle": "Turn off Bing Webmaster Tools?",
+      "turnOffDescription": "Pages that go live won't be submitted to Bing Webmaster Tools anymore, and the key is deleted. IndexNow isn't changed.",
+      "turnedOff": "Bing Webmaster Tools is off.",
+      "memberOff": "Not set up. An admin or a manager can turn it on.",
+      "memberOn": "On: pages on {host} that go live are submitted to Bing once.",
+      "unavailable": "Bing Webmaster Tools couldn't be read. Try again later.",
+      "errors": {
+        "invalid_key": "That doesn't look like a Bing API key. Copy it again from Settings › API access.",
+        "key": "Bing didn't accept this key. Copy it again from Settings › API access.",
+        "site": "Your site isn't verified in the Bing Webmaster Tools account this key belongs to. Verify it there, then save again.",
+        "unreachable": "Bing didn't answer. Try again in a moment.",
+        "no_domain": "Add your site's domain in Brand settings first.",
+        "not_configured": "This server can't keep API keys yet.",
+        "forbidden": "Only admins and managers can set up Bing Webmaster Tools.",
+        "session": "Your session ended. Sign in again.",
+        "workspace": "Your workspace couldn't be read. Try again.",
+        "busy": "Too many tries. Wait a minute and try again.",
+        "failed": "That didn't work. Try again."
       }
     },
     "indexnow": {
@@ -25582,7 +26246,11 @@
         "wordpress": "Send to CMS puts pages on your site as draft posts.",
         "framer": "Send to CMS puts pages in a Framer CMS collection as drafts.",
         "wix": "Send to CMS puts pages on your site's Blog as drafts.",
+        "github": "Send to CMS opens a pull request with each page as a Markdown file.",
+        "ghost": "Send to CMS puts each page on your Ghost site as a draft post.",
+        "contentful": "Send to CMS puts each page in your Contentful space as a draft entry.",
         "indexnow": "Tells search engines when a page goes live.",
+        "bing-webmaster-tools": "Submits live pages to Bing with your own key.",
         "slack": "Daily Pulse and alerts in a Slack channel.",
         "hubspot": "Contacts, deals and revenue from AI answers.",
         "warehouse-export": "Every morning, each brand's day in your own S3 or GCS bucket, or straight into BigQuery."
@@ -25635,24 +26303,16 @@
           "ebay": "Inventory and orders.",
           "walmart": "Marketplace items and orders.",
           "etsy": "Listings and receipts.",
-          "trendyol": "Products and orders.",
-          "hepsiburada": "Products and orders.",
-          "ghost": "Send to CMS as draft posts.",
-          "contentful": "Send to CMS as draft entries.",
           "strapi": "Send to CMS as draft entries.",
           "sanity": "Send to CMS as draft documents.",
           "drupal": "Send to CMS as draft nodes.",
           "payload": "Send to CMS as draft documents.",
           "directus": "Send to CMS as draft items.",
-          "hubspot-pages": "Site and landing pages as Send to CMS targets.",
-          "bing-webmaster-tools": "Submit live pages to Bing, per brand.",
           "posthog": "Product usage signals next to AI Search opportunities.",
           "akamai": "AI bot visits from your CDN logs.",
           "aws-cloudfront": "AI bot visits from your CDN logs.",
           "google-cloud-cdn": "AI bot visits from your CDN logs.",
           "wordpress-plugin": "AI bot visits logged by your site.",
-          "google-docs": "Send a brief or draft to Google Docs.",
-          "notion": "Send a brief or draft to Notion.",
           "zapier": "Connect Ansvisor to thousands of apps."
         }
       }
@@ -26472,7 +27132,7 @@
       "openBrand": "Open Visibility for {name}",
       "rowFailed": "Couldn't read this brand's figures",
       "trendLabel": "Visibility by week: {values}",
-      "changeLabel": "{change} points since last week",
+      "changeLabel": "{change} since last week",
       "revenueChangeLabel": "{change} against the weeks before",
       "noReport": "No report yet",
       "footer": "Click a row to open the brand's Visibility. The line is the last {weeks} weeks' visibility, each brand on its own scale.",
@@ -27148,6 +27808,22 @@
       "opencart": {
         "name": "OpenCart",
         "description": "Your store’s products, read with its own sign-in."
+      },
+      "magento": {
+        "name": "Magento",
+        "description": "Your store’s products, read with its own sign-in."
+      },
+      "trendyol": {
+        "name": "Trendyol",
+        "description": "Your Trendyol products and order totals, read with your seller API key."
+      },
+      "hepsiburada": {
+        "name": "Hepsiburada",
+        "description": "Your Hepsiburada listings and order totals, read with your service key."
+      },
+      "n11": {
+        "name": "n11",
+        "description": "Your n11 products and order totals, read with your API key."
       },
       "product_feed": {
         "name": "Product feed or file",
@@ -28029,11 +28705,11 @@
       "tipFirst": "No brand is above you in this goal's questions over the last 7 days, so the target is to stay first.",
       "tipNotForecast": "A target to aim for, not a forecast. You can change it.",
       "rivalLevel": "{competitor}'s level",
-      "toGo": "{points} pts to go",
+      "toGo": "{points} to go",
       "reached": "Target reached",
       "levelIs": "{competitor}'s level is {share}",
       "stayFirst": "Stay first",
-      "ahead": "<gain>{points} pts ahead</gain> of {competitor}",
+      "ahead": "<gain>{points} ahead</gain> of {competitor}",
       "level": "Level with {competitor}",
       "setBy": "Set by {name}",
       "setByTeam": "Set by your team",

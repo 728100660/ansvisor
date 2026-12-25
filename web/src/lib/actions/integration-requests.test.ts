@@ -121,23 +121,26 @@ describe('setIntegrationRequest', () => {
 
   it('keeps one request when it was asked already (another tab)', async () => {
     insertError = { code: '23505', message: 'duplicate key' };
-    expect(await setIntegrationRequest('ghost', true, null)).toEqual({ ok: true, requested: true });
+    expect(await setIntegrationRequest('strapi', true, null)).toEqual({
+      ok: true,
+      requested: true,
+    });
     insertError = { code: '42501', message: 'denied' };
-    expect(await setIntegrationRequest('ghost', true, null)).toEqual({
+    expect(await setIntegrationRequest('strapi', true, null)).toEqual({
       ok: false,
       error: 'server',
     });
   });
 
   it("takes it back: deletes only the person's own row for that key, in their organization", async () => {
-    expect(await setIntegrationRequest('notion', false, BRAND)).toEqual({
+    expect(await setIntegrationRequest('zapier', false, BRAND)).toEqual({
       ok: true,
       requested: false,
     });
     const [del] = writes();
     expect(del.op).toBe('delete');
     scopedToMe(del);
-    expect(del.filters).toContainEqual(['integration_key', 'notion']);
+    expect(del.filters).toContainEqual(['integration_key', 'zapier']);
   });
 
   it.each([

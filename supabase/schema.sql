@@ -93520,7 +93520,911 @@ comment on function public.brand_data_health(p_brand_id uuid, p_day_from date, p
   $c$Data health on Insights (00568, 00573, 00693): per platform, the answers the active prompts should have brought in over the window (prompt × platform × location × UTC day on or after the day the prompt was added, less the engine × country pairs and unknown cities the worker skips, days after p_complete_to only once answered, with p_asked_before only prompts there were by then), how many of those cells were answered, how many of those were caught up the same day (00692), the last answer, and the prompts and prompt × location pairs behind them. Security invoker: RLS decides the brand.$c$;
 
 -- ─────────────────────────────────────────────────────────────────────────
--- migrations/00694_collection_platform_admission.sql
+-- migrations/00694_bing_webmaster.sql
+-- ─────────────────────────────────────────────────────────────────────────
+-- ============================================================================
+-- 00694: Bing Webmaster Tools, submitting live pages with the brand's key (#2381)
+-- ============================================================================
+-- When Send to CMS confirms a page live, Ansvisor pings IndexNow (00491). A
+-- brand can also give its own Bing Webmaster Tools API key: the page is then
+-- submitted to Bing Webmaster Tools once too, on the brand's site there.
+--
+--   * brand_bing_webmaster: one row a brand that set it up. `site_url` is the
+--     site as Bing Webmaster Tools has it (https://<host>/, checked when the
+--     key was saved); `secret` the API key, encrypted by the API as a CMS
+--     sign-in is (AES-256-GCM under CONNECTOR_CREDENTIALS_KEY, bound to the
+--     brand's id). `key_refused_at`: when Bing last refused the key, cleared
+--     when a key is saved. Service role only; removed with its brand.
+--   * content_drafts.bing_submitted_at: when the page was submitted, kept
+--     before the call, so a page is submitted once however often it is read
+--     as live; bing_submit_result what Bing answered (submitted, quota: the
+--     site's daily limit was full, refused: Bing refused the key or the page,
+--     failed: no answer). A failed call is never tried again.
+--
+-- Schema and functions only: no backfill (pages live before it aren't submitted).
+
+create table if not exists public.brand_bing_webmaster (
+  brand_id uuid primary key references public.brands(id) on delete cascade,
+  site_url text not null
+    check (
+      char_length(site_url) <= 262
+      and site_url ~ '^https://[a-z0-9]([a-z0-9.-]*[a-z0-9])?/$'
+    ),
+  secret text not null check (char_length(secret) between 1 and 16384),
+  set_at timestamptz not null default now(),
+  set_by uuid references public.profiles(id) on delete set null,
+  key_refused_at timestamptz
+);
+
+alter table public.brand_bing_webmaster enable row level security;
+revoke all on table public.brand_bing_webmaster from public, anon, authenticated;
+grant all on table public.brand_bing_webmaster to service_role;
+
+comment on table public.brand_bing_webmaster is
+  'Bing Webmaster Tools (#2381, 00694): a brand''s site there and its API key, encrypted by the API (AES-256-GCM, bound to the brand id). Service role only.';
+
+alter table public.content_drafts
+  add column if not exists bing_submitted_at timestamptz,
+  add column if not exists bing_submit_result text
+    check (bing_submit_result is null or bing_submit_result in ('submitted', 'quota', 'refused', 'failed'));
+
+comment on column public.content_drafts.bing_submitted_at is
+  'Bing Webmaster Tools (00694): when the live page was submitted; once per page.';
+comment on column public.content_drafts.bing_submit_result is
+  'Bing Webmaster Tools (00694): submitted, quota (daily limit full), refused or failed.';
+
+-- ----------------------------------------------------------------------------
+-- The submission is the server's, as indexnow_pinged_at is: 00491's guard,
+-- with the two Bing columns.
+-- ----------------------------------------------------------------------------
+create or replace function public.guard_content_draft_server_columns()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  -- A role that bypasses RLS is server-side (service role, migrations).
+  if (select rolbypassrls from pg_catalog.pg_roles where rolname = current_user) then
+    return new;
+  end if;
+
+  if tg_op = 'INSERT' then
+    if new.score_before is not null or new.score_after is not null then
+      raise exception 'content draft scores are set server-side'
+        using errcode = '42501';
+    end if;
+    if new.action_id is not null then
+      raise exception 'content draft action is set server-side'
+        using errcode = '42501';
+    end if;
+    if new.agent_state is not null or new.agent_state_at is not null
+       or new.agent_run is not null then
+      raise exception 'content draft agent state is set server-side'
+        using errcode = '42501';
+    end if;
+    if new.published_url is not null or new.published_at is not null then
+      raise exception 'content draft live address is set server-side'
+        using errcode = '42501';
+    end if;
+    if new.restored_at is not null then
+      raise exception 'content draft restore time is set server-side'
+        using errcode = '42501';
+    end if;
+    if new.indexnow_pinged_at is not null then
+      raise exception 'content draft IndexNow time is set server-side'
+        using errcode = '42501';
+    end if;
+    if new.bing_submitted_at is not null or new.bing_submit_result is not null then
+      raise exception 'content draft Bing submission is set server-side'
+        using errcode = '42501';
+    end if;
+  elsif new.brand_id is distinct from old.brand_id
+     or new.author is distinct from old.author
+     or new.created_by is distinct from old.created_by
+     or new.created_at is distinct from old.created_at
+     or new.score_before is distinct from old.score_before
+     or new.score_after is distinct from old.score_after
+     or new.action_id is distinct from old.action_id
+     or new.agent_state is distinct from old.agent_state
+     or new.agent_state_at is distinct from old.agent_state_at
+     or new.agent_run is distinct from old.agent_run
+     or new.published_url is distinct from old.published_url
+     or new.published_at is distinct from old.published_at
+     or new.restored_at is distinct from old.restored_at
+     or new.indexnow_pinged_at is distinct from old.indexnow_pinged_at
+     or new.bing_submitted_at is distinct from old.bing_submitted_at
+     or new.bing_submit_result is distinct from old.bing_submit_result
+  then
+    raise exception 'content draft column is managed server-side'
+      using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+
+notify pgrst, 'reload schema';
+
+-- ─────────────────────────────────────────────────────────────────────────
+-- migrations/00695_cms_github.sql
+-- ─────────────────────────────────────────────────────────────────────────
+-- ============================================================================
+-- 00695: GitHub for Send to CMS (#3473)
+-- ============================================================================
+-- After Webflow (00283), WordPress (00294), Framer (00295), Wix (00372) and
+-- HubSpot (00522), a brand connects one GitHub repository: a page goes there
+-- as a Markdown file with front matter, committed on a new branch, in a pull
+-- request into the branch the brand picked. Nothing is merged: the person
+-- merges it on GitHub. Schema only: nothing to backfill.
+--
+--   * brand_cms_connections takes provider 'github'. A GitHub connection
+--     keeps the repository's address (`site_url`, https://github.com/owner/repo),
+--     its full name (`site_name`, owner/repo), the GitHub user the token acts
+--     as (`account`), and where pages go in `field_map` (branch, folder, file
+--     name, live address, front matter keys, the token's expiry date).
+--   * The fine-grained access token is kept in brand_cms_credentials, sealed
+--     as WordPress's sign-in is (00294); the table itself doesn't change.
+--   * content_draft_deliveries.target takes 'github'. `target_collection`
+--     keeps the repository's full name, and external_id the pull request's
+--     number, so the page's next send updates that pull request while it is
+--     open.
+--   * reserve_content_deliveries: as 00522, a page already queued for the
+--     same CMS (GitHub among them) isn't sent there again meanwhile.
+
+alter table public.brand_cms_connections
+  drop constraint if exists brand_cms_connections_provider_check,
+  add constraint brand_cms_connections_provider_check
+    check (provider in ('webflow', 'wordpress', 'framer', 'wix', 'github'));
+
+alter table public.brand_cms_connections
+  drop constraint if exists brand_cms_connections_provider_fields,
+  add constraint brand_cms_connections_provider_fields check (
+    case provider
+      when 'webflow' then composio_account_id is not null and composio_entity_id is not null
+      when 'wordpress' then site_url is not null and account is not null
+      when 'framer' then site_id is not null
+      when 'wix' then site_id is not null and account is not null
+      when 'github' then site_url is not null and site_name is not null and account is not null
+      else false
+    end
+  );
+
+comment on table public.brand_cms_credentials is
+  'Send to CMS (#1331, 00294, 00295, 00372, 00695): a CMS connection''s sign-in (WordPress: the user and the Application Password; Framer: the project''s API key; Wix: the site owner''s API key; GitHub: a fine-grained access token limited to one repository), encrypted by the API (AES-256-GCM, bound to the connection id). Service role only; removed with its connection.';
+
+alter table public.content_draft_deliveries
+  drop constraint if exists content_draft_deliveries_target_check,
+  add constraint content_draft_deliveries_target_check
+    check (target in ('webhook', 'webflow', 'wordpress', 'framer', 'wix', 'hubspot', 'github'));
+
+comment on column public.content_draft_deliveries.target is
+  'Where the page was sent (00284, 00294, 00295, 00372, 00522, 00695): the brand''s webhook, its Webflow collection, its WordPress site, its Framer collection, its Wix site''s Blog, its HubSpot blog or its GitHub repository.';
+comment on column public.content_draft_deliveries.target_collection is
+  'The Webflow or Framer collection (00284, 00295), the WordPress site''s address (00294), the Wix site''s id (00372), the HubSpot blog''s id (00522) or the GitHub repository''s full name (00695) the page''s item, post or pull request was written to; its id (a GitHub pull request''s number) is external_id.';
+
+-- ----------------------------------------------------------------------------
+-- As 00522, with GitHub among the CMSs a page isn't sent to twice at once.
+-- ----------------------------------------------------------------------------
+create or replace function public.reserve_content_deliveries(
+  p_organization_id uuid,
+  p_brand_id uuid,
+  p_sent_by uuid,
+  p_batch_id uuid,
+  p_items jsonb,
+  p_limit integer,
+  p_target text default 'webhook'
+)
+returns setof public.content_draft_deliveries
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  used integer;
+  room integer;
+begin
+  perform pg_advisory_xact_lock(hashtext('content_deliveries:' || p_organization_id::text));
+
+  -- sent_at stays empty: it was never sent, and its time stays its own.
+  update public.content_draft_deliveries
+  set status = 'failed', error = 'Not sent: interrupted'
+  where organization_id = p_organization_id
+    and status = 'queued'
+    and created_at < now() - interval '30 minutes';
+
+  select count(*) into used
+  from public.content_draft_deliveries
+  where organization_id = p_organization_id
+    and created_at > now() - interval '24 hours';
+
+  room := greatest(0, p_limit - used);
+  if room = 0 or jsonb_typeof(p_items) <> 'array' then
+    return;
+  end if;
+
+  -- Under the lock, so two sends of one page can't both pass: both would
+  -- make an item (Webflow refuses the second on its slug), a post or a pull request.
+  if p_target in ('webflow', 'wordpress', 'framer', 'wix', 'hubspot', 'github') and exists (
+    select 1
+    from public.content_draft_deliveries d
+    join jsonb_array_elements(p_items) as items(item)
+      on d.draft_id = (item ->> 'draft_id')::uuid
+    where d.organization_id = p_organization_id
+      and d.target = p_target
+      and d.status = 'queued'
+  ) then
+    raise exception 'delivery_in_progress' using errcode = 'P0001';
+  end if;
+
+  return query
+  insert into public.content_draft_deliveries
+    (organization_id, brand_id, draft_id, sent_by, batch_id, title, slug, target)
+  select p_organization_id, p_brand_id, (item ->> 'draft_id')::uuid, p_sent_by, p_batch_id,
+         left(item ->> 'title', 300), nullif(left(item ->> 'slug', 200), ''),
+         coalesce(p_target, 'webhook')
+  from jsonb_array_elements(p_items) with ordinality as items(item, position)
+  order by position
+  limit room
+  returning *;
+end;
+$$;
+
+revoke all on function public.reserve_content_deliveries(uuid, uuid, uuid, uuid, jsonb, integer, text)
+  from public, anon, authenticated;
+grant execute on function public.reserve_content_deliveries(uuid, uuid, uuid, uuid, jsonb, integer, text)
+  to service_role;
+
+notify pgrst, 'reload schema';
+
+-- ─────────────────────────────────────────────────────────────────────────
+-- migrations/00696_youtube_own_videos.sql
+-- ─────────────────────────────────────────────────────────────────────────
+-- ============================================================================
+-- 00696: YouTube videos marked as the brand's own (#3535)
+-- ============================================================================
+-- Citations › YouTube (#3616) lists the videos AI answers cite. A brand now
+-- tells which are its own, so the tab can show "our videos" against the rest:
+--
+--   * brand_youtube_channels: the brand's YouTube channel handles (`@name`,
+--     lowercased), one row each: a brand may run several channels. Every
+--     cited `youtube.com/@name/...` page is the brand's, and so is a video
+--     whose stored address names one of them.
+--   * brand_youtube_videos: the videos an Admin or a Manager marked as the
+--     brand's own, by their 11-character id.
+--
+-- Members who may see the brand read both; Admins and Managers write; the
+-- demo brand refuses writes. Nothing here calls YouTube or a model: the
+-- marks are matched against the citations already stored, when read.
+--
+-- Schema only, applied in seconds: two new, empty tables. Nothing is
+-- backfilled.
+
+set lock_timeout = '5s';
+
+-- ── The channel handles ─────────────────────────────────────────────────────
+
+create table if not exists public.brand_youtube_channels (
+  brand_id uuid not null references public.brands (id) on delete cascade,
+  organization_id uuid not null references public.organizations (id) on delete cascade,
+  -- `@name`, lowercased, as YouTube matches handles.
+  channel_handle text not null
+    constraint brand_youtube_channels_handle check (
+      channel_handle ~ '^@[^/?#[:space:]]{3,30}$' and channel_handle = lower(channel_handle)
+    ),
+  created_by uuid references public.profiles (id) on delete set null,
+  created_at timestamptz not null default now(),
+  primary key (brand_id, channel_handle)
+);
+
+create index if not exists brand_youtube_channels_org_idx
+  on public.brand_youtube_channels (organization_id);
+
+alter table public.brand_youtube_channels enable row level security;
+revoke all on table public.brand_youtube_channels from anon, authenticated;
+grant select, insert, delete on table public.brand_youtube_channels to authenticated;
+grant all on table public.brand_youtube_channels to service_role;
+
+drop policy if exists "brand_youtube_channels: member read" on public.brand_youtube_channels;
+create policy "brand_youtube_channels: member read"
+  on public.brand_youtube_channels
+  for select
+  to authenticated
+  using (brand_id in (select public.user_brand_ids()));
+
+drop policy if exists "brand_youtube_channels: admin/manager insert" on public.brand_youtube_channels;
+create policy "brand_youtube_channels: admin/manager insert"
+  on public.brand_youtube_channels
+  for insert
+  to authenticated
+  with check (
+    brand_id in (
+      select b.id
+      from public.brands b
+      join public.profiles p on p.organization_id = b.organization_id
+      where p.id = auth.uid()
+        and p.role in ('admin', 'manager')
+        and b.organization_id = brand_youtube_channels.organization_id
+    )
+    and public.can_access_brand(brand_id)
+  );
+
+drop policy if exists "brand_youtube_channels: admin/manager delete" on public.brand_youtube_channels;
+create policy "brand_youtube_channels: admin/manager delete"
+  on public.brand_youtube_channels
+  for delete
+  to authenticated
+  using (
+    brand_id in (
+      select b.id
+      from public.brands b
+      join public.profiles p on p.organization_id = b.organization_id
+      where p.id = auth.uid() and p.role in ('admin', 'manager')
+    )
+    and public.can_access_brand(brand_id)
+  );
+
+create or replace trigger brand_youtube_channels_refuse_demo_brand_writes
+  before insert or update or delete on public.brand_youtube_channels
+  for each row execute function public.refuse_demo_brand_writes();
+
+comment on table public.brand_youtube_channels is
+  'Citations › YouTube (00696): a brand''s YouTube channel handles, one row each. Cited youtube.com/@handle pages, and videos whose stored address names one of the channels, count as the brand''s own.';
+
+-- ── Videos marked as ours ───────────────────────────────────────────────────
+
+create table if not exists public.brand_youtube_videos (
+  brand_id uuid not null references public.brands (id) on delete cascade,
+  organization_id uuid not null references public.organizations (id) on delete cascade,
+  -- The video's 11-character id (lib/citations/youtube.ts).
+  video_id text not null
+    constraint brand_youtube_videos_video_id check (video_id ~ '^[A-Za-z0-9_-]{11}$'),
+  created_by uuid references public.profiles (id) on delete set null,
+  created_at timestamptz not null default now(),
+  primary key (brand_id, video_id)
+);
+
+create index if not exists brand_youtube_videos_org_idx
+  on public.brand_youtube_videos (organization_id);
+
+alter table public.brand_youtube_videos enable row level security;
+revoke all on table public.brand_youtube_videos from anon, authenticated;
+grant select, insert, delete on table public.brand_youtube_videos to authenticated;
+grant all on table public.brand_youtube_videos to service_role;
+
+drop policy if exists "brand_youtube_videos: member read" on public.brand_youtube_videos;
+create policy "brand_youtube_videos: member read"
+  on public.brand_youtube_videos
+  for select
+  to authenticated
+  using (brand_id in (select public.user_brand_ids()));
+
+drop policy if exists "brand_youtube_videos: admin/manager insert" on public.brand_youtube_videos;
+create policy "brand_youtube_videos: admin/manager insert"
+  on public.brand_youtube_videos
+  for insert
+  to authenticated
+  with check (
+    brand_id in (
+      select b.id
+      from public.brands b
+      join public.profiles p on p.organization_id = b.organization_id
+      where p.id = auth.uid()
+        and p.role in ('admin', 'manager')
+        and b.organization_id = brand_youtube_videos.organization_id
+    )
+    and public.can_access_brand(brand_id)
+  );
+
+drop policy if exists "brand_youtube_videos: admin/manager delete" on public.brand_youtube_videos;
+create policy "brand_youtube_videos: admin/manager delete"
+  on public.brand_youtube_videos
+  for delete
+  to authenticated
+  using (
+    brand_id in (
+      select b.id
+      from public.brands b
+      join public.profiles p on p.organization_id = b.organization_id
+      where p.id = auth.uid() and p.role in ('admin', 'manager')
+    )
+    and public.can_access_brand(brand_id)
+  );
+
+create or replace trigger brand_youtube_videos_refuse_demo_brand_writes
+  before insert or update or delete on public.brand_youtube_videos
+  for each row execute function public.refuse_demo_brand_writes();
+
+comment on table public.brand_youtube_videos is
+  'Citations › YouTube (00696): videos an Admin or a Manager marked as the brand''s own, by video id.';
+
+-- ─────────────────────────────────────────────────────────────────────────
+-- migrations/00697_shopify_app.sql
+-- ─────────────────────────────────────────────────────────────────────────
+-- ============================================================================
+-- 00697: Shopify app install over OAuth, catalog sync and its webhooks (#1266)
+-- ============================================================================
+-- A Shopify store connects to a brand as a catalog source of kind 'shopify'
+-- (00282), its account the shop's myshopify.com domain. The store's grant is
+-- kept like every store's sign-in, in catalog_source_credentials. This adds:
+--
+--   * shopify_installs: one row a shop that installed the app. `source_id` is
+--     the catalog source it feeds; null while an App Store install waits to
+--     be connected to a brand, when `secret` holds its grant, encrypted by the
+--     API (AES-256-GCM under CONNECTOR_CREDENTIALS_KEY, bound to the install's
+--     id). `claim_hash` / `claim_expires_at`: the one-time link that connects a
+--     waiting install (sha-256 of it, 30 minutes). `uninstalled_at`: when the
+--     app/uninstalled webhook came. A shop is connected to one brand only.
+--   * shopify_oauth_states: the OAuth `state` of an install started in
+--     Ansvisor (sha-256 of it), bound to the person, workspace, brand and shop,
+--     used once within 10 minutes.
+--   * catalog_sources.sync_requested_at: a product webhook asks for the
+--     source to be read again; the sweep reads it within minutes.
+--   * catalog_sources.last_status 'disconnected': the app was removed from the
+--     store, so its grant is gone and syncs stop.
+--
+-- Both tables are the service role's alone. Schema only: no backfill.
+
+create table if not exists public.shopify_installs (
+  id uuid primary key default gen_random_uuid(),
+  shop text not null unique
+    check (char_length(shop) <= 255 and shop ~ '^[a-z0-9][a-z0-9-]*\.myshopify\.com$'),
+  source_id uuid unique references public.catalog_sources(id) on delete set null,
+  secret text check (secret is null or char_length(secret) between 1 and 16384),
+  scopes text not null default '' check (char_length(scopes) <= 1000),
+  claim_hash text check (claim_hash is null or claim_hash ~ '^[0-9a-f]{64}$'),
+  claim_expires_at timestamptz,
+  installed_at timestamptz not null default now(),
+  uninstalled_at timestamptz,
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists shopify_installs_claim_idx
+  on public.shopify_installs (claim_hash)
+  where claim_hash is not null;
+
+alter table public.shopify_installs enable row level security;
+revoke all on table public.shopify_installs from public, anon, authenticated;
+grant all on table public.shopify_installs to service_role;
+
+comment on table public.shopify_installs is
+  'Shopify app (#1266, 00697): a shop that installed the app, the catalog source it feeds, or its encrypted grant while it waits for a brand. Service role only.';
+
+create table if not exists public.shopify_oauth_states (
+  state_hash text primary key check (state_hash ~ '^[0-9a-f]{64}$'),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  organization_id uuid not null references public.organizations(id) on delete cascade,
+  brand_id uuid not null references public.brands(id) on delete cascade,
+  shop text not null
+    check (char_length(shop) <= 255 and shop ~ '^[a-z0-9][a-z0-9-]*\.myshopify\.com$'),
+  expires_at timestamptz not null,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists shopify_oauth_states_expires_idx
+  on public.shopify_oauth_states (expires_at);
+
+alter table public.shopify_oauth_states enable row level security;
+revoke all on table public.shopify_oauth_states from public, anon, authenticated;
+grant all on table public.shopify_oauth_states to service_role;
+
+comment on table public.shopify_oauth_states is
+  'Shopify app (#1266, 00697): an OAuth state started in Ansvisor (sha-256), bound to person, workspace, brand and shop; used once within 10 minutes. Service role only.';
+
+alter table public.catalog_sources
+  add column if not exists sync_requested_at timestamptz;
+
+comment on column public.catalog_sources.sync_requested_at is
+  'Shopify app (00697): a product webhook asked for the source to be read again; cleared when a read starts.';
+
+alter table public.catalog_sources drop constraint if exists catalog_sources_last_status_check;
+alter table public.catalog_sources
+  add constraint catalog_sources_last_status_check check (
+    last_status is null
+    or last_status in ('ok', 'failed', 'format_error', 'auth_failed', 'disconnected')
+  );
+
+notify pgrst, 'reload schema';
+
+-- ─────────────────────────────────────────────────────────────────────────
+-- migrations/00698_cms_ghost.sql
+-- ─────────────────────────────────────────────────────────────────────────
+-- ============================================================================
+-- 00698: Ghost for Send to CMS (#2157)
+-- ============================================================================
+-- After Webflow (00283), WordPress (00294), Framer (00295), Wix (00372),
+-- HubSpot (00522) and GitHub (00695), a brand connects its Ghost site: a page
+-- goes there as a draft post through Ghost's Admin API. Nothing is
+-- published: the person publishes it in Ghost. Schema only: nothing to
+-- backfill.
+--
+--   * brand_cms_connections takes provider 'ghost'. A Ghost connection keeps
+--     the site's Admin API address (`site_url`, Ghost's "API URL") and its
+--     title (`site_name`).
+--   * The Admin API key is kept in brand_cms_credentials, sealed as
+--     WordPress's sign-in is (00294); the table itself doesn't change.
+--   * content_draft_deliveries.target takes 'ghost'. `target_collection`
+--     keeps the site's address, and external_id the post's id, so the page's
+--     next send updates that post while it is a draft.
+--   * reserve_content_deliveries: as 00695, a page already queued for the
+--     same CMS (Ghost among them) isn't sent there again meanwhile.
+
+alter table public.brand_cms_connections
+  drop constraint if exists brand_cms_connections_provider_check,
+  add constraint brand_cms_connections_provider_check
+    check (provider in ('webflow', 'wordpress', 'framer', 'wix', 'github', 'ghost'));
+
+alter table public.brand_cms_connections
+  drop constraint if exists brand_cms_connections_provider_fields,
+  add constraint brand_cms_connections_provider_fields check (
+    case provider
+      when 'webflow' then composio_account_id is not null and composio_entity_id is not null
+      when 'wordpress' then site_url is not null and account is not null
+      when 'framer' then site_id is not null
+      when 'wix' then site_id is not null and account is not null
+      when 'github' then site_url is not null and site_name is not null and account is not null
+      when 'ghost' then site_url is not null
+      else false
+    end
+  );
+
+comment on table public.brand_cms_credentials is
+  'Send to CMS (#1331, 00294, 00295, 00372, 00695, 00698): a CMS connection''s sign-in (WordPress: the user and the Application Password; Framer: the project''s API key; Wix: the site owner''s API key; GitHub: a fine-grained access token limited to one repository; Ghost: an Admin API key), encrypted by the API (AES-256-GCM, bound to the connection id). Service role only; removed with its connection.';
+
+alter table public.content_draft_deliveries
+  drop constraint if exists content_draft_deliveries_target_check,
+  add constraint content_draft_deliveries_target_check
+    check (target in ('webhook', 'webflow', 'wordpress', 'framer', 'wix', 'hubspot', 'github', 'ghost'));
+
+comment on column public.content_draft_deliveries.target is
+  'Where the page was sent (00284, 00294, 00295, 00372, 00522, 00695, 00698): the brand''s webhook, its Webflow collection, its WordPress site, its Framer collection, its Wix site''s Blog, its HubSpot blog, its GitHub repository or its Ghost site.';
+comment on column public.content_draft_deliveries.target_collection is
+  'The Webflow or Framer collection (00284, 00295), the WordPress or Ghost site''s address (00294, 00698), the Wix site''s id (00372), the HubSpot blog''s id (00522) or the GitHub repository''s full name (00695) the page''s item, post or pull request was written to; its id (a GitHub pull request''s number) is external_id.';
+
+-- ----------------------------------------------------------------------------
+-- As 00695, with Ghost among the CMSs a page isn't sent to twice at once.
+-- ----------------------------------------------------------------------------
+create or replace function public.reserve_content_deliveries(
+  p_organization_id uuid,
+  p_brand_id uuid,
+  p_sent_by uuid,
+  p_batch_id uuid,
+  p_items jsonb,
+  p_limit integer,
+  p_target text default 'webhook'
+)
+returns setof public.content_draft_deliveries
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  used integer;
+  room integer;
+begin
+  perform pg_advisory_xact_lock(hashtext('content_deliveries:' || p_organization_id::text));
+
+  -- sent_at stays empty: it was never sent, and its time stays its own.
+  update public.content_draft_deliveries
+  set status = 'failed', error = 'Not sent: interrupted'
+  where organization_id = p_organization_id
+    and status = 'queued'
+    and created_at < now() - interval '30 minutes';
+
+  select count(*) into used
+  from public.content_draft_deliveries
+  where organization_id = p_organization_id
+    and created_at > now() - interval '24 hours';
+
+  room := greatest(0, p_limit - used);
+  if room = 0 or jsonb_typeof(p_items) <> 'array' then
+    return;
+  end if;
+
+  -- Under the lock, so two sends of one page can't both pass: both would
+  -- make an item (Webflow refuses the second on its slug), a post or a pull request.
+  if p_target in ('webflow', 'wordpress', 'framer', 'wix', 'hubspot', 'github', 'ghost') and exists (
+    select 1
+    from public.content_draft_deliveries d
+    join jsonb_array_elements(p_items) as items(item)
+      on d.draft_id = (item ->> 'draft_id')::uuid
+    where d.organization_id = p_organization_id
+      and d.target = p_target
+      and d.status = 'queued'
+  ) then
+    raise exception 'delivery_in_progress' using errcode = 'P0001';
+  end if;
+
+  return query
+  insert into public.content_draft_deliveries
+    (organization_id, brand_id, draft_id, sent_by, batch_id, title, slug, target)
+  select p_organization_id, p_brand_id, (item ->> 'draft_id')::uuid, p_sent_by, p_batch_id,
+         left(item ->> 'title', 300), nullif(left(item ->> 'slug', 200), ''),
+         coalesce(p_target, 'webhook')
+  from jsonb_array_elements(p_items) with ordinality as items(item, position)
+  order by position
+  limit room
+  returning *;
+end;
+$$;
+
+revoke all on function public.reserve_content_deliveries(uuid, uuid, uuid, uuid, jsonb, integer, text)
+  from public, anon, authenticated;
+grant execute on function public.reserve_content_deliveries(uuid, uuid, uuid, uuid, jsonb, integer, text)
+  to service_role;
+
+notify pgrst, 'reload schema';
+
+-- ─────────────────────────────────────────────────────────────────────────
+-- migrations/00699_cms_contentful.sql
+-- ─────────────────────────────────────────────────────────────────────────
+-- ============================================================================
+-- 00699: Contentful for Send to CMS (#2158)
+-- ============================================================================
+-- After Webflow (00283), WordPress (00294), Framer (00295), Wix (00372),
+-- HubSpot (00522), GitHub (00695) and Ghost (00698), a brand connects a
+-- Contentful space: a page goes there as a draft entry of the content type
+-- the brand picks, its fields mapped. Nothing is published: the person
+-- publishes it in Contentful. Schema only: nothing to backfill.
+--
+--   * brand_cms_connections takes provider 'contentful'. A Contentful
+--     connection keeps the space's id (`site_id`) and name (`site_name`), the
+--     content type pages go to (`collection_id`, `collection_name`), and in
+--     `field_map` the region, environment, default locale, the fields each
+--     part of a page goes to, and the page's live address pattern.
+--   * The personal access token is kept in brand_cms_credentials, sealed as
+--     WordPress's sign-in is (00294); the table itself doesn't change.
+--   * content_draft_deliveries.target takes 'contentful'. `target_collection`
+--     keeps `<space id>/<environment>`, and external_id the entry's id, so
+--     the page's next send updates that entry.
+--   * reserve_content_deliveries: as 00698, a page already queued for the
+--     same CMS (Contentful among them) isn't sent there again meanwhile.
+--
+-- The lists below keep 'ghost' (00698): this rewrites the same checks.
+
+alter table public.brand_cms_connections
+  drop constraint if exists brand_cms_connections_provider_check,
+  add constraint brand_cms_connections_provider_check
+    check (provider in ('webflow', 'wordpress', 'framer', 'wix', 'github', 'ghost', 'contentful'));
+
+alter table public.brand_cms_connections
+  drop constraint if exists brand_cms_connections_provider_fields,
+  add constraint brand_cms_connections_provider_fields check (
+    case provider
+      when 'webflow' then composio_account_id is not null and composio_entity_id is not null
+      when 'wordpress' then site_url is not null and account is not null
+      when 'framer' then site_id is not null
+      when 'wix' then site_id is not null and account is not null
+      when 'github' then site_url is not null and site_name is not null and account is not null
+      when 'ghost' then site_url is not null
+      when 'contentful' then site_id is not null
+      else false
+    end
+  );
+
+comment on table public.brand_cms_credentials is
+  'Send to CMS (#1331, 00294, 00295, 00372, 00695, 00698, 00699): a CMS connection''s sign-in (WordPress: the user and the Application Password; Framer: the project''s API key; Wix: the site owner''s API key; GitHub: a fine-grained access token limited to one repository; Ghost: an Admin API key; Contentful: a personal access token), encrypted by the API (AES-256-GCM, bound to the connection id). Service role only; removed with its connection.';
+
+alter table public.content_draft_deliveries
+  drop constraint if exists content_draft_deliveries_target_check,
+  add constraint content_draft_deliveries_target_check
+    check (target in ('webhook', 'webflow', 'wordpress', 'framer', 'wix', 'hubspot', 'github', 'ghost', 'contentful'));
+
+comment on column public.content_draft_deliveries.target is
+  'Where the page was sent (00284, 00294, 00295, 00372, 00522, 00695, 00698, 00699): the brand''s webhook, its Webflow collection, its WordPress site, its Framer collection, its Wix site''s Blog, its HubSpot blog, its GitHub repository, its Ghost site or its Contentful space.';
+comment on column public.content_draft_deliveries.target_collection is
+  'The Webflow or Framer collection (00284, 00295), the WordPress or Ghost site''s address (00294, 00698), the Wix site''s id (00372), the HubSpot blog''s id (00522), the GitHub repository''s full name (00695) or the Contentful space and environment (00699) the page''s item, post, entry or pull request was written to; its id (a GitHub pull request''s number) is external_id.';
+
+-- ----------------------------------------------------------------------------
+-- As 00698, with Contentful among the CMSs a page isn't sent to twice at once.
+-- ----------------------------------------------------------------------------
+create or replace function public.reserve_content_deliveries(
+  p_organization_id uuid,
+  p_brand_id uuid,
+  p_sent_by uuid,
+  p_batch_id uuid,
+  p_items jsonb,
+  p_limit integer,
+  p_target text default 'webhook'
+)
+returns setof public.content_draft_deliveries
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  used integer;
+  room integer;
+begin
+  perform pg_advisory_xact_lock(hashtext('content_deliveries:' || p_organization_id::text));
+
+  -- sent_at stays empty: it was never sent, and its time stays its own.
+  update public.content_draft_deliveries
+  set status = 'failed', error = 'Not sent: interrupted'
+  where organization_id = p_organization_id
+    and status = 'queued'
+    and created_at < now() - interval '30 minutes';
+
+  select count(*) into used
+  from public.content_draft_deliveries
+  where organization_id = p_organization_id
+    and created_at > now() - interval '24 hours';
+
+  room := greatest(0, p_limit - used);
+  if room = 0 or jsonb_typeof(p_items) <> 'array' then
+    return;
+  end if;
+
+  -- Under the lock, so two sends of one page can't both pass: both would
+  -- make an item (Webflow refuses the second on its slug), a post or a pull request.
+  if p_target in ('webflow', 'wordpress', 'framer', 'wix', 'hubspot', 'github', 'ghost', 'contentful') and exists (
+    select 1
+    from public.content_draft_deliveries d
+    join jsonb_array_elements(p_items) as items(item)
+      on d.draft_id = (item ->> 'draft_id')::uuid
+    where d.organization_id = p_organization_id
+      and d.target = p_target
+      and d.status = 'queued'
+  ) then
+    raise exception 'delivery_in_progress' using errcode = 'P0001';
+  end if;
+
+  return query
+  insert into public.content_draft_deliveries
+    (organization_id, brand_id, draft_id, sent_by, batch_id, title, slug, target)
+  select p_organization_id, p_brand_id, (item ->> 'draft_id')::uuid, p_sent_by, p_batch_id,
+         left(item ->> 'title', 300), nullif(left(item ->> 'slug', 200), ''),
+         coalesce(p_target, 'webhook')
+  from jsonb_array_elements(p_items) with ordinality as items(item, position)
+  order by position
+  limit room
+  returning *;
+end;
+$$;
+
+revoke all on function public.reserve_content_deliveries(uuid, uuid, uuid, uuid, jsonb, integer, text)
+  from public, anon, authenticated;
+grant execute on function public.reserve_content_deliveries(uuid, uuid, uuid, uuid, jsonb, integer, text)
+  to service_role;
+
+notify pgrst, 'reload schema';
+
+-- ─────────────────────────────────────────────────────────────────────────
+-- migrations/00700_ai_bot_cloudfront_firehose.sql
+-- ─────────────────────────────────────────────────────────────────────────
+-- ============================================================================
+-- 00700: AWS CloudFront for AI bot traffic (#2166)
+-- ============================================================================
+-- CloudFront standard logging v2 sends JSON log lines to an Amazon Data
+-- Firehose stream, whose HTTP endpoint destination posts them to /bots/ingest.
+-- Firehose sends the connection's secret as the destination's access key, in
+-- the X-Amz-Firehose-Access-Key header. Its records are read by
+-- server/src/lib/bot-log-formats.js; the existing verification pipeline still
+-- checks the user agent and published source IP ranges before storage.
+-- Schema only: a check constraint swap on a small table.
+
+alter table public.ai_bot_connections
+  drop constraint if exists ai_bot_connections_kind_check;
+alter table public.ai_bot_connections
+  add constraint ai_bot_connections_kind_check check (
+    kind in (
+      'cloudflare_worker', 'cloudflare_logpush', 'vercel_drain',
+      'log_webhook', 'log_upload', 'fastly_log_stream', 'netlify_log_drain',
+      'akamai_datastream', 'cloudfront_firehose'
+    )
+  );
+
+notify pgrst, 'reload schema';
+
+-- ─────────────────────────────────────────────────────────────────────────
+-- migrations/00701_shopify_product_faqs.sql
+-- ─────────────────────────────────────────────────────────────────────────
+-- ============================================================================
+-- 00701: Shopify theme embed, product FAQ (#3811)
+-- ============================================================================
+-- The Shopify app's theme extension (integrations/shopify-app) adds Product
+-- structured data and a FAQ to a store's product pages. The questions and
+-- answers are drafted by Ansvisor and approved by a person; only approved
+-- ones reach the store, as an app-owned metafield the extension reads. The
+-- app never writes the products themselves (no write_products scope).
+--
+--   * shopify_product_faqs: one question and its answer for a catalog
+--     product of a Shopify source. `status` 'draft' (written by Ansvisor or
+--     a person, not on the store) or 'approved' (on the store). `position`
+--     orders a product's questions. A product removed from the catalog takes
+--     its questions with it (on delete cascade), as does its brand.
+--
+-- Members read their brands' rows; only the server writes (service role).
+-- Schema only: a new, empty table.
+
+create table if not exists public.shopify_product_faqs (
+  id uuid primary key default gen_random_uuid(),
+  brand_id uuid not null references public.brands(id) on delete cascade,
+  product_id uuid not null references public.catalog_products(id) on delete cascade,
+  question text not null check (char_length(question) between 1 and 300),
+  answer text not null check (char_length(answer) between 1 and 1000),
+  status text not null default 'draft' check (status in ('draft', 'approved')),
+  position smallint not null default 0 check (position between 0 and 99),
+  created_by uuid references public.profiles(id) on delete set null,
+  approved_by uuid references public.profiles(id) on delete set null,
+  approved_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists shopify_product_faqs_product_idx
+  on public.shopify_product_faqs (product_id, position);
+create index if not exists shopify_product_faqs_brand_idx
+  on public.shopify_product_faqs (brand_id);
+
+alter table public.shopify_product_faqs enable row level security;
+revoke all on table public.shopify_product_faqs from anon, authenticated;
+grant select on table public.shopify_product_faqs to authenticated;
+grant all on table public.shopify_product_faqs to service_role;
+
+drop policy if exists "shopify_product_faqs: member select" on public.shopify_product_faqs;
+create policy "shopify_product_faqs: member select"
+  on public.shopify_product_faqs
+  for select
+  using (
+    brand_id in (
+      select b.id from public.brands b
+      join public.profiles p on p.organization_id = b.organization_id
+      where p.id = auth.uid()
+    )
+  );
+
+comment on table public.shopify_product_faqs is
+  'Shopify theme embed (#3811, 00701): a product FAQ question and answer, drafted by Ansvisor, approved by a person; approved ones are written to the store as an app-owned metafield. Server writes, members read.';
+
+notify pgrst, 'reload schema';
+
+-- ─────────────────────────────────────────────────────────────────────────
+-- migrations/00702_shopify_flow_drops.sql
+-- ─────────────────────────────────────────────────────────────────────────
+-- ============================================================================
+-- 00702: Shopify Flow trigger "Product dropped from AI shopping cards" (#3812)
+-- ============================================================================
+-- The Shopify app sends a Flow trigger when a product of a connected store
+-- that was on an AI shopping card in the last 7 days left every shelf it was
+-- on (lib/shopify/flow.js, hourly, from prompt_result_shopping_cards). Each
+-- drop is sent once:
+--
+--   * shopify_flow_drops: one row per drop, keyed by the catalog product and
+--     the time it was last seen on a card, written before the trigger is
+--     sent (a failed send deletes it, so the next hour tries again).
+--     `sent_at`: when Shopify took it. Rows go after 30 days. A product that
+--     comes back and drops again has a new last-seen time: a new drop.
+--
+-- The service role's alone. Schema only: one new, empty table, no backfill.
+
+set lock_timeout = '5s';
+
+create table if not exists public.shopify_flow_drops (
+  id uuid primary key default gen_random_uuid(),
+  source_id uuid not null references public.catalog_sources(id) on delete cascade,
+  catalog_product_id uuid not null references public.catalog_products(id) on delete cascade,
+  last_seen_at timestamptz not null,
+  sent_at timestamptz,
+  created_at timestamptz not null default now(),
+  unique (catalog_product_id, last_seen_at)
+);
+
+create index if not exists shopify_flow_drops_source_idx
+  on public.shopify_flow_drops (source_id);
+
+create index if not exists shopify_flow_drops_created_idx
+  on public.shopify_flow_drops (created_at);
+
+alter table public.shopify_flow_drops enable row level security;
+revoke all on table public.shopify_flow_drops from public, anon, authenticated;
+grant all on table public.shopify_flow_drops to service_role;
+
+comment on table public.shopify_flow_drops is
+  'Shopify app (#3812, 00702): a product that dropped from AI shopping cards, sent once as the Flow trigger; kept 30 days. Service role only.';
+
+notify pgrst, 'reload schema';
+
+-- ─────────────────────────────────────────────────────────────────────────
+-- migrations/00703_collection_platform_admission.sql
 -- ─────────────────────────────────────────────────────────────────────────
 -- ToBeSeen is an explicit workspace opt-in. Its included platforms have no
 -- billing catalog rows. Wenxin keeps its existing purchased slots.
@@ -93970,7 +94874,7 @@ grant execute on function public.allocate_prompt_batch(uuid[], text[]) to authen
 notify pgrst, 'reload schema';
 
 -- ─────────────────────────────────────────────────────────────────────────
--- migrations/00695_tobeseen_collection.sql
+-- migrations/00704_tobeseen_collection.sql
 -- ─────────────────────────────────────────────────────────────────────────
 -- ToBeSeen WEB FAST collection lifecycle. This migration only adds local ledger
 -- tables and nullable result provenance. No supplier credentials, prices, or
