@@ -94495,7 +94495,3 @@ grant select on public.rpa_batches, public.collection_units, public.rpa_events, 
 grant all on public.rpa_batches, public.collection_units, public.rpa_tasks, public.rpa_events, public.rpa_event_versions, public.rpa_evidence, public.rpa_sync_state, public.collection_outbox to service_role;
 grant all on public.collection_budget_reservations to service_role;
 
-
-
-
-

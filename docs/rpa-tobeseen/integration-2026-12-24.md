@@ -41,7 +41,7 @@ Web 原默认约 4GB heap 耗尽后，按本机约 30GB 物理内存，以单进
 
 `write-roles.test.js` 的 OPEN 清单校验在两个工作树均有同一项失败。实际 costly-roles、run-roles 与 RPA 路由授权测试通过。Web 页面、品牌设置、撤销和 Help 定向检查共 246 项，243 项通过、3 项失败。未修改上游复跑 prompts page 与 Help 的 157 项得到相同三项失败，涉及 Help frontmatter 格式、Help 标题唯一性和 stage menu separator。改动文件 ESLint 剩余 16 条 React hooks 诊断，与上游对应三个文件的规则和消息一致。本轮 hook 参数重赋值已改为局部常量，定向 lint 通过。
 
-服务端 240 项组合回归包含上述 202 项与 38 项 demo 检查，全部通过。Web 109 项重跑通过。准入、drain 和五个 PGlite 场景在最终 SQL 上全部重跑通过。改动文件 Prettier、服务端 ESLint、版本一致性、迁移前缀唯一性及 `git diff --check` 通过。
+服务端 240 项组合回归包含上述 202 项与 38 项 demo 检查，全部通过。Web 109 项重跑通过。准入、drain 和五个 PGlite 场景在最终 SQL 上全部重跑通过。改动文件 Prettier、服务端 ESLint、版本一致性、迁移前缀唯一性通过。提交前 `git diff --check` 检查当时未提交差异通过，相对上游 `77dec688e` 的完整检查另见以下补记。
 
 ## 可复制检查
 
@@ -70,9 +70,11 @@ Pop-Location
 
 ### 12 月 25 日独立复核后补记
 
+独立功能复核通过后，清理两份架构文档和迁移末尾的多余空行，重新运行 schema 生成器。完整 `git diff --check 77dec688e` 检查通过，生成结果保持与 578 份迁移一致。
+
 Astra 在北京时间跨日且 UTC 尚未跨日时复现 `catchup` 脚本失败。测试未提供 tracking day，误用了供应商北京时间计划日。现从测试数据库查询 UTC 日期并作为 `createBatch` 第二参数传入，和生产 worker 的 `runNow.toISOString().slice(0, 10)` 调度日期保持一致。原 `fee43dbff` 的 catch-up 通过记录有执行时间限制。修复后在北京时间 2026-12-25 00:10、UTC 2026-12-24 16:10 的跨日窗口重新通过五个恢复场景。数据库 UTC 日期版本另以原文档命令重跑 catchup，通过一次 create 加一次 retry。日志为 `item12-pglite-<scenario>-utc.log` 和 `item12-pglite-catchup-db-utc.log`。
 
-按审查方提供的完整 12 文件 Web 命令，集成树得到 355 项中 352 项通过、3 项失败。相同依赖和命令在固定上游 `77dec688e` 得到 342 项中 338 项通过、4 项失败，三个共同失败为 Help 的格式、标题唯一性和 prompts stage separator。上游另有 plan-row 静态导入检查失败，单项重跑为两项中一项失败，JSON 仅返回 `STACK_TRACE_ERROR`，耗时约 43 秒，根因未归因。集成树该项通过。两边测试总数不同来自本轮新增定向用例。JSON 证据为 `item12-web-compare-integration.json`、`item12-web-compare-upstream-77.json` 和 `item12-upstream-77-plan-row.json`。此前审查方的第四项失败完整名称未保留，本机当前集成复跑只出现上述三个断言失败。
+按审查方提供的完整 12 文件 Web 命令，集成树得到 355 项中 352 项通过、3 项失败。相同依赖和命令在固定上游 `77dec688e` 得到 342 项中 338 项通过、4 项失败，三个共同失败为 Help 的格式、标题唯一性和 prompts stage separator。上游另有 plan-row 静态导入检查失败，组合运行该项耗时 42982 ms。单项重跑为两项中一项失败，失败项耗时 59553 ms、整文件 61597 ms，两次 JSON 仅返回 `STACK_TRACE_ERROR`，根因未归因。集成树该项通过。两边测试总数不同来自本轮新增定向用例。JSON 证据为 `item12-web-compare-integration.json`、`item12-web-compare-upstream-77.json` 和 `item12-upstream-77-plan-row.json`。此前审查方的第四项失败完整名称未保留，本机当前集成复跑只出现上述三个断言失败。
 
 最终结果保存在本机 TEMP 下的 `item12-server-final-combined.json`、`item12-web-final-combined.json`、`item12-web-pages.log`、`item12-pages-upstream.json`、`item12-web-lint-all-final.json`、`item12-web-lint-upstream*.json`、`item12-web-tsc-final-6gb.log` 和 `item12-web-tsc-upstream-6gb.log`。数据库日志为 `item12-admission-final.log`、`item12-drain-final.log` 和 `item12-pglite-<scenario>-final.log`。
 

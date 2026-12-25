@@ -115,4 +115,3 @@ loadOrgPlanRow 可能返回 null，runPlan 和 slottedPlatforms 也不能替代�
 仅新增本报告，未修改 architecture.md 或任何业务代码。未调用真实 API、数据库、Stripe，也未执行联网查询或测试套件。供应商能力、重试扣点、生产价格和实际 Enterprise 合同均未验证，仍按文档既有联调及上线前确认流程处理。
 
 架构文件当前为工作区未跟踪文件，本地 HEAD 无法单独标识其内容。本次架构文件 SHA-256 为 DB1B39E734B6E5BF4F4A6D85E2C902E8299DC987483CD4410A0772637F6C8DF4。文档行号对应本次读取版本。
-
