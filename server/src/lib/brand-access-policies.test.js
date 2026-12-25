@@ -271,6 +271,10 @@ const PARENT_ROW =
  */
 const NAMED_BY_ROW = /^id in \( ?select (\w+)\.\w+ from \(* ?(?:public\.)?(\w+) (?:as )?\1\b/i;
 
+/** An event's task_ref matches a visible unit's task_ref (00705, exercised by PGlite). */
+const COLLECTION_EVENT_UNIT =
+  /^exists \( select 1 from public\.collection_units u where u\.task_ref = rpa_events\.task_ref and u\.organization_id = rpa_events\.organization_id \)$/i;
+
 const name = (raw) =>
   raw
     .replace(/"/g, '')
@@ -558,6 +562,7 @@ const reached = new Set(reaching);
 const childRule = () => ({
   binds: (part) => {
     if (DRAFT_MEMBER.test(part) || AGENT_MEMBER.test(part)) return true;
+    if (reached.has('collection_units') && COLLECTION_EVENT_UNIT.test(part)) return true;
     const named = part.match(NAMED_BY_ROW);
     if (named && reached.has(named[2].toLowerCase())) return true;
     const m = part.match(PARENT_ROW);
@@ -733,6 +738,9 @@ describe('every table without a brand_id', () => {
       'chat_schedule_runs',
       'chat_outbound_emails',
       'integration_accounts',
+      'rpa_events',
+      'rpa_event_versions',
+      'rpa_evidence',
     ]) {
       expect(childrenReaching, table).toContain(table);
     }

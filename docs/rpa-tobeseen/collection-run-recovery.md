@@ -13,7 +13,7 @@ select
 
 This query only uses tables and columns present before 00704. Keep the old service running while the counts drain, then stop it and apply the migration before starting the new service. If an old run cannot drain, resolve its pending work or leave dispatch disabled until it does. Do not assign a run ID from brand and time.
 
-After applying 00704 and before enabling new dispatch, run the post-migration gate:
+Apply 00704 and the 00705 collection brand-access policies before enabling the new service and authenticated collection reads. Then run the post-migration gate:
 
 ```sql
 select

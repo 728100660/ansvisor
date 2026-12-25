@@ -48,6 +48,27 @@ Push-Location web
 Pop-Location
 ```
 
+## 独立复核后的品牌读取修正
+
+Astra 对 234a6145c 的隔离复核发现，00704 的五张客户端可读表仅限制组织，同组织的 Selected brands 用户能读取未授权品牌。新增 00705_collection_brand_access.sql 保留既有迁移历史，并替换五条 SELECT policy。batch 和 unit 同时要求组织一致和 00672 的 user_brand_ids 授权。event 通过 task_ref 关联可见 unit，version 和 evidence 逐级继承可见父记录。无关联 unit 的事件及答案仅服务端可读。schema.sql 已从 588 份迁移重新生成，00703/00704 原编号保留，00705 也必须纳入交付迁移。
+
+新增 supabase/tests/collection-brand-access.mjs，以真实 00672 helper、authenticated 角色和受 RLS 限制的 profiles 表执行。同组织 A/B 两品牌各有批次、单元、事件、原始答案版本和证据，用户仅获 A 时只能读取 A，通过 B 的显式 ID 查询同样返回零行。另一位仅获 B 的用户可读 B。测试还覆盖团队增授和撤销、admin、All brands、demo、跨组织、撤销全部授权，以及 service_role 恢复读取。临时在内存中省略 00705 时，相同断言复现 A 用户可见两个批次、期望一个，证据为 TEMP/item12-brand-before.log。
+
+品牌授权静态扫描器增加了对 event 与可见 unit 的精确 task_ref/organization_id 关联识别，并将三个子表加入必达品牌的正向断言。首次扩展运行 288/290，一项为该关系未识别，另一项为扫描测试的 STACK_TRACE_ERROR，后者根因未归因。修正后独立三文件 45/45 通过，整组扩展服务端最终 290/290 通过，真实子进程退出 0。JSON 和日志为 TEMP/item12-brand-server.json、TEMP/item12-brand-server.log。新增 RLS、admission、drain 和 normal/retry/mix/durable/catchup 八次 SQL 执行均退出 0，日志为 TEMP/item12-brand-<场景>.log。此轮修改限于 SQL、测试和文档，前述 Web 基线对照证据沿用。
+
+从集成根目录执行新增回归与扩展权限检查，其他 SQL 和服务端命令沿用上节。完整扩展服务端命令是在上节原服务端命令的文件列表追加下列三个品牌授权测试。
+
+~~~powershell
+$node = 'C:/Users/pxz/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node.exe'
+$env:PGTEST = 'C:/Temp/ansvisor-pglite/node_modules/@electric-sql/pglite'
+& $node supabase/tests/collection-brand-access.mjs C:/Temp/ansvisor-pglite
+Push-Location server
+& $node node_modules/vitest/vitest.mjs run src/lib/brand-access-policies.test.js src/lib/brand-access-schema.test.js src/lib/brand-access-team.test.js --reporter=verbose
+Pop-Location
+& 'C:/Users/pxz/software/Git/bin/bash.exe' supabase/build-schema.sh
+git diff --check e56301ba9987f7efe14e02840090cf929cddbca0
+~~~
+
 ## 交付限制
 
 本轮按授权仅推进本地集成与审查。此前远端推送原始错误为 `Permission to ansvisor/ansvisor.git denied to 728100660`，GitHub CLI 要求 `gh auth login`。恢复条件为有效账号获得仓库写权限，并完成现有 `C:/Users/pxz/AppData/Local/Temp/item12-gh/bin/gh.exe` 登录。后续 PR 与合并仍需项目检查及保护规则。
