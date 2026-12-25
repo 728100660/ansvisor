@@ -1,5 +1,7 @@
 # Item 12 集成交付记录
 
+本文件记录前轮固定基线。当前 `e56301ba9` 上游集成及迁移 `00703/00704` 见 [12 月 25 日记录](integration-current-2026-12-25.md)。
+
 ## 提交与基线
 
 本轮在独立工作树 `item12-integration` 的 `pxz/item12-integration` 分支集成。原 `haddock` 分支的 `9c4c50b0a` 和 `2bc6978a2` 保留，原 `.env` 留在原工作树。旧补丁 `TEMP/item12-integration-wip.patch` 已通过独立 Git index 核验适用于 `c7b13cbb0f028fbbb98df03953381e52b3e83e22`，随后恢复并形成合并提交 `e8578a3e8`。
