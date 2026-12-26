@@ -21,7 +21,7 @@ export const AUTO_MODEL = 'auto';
  * OPENROUTER_API_KEY; offered only where it is set). None of OpenRouter's is
  * offered yet.
  */
-export type OfferedModelProvider = 'anthropic' | 'openrouter';
+export type OfferedModelProvider = 'anthropic' | 'openrouter' | 'deepseek' | 'qwen';
 
 /**
  * The workspace's own keys a picked model's steps try, in order (W4-06,
@@ -205,6 +205,22 @@ export const CHAT_MODELS: readonly OfferedModel[] = [
     provider: 'openrouter',
     label: 'DeepSeek V4.1 Flash',
     tested: false,
+  },
+  {
+    id: 'deepseek/deepseek-flash',
+    api: 'deepseek-flash',
+    provider: 'deepseek',
+    label: 'DeepSeek Flash',
+    tested: true,
+    directOnly: true,
+  },
+  {
+    id: 'qwen/qwen3.8-flash',
+    api: 'qwen3.8-flash',
+    provider: 'qwen',
+    label: 'Qwen 3.8 Flash',
+    tested: true,
+    directOnly: true,
   },
 ];
 
