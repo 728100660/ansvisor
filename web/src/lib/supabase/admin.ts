@@ -1,5 +1,16 @@
 import { createClient } from '@supabase/supabase-js';
 
+function requiredEnv(name: 'NEXT_PUBLIC_SUPABASE_URL' | 'SUPABASE_SERVICE_ROLE_KEY'): string {
+  const value = process.env[name]?.trim();
+  if (!value) {
+    throw new Error(
+      `Missing ${name}. Copy web/.env.example to web/.env.local and set Supabase credentials, or run ` +
+        '`bash scripts/quickstart.sh --detach` for a local Supabase.',
+    );
+  }
+  return value;
+}
+
 /**
  * Every request with a signal of its own, so Next.js never memoizes it.
  *
@@ -15,7 +26,7 @@ export const unmemoizedFetch: typeof fetch = (input, init) =>
   fetch(input, { ...init, signal: init?.signal ?? new AbortController().signal });
 
 export const supabaseAdmin = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!,
+  requiredEnv('NEXT_PUBLIC_SUPABASE_URL'),
+  requiredEnv('SUPABASE_SERVICE_ROLE_KEY'),
   { global: { fetch: unmemoizedFetch } },
 );
